@@ -3,6 +3,7 @@ import { db, queryStats, monitoredDatabases } from "@pgvitals/db";
 import { eq } from "drizzle-orm";
 import { decrypt } from "../lib/encryption.js";
 import { safeQuery } from "../lib/safe-query.js";
+import { redactUtilityLiterals } from "../lib/redact-query.js";
 import { config } from "../config.js";
 
 import { estimatePercentiles } from "./percentile-calculator.js";
@@ -51,6 +52,8 @@ SELECT
   COALESCE(blk_write_time, 0)::text AS blk_write_time
 FROM pg_stat_statements
 WHERE queryid IS NOT NULL
+  -- The view covers every database on the server
+  AND dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
   AND query NOT LIKE '%pg_stat_statements%'
   AND calls > 0
 ORDER BY total_exec_time DESC
@@ -170,7 +173,7 @@ export async function collectQueryStats(
       monitoredDbId,
       capturedAt: now,
       queryid: parseInt(r.queryid, 10),
-      queryText: r.query_text || "",
+      queryText: redactUtilityLiterals(r.query_text || ""),
       calls: parseInt(r.calls, 10) || 0,
       totalTimeMs,
       meanTimeMs,

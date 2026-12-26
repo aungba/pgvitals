@@ -71,11 +71,12 @@ const REPLICATION_LAG_CRITICAL_SECONDS = 120;
  * Collects replication lag stats for a monitored database.
  * Silently skips if the database has no replicas.
  * Returns hints for replication lag alerting.
+ * Returns null if the check couldn't run, which must not count as "no problems".
  */
 export async function collectReplicationLag(
   monitoredDbId: string,
   log: FastifyBaseLogger
-): Promise<GeneratedHint[]> {
+): Promise<GeneratedHint[] | null> {
   const hints: GeneratedHint[] = [];
 
   const [monitoredDb] = await db
@@ -86,7 +87,7 @@ export async function collectReplicationLag(
 
   if (!monitoredDb) {
     log.warn({ monitoredDbId }, "DB not found for replication lag collection");
-    return hints;
+    return null;
   }
 
   const connectionString = decrypt(
@@ -206,6 +207,7 @@ export async function collectReplicationLag(
       { err, monitoredDbId },
       "Failed to collect replication lag (may require pg_read_all_stats or superuser)"
     );
+    return null;
   }
 
   return hints;

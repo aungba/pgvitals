@@ -91,12 +91,14 @@ export async function sendWebhookAlert(
 /* ---------- PagerDuty Events API v2 ---------- */
 
 /**
- * Sends an alert to PagerDuty via the Events API v2.
+ * Opens an incident in PagerDuty via the Events API v2. Sending the same
+ * `dedupKey` again updates that incident instead of opening another.
  * https://developer.pagerduty.com/docs/events-api-v2/trigger-events/
  */
 export async function sendPagerDutyAlert(
   routingKey: string,
   alert: AlertPayload,
+  dedupKey: string,
   log: FastifyBaseLogger
 ): Promise<void> {
   const severityMap: Record<string, string> = {
@@ -107,6 +109,7 @@ export async function sendPagerDutyAlert(
   const payload = {
     routing_key: routingKey,
     event_action: "trigger",
+    dedup_key: dedupKey,
     payload: {
       summary: `[${alert.severity.toUpperCase()}] ${formatAlertType(alert.alertType)} on ${alert.databaseName}`,
       severity: severityMap[alert.severity] ?? "warning",
@@ -125,34 +128,54 @@ export async function sendPagerDutyAlert(
       : [],
   };
 
-  try {
-    const response = await fetch(
-      "https://events.pagerduty.com/v2/enqueue",
-      {
+  await postPagerDutyEvent(payload, log);
+}
+
+/** Closes the incident that was opened with this `dedupKey`. */
+export async function resolvePagerDutyAlert(
+  routingKey: string,
+  dedupKey: string,
+  log: FastifyBaseLogger
+): Promise<void> {
+  await postPagerDutyEvent(
+    { routing_key: routingKey, event_action: "resolve", dedup_key: dedupKey },
+    log
+  );
+}
+
+/** Retries once: a lost "resolve" would leave the incident open for good. */
+async function postPagerDutyEvent(
+  event: { event_action: string; dedup_key: string; [key: string]: unknown },
+  log: FastifyBaseLogger
+): Promise<void> {
+  const context = { action: event.event_action, dedupKey: event.dedup_key };
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const response = await fetch("https://events.pagerduty.com/v2/enqueue", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(event),
         signal: AbortSignal.timeout(10000),
-      }
-    );
+      });
 
-    if (!response.ok) {
-      const text = await response.text();
+      if (response.ok) {
+        log.info(context, "PagerDuty event sent");
+        return;
+      }
+
+      const retryable = response.status >= 500 || response.status === 429;
+      if (retryable && attempt === 0) continue;
+
       log.error(
-        { status: response.status, body: text, alertType: alert.alertType },
+        { ...context, status: response.status, body: await response.text() },
         "PagerDuty delivery failed"
       );
-    } else {
-      log.info(
-        { alertType: alert.alertType, database: alert.databaseName },
-        "PagerDuty alert sent"
-      );
+      return;
+    } catch (err) {
+      if (attempt === 0) continue;
+      log.error({ ...context, err }, "PagerDuty request failed");
     }
-  } catch (err) {
-    log.error(
-      { err, alertType: alert.alertType },
-      "PagerDuty request failed"
-    );
   }
 }
 

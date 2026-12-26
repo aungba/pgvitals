@@ -1,8 +1,9 @@
 import type { FastifyBaseLogger } from "fastify";
-import { db, queryStats, queryPlanSnapshots, monitoredDatabases } from "@pgvitals/db";
-import { eq, and, desc, gt, sql, ne, isNotNull } from "drizzle-orm";
+import { alerts, db, queryStats, queryPlanSnapshots, monitoredDatabases } from "@pgvitals/db";
+import { eq, and, desc, inArray, isNull, like, ne, sql } from "drizzle-orm";
 import { decrypt } from "../lib/encryption.js";
 import { config } from "../config.js";
+import { generateFingerprint } from "../alerting/fingerprint.js";
 import type { GeneratedHint } from "./rules-engine.js";
 import {
   executeRobustExplain,
@@ -133,14 +134,60 @@ function buildRegressionHint(
   return `${analysis.reason} Recommended: ${analysis.remediationSql ?? "Run ANALYZE on involved tables."}`;
 }
 
+/** A regression that lasts this long is accepted as the query's normal plan. */
+const REGRESSION_ACCEPTED_AFTER_MS = 24 * 60 * 60 * 1000;
+
+export interface PlanCheckResult {
+  hints: GeneratedHint[];
+  /** Fingerprints of open regression alerts whose plan couldn't be captured this time. */
+  unchecked: Set<string>;
+}
+
+const regressionFingerprint = (monitoredDbId: string, queryid: number) =>
+  generateFingerprint(monitoredDbId, {
+    ruleType: "plan_regression",
+    metadata: { queryid },
+  } as unknown as GeneratedHint);
+
+/**
+ * The plans that queries with an open regression alert had before they regressed.
+ * Comparing with the previous capture would only notice the change itself, and
+ * clear the alert 5 minutes later while the plan is still bad.
+ */
+async function getOpenRegressions(monitoredDbId: string) {
+  const open = await db
+    .select({ details: alerts.details, firedAt: alerts.firedAt })
+    .from(alerts)
+    .where(
+      and(
+        eq(alerts.monitoredDbId, monitoredDbId),
+        isNull(alerts.resolvedAt),
+        like(alerts.fingerprint, "plan\\_regress:%")
+      )
+    );
+
+  const baselines = new Map<number, Parameters<typeof analyzePlanRegression>[0]>();
+  for (const { details, firedAt } of open) {
+    if (Date.now() - firedAt.getTime() > REGRESSION_ACCEPTED_AFTER_MS) continue;
+    const d = details as Record<string, unknown>;
+    baselines.set(Number(d.queryid), {
+      planShapeHash: d.old_plan_shape as string,
+      topNodeType: d.old_top_node as string,
+      estimatedCost: d.old_cost as number,
+    });
+  }
+  return baselines;
+}
+
 /**
  * Captures EXPLAIN plans for top queries and detects plan regressions.
  * Uses EXPLAIN (FORMAT JSON) — NOT EXPLAIN ANALYZE — to minimize overhead.
+ * Returns null if there was nothing to check.
  */
 export async function collectPlanSnapshots(
   monitoredDbId: string,
   log: FastifyBaseLogger
-): Promise<GeneratedHint[]> {
+): Promise<PlanCheckResult | null> {
   const hints: GeneratedHint[] = [];
 
   const [monitoredDb] = await db
@@ -151,7 +198,7 @@ export async function collectPlanSnapshots(
 
   if (!monitoredDb) {
     log.warn({ monitoredDbId }, "DB not found for plan regression collection");
-    return hints;
+    return null;
   }
 
   const connectionString = decrypt(
@@ -169,10 +216,10 @@ export async function collectPlanSnapshots(
 
   if (!latestCapture) {
     log.debug({ monitoredDbId }, "No query stats available for plan regression");
-    return hints;
+    return null;
   }
 
-   const topQueries = await db
+  const topByTime = await db
     .select({
       queryid: queryStats.queryid,
       queryText: queryStats.queryText,
@@ -202,21 +249,37 @@ export async function collectPlanSnapshots(
     log
   );
 
-  // Merge: add auto-triggered queries that aren't already in top 20
-  const topQueryIds = new Set(topQueries.map((q) => q.queryid));
-  for (const q of [...autoTriggerQueries, ...seqScanFlaggedQueries]) {
-    if (!topQueryIds.has(q.queryid)) {
-      topQueries.push(q);
-      topQueryIds.add(q.queryid);
-    }
+  // Keep checking queries with an open alert, even after they leave the top 20
+  const openRegressions = await getOpenRegressions(monitoredDbId);
+  const alertedQueries = openRegressions.size
+    ? await db
+        .select({ queryid: queryStats.queryid, queryText: queryStats.queryText })
+        .from(queryStats)
+        .where(
+          and(
+            eq(queryStats.monitoredDbId, monitoredDbId),
+            eq(queryStats.capturedAt, latestCapture.capturedAt),
+            inArray(queryStats.queryid, [...openRegressions.keys()])
+          )
+        )
+    : [];
+
+  // Each query once: the stats have a row per database user, and capturing a plan
+  // twice would compare it with itself
+  const queriesById = new Map<number, { queryid: number; queryText: string }>();
+  for (const q of [...topByTime, ...alertedQueries, ...autoTriggerQueries, ...seqScanFlaggedQueries]) {
+    if (!queriesById.has(q.queryid)) queriesById.set(q.queryid, q);
   }
 
-  if (topQueries.length === 0) return hints;
+  // An alerted query that isn't in the stats at all no longer runs, so it isn't listed
+  const unchecked = new Set(
+    alertedQueries.map((q) => regressionFingerprint(monitoredDbId, q.queryid))
+  );
 
   const now = new Date();
   let capturedCount = 0;
 
-  for (const query of topQueries) {
+  for (const query of queriesById.values()) {
     try {
       if (!query.queryText) continue;
 
@@ -259,6 +322,7 @@ export async function collectPlanSnapshots(
       });
 
       capturedCount++;
+      unchecked.delete(regressionFingerprint(monitoredDbId, query.queryid));
 
       // Check for plan regression — get last 2 snapshots for this query
       const prevPlans = await db
@@ -278,8 +342,8 @@ export async function collectPlanSnapshots(
         .orderBy(desc(queryPlanSnapshots.capturedAt))
         .limit(2);
 
-      if (prevPlans.length >= 2) {
-        const oldPlan = prevPlans[1]; // The previous snapshot
+      const oldPlan = openRegressions.get(query.queryid) ?? prevPlans[1];
+      if (oldPlan) {
         const analysis = analyzePlanRegression(
           {
             ...oldPlan,
@@ -336,7 +400,7 @@ export async function collectPlanSnapshots(
   }
 
   log.info({ monitoredDbId, capturedCount }, "Plan snapshots collected");
-  return hints;
+  return { hints, unchecked };
 }
 
 /* ===================================================================
@@ -385,8 +449,8 @@ async function findRegressionTriggerQueries(
         ON curr.queryid = prev.queryid
         AND curr.monitored_db_id = prev.monitored_db_id
       WHERE curr.monitored_db_id = ${monitoredDbId}
-        AND curr.captured_at = ${latestCapturedAt}
-        AND prev.captured_at = ${prevCapturedAt}
+        AND curr.captured_at = ${latestCapturedAt.toISOString()}::timestamptz
+        AND prev.captured_at = ${prevCapturedAt.toISOString()}::timestamptz
         AND prev.mean_time_ms > 0
         AND curr.mean_time_ms > prev.mean_time_ms * 1.3
         AND curr.calls > 10
@@ -413,7 +477,7 @@ async function findRegressionTriggerQueries(
       queryText: r.query_text,
     }));
   } catch (err) {
-    log.debug({ err }, "Failed to find regression trigger queries");
+    log.warn({ err }, "Failed to find regression trigger queries");
     return [];
   }
 }
@@ -430,17 +494,18 @@ async function findSeqScanFlaggedQueries(
   try {
     // Find queryids that had seq_scan_large_table in their latest plan snapshot
     const flaggedRows = await db.execute(sql`
-      SELECT DISTINCT ON (qps.queryid)
-        qps.queryid,
-        qs.query_text
-      FROM query_plan_snapshots qps
+      SELECT latest.queryid, qs.query_text
+      FROM (
+        SELECT DISTINCT ON (queryid) queryid, plan_flags
+        FROM query_plan_snapshots
+        WHERE monitored_db_id = ${monitoredDbId}
+        ORDER BY queryid, captured_at DESC
+      ) latest
       JOIN query_stats qs
-        ON qs.queryid = qps.queryid
-        AND qs.monitored_db_id = qps.monitored_db_id
-        AND qs.captured_at = ${latestCapturedAt}
-      WHERE qps.monitored_db_id = ${monitoredDbId}
-        AND qps.plan_flags->>'seq_scan_large_table' = 'true'
-      ORDER BY qps.queryid, qps.captured_at DESC
+        ON qs.queryid = latest.queryid
+        AND qs.monitored_db_id = ${monitoredDbId}
+        AND qs.captured_at = ${latestCapturedAt.toISOString()}::timestamptz
+      WHERE latest.plan_flags->>'seq_scan_large_table' = 'true'
       LIMIT 20
     `);
 
@@ -461,7 +526,7 @@ async function findSeqScanFlaggedQueries(
       queryText: r.query_text,
     }));
   } catch (err) {
-    log.debug({ err }, "Failed to find seq scan flagged queries");
+    log.warn({ err }, "Failed to find seq scan flagged queries");
     return [];
   }
 }

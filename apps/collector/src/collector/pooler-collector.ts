@@ -26,11 +26,12 @@ interface PoolRow {
 /**
  * Collects PgBouncer pool metrics for a monitored database.
  * Silently skips if no PgBouncer connection is configured.
+ * Returns null if the check couldn't run, which must not count as "no problems".
  */
 export async function collectPoolerStats(
   monitoredDbId: string,
   log: FastifyBaseLogger
-): Promise<GeneratedHint[]> {
+): Promise<GeneratedHint[] | null> {
   const hints: GeneratedHint[] = [];
 
   const [monitoredDb] = await db
@@ -41,7 +42,7 @@ export async function collectPoolerStats(
 
   if (!monitoredDb) {
     log.warn({ monitoredDbId }, "DB not found for pooler collection");
-    return hints;
+    return null;
   }
 
   // Skip if no PgBouncer connection configured
@@ -119,6 +120,7 @@ export async function collectPoolerStats(
       { err, monitoredDbId },
       "Failed to collect PgBouncer stats (may not be configured or accessible)"
     );
+    return null;
   }
 
   return hints;

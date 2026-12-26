@@ -74,3 +74,14 @@ export function redactQueryLiterals(sql: string): string {
 
   return result;
 }
+
+/**
+ * For pg_stat_statements text. Postgres already replaces literals in ordinary
+ * queries, and those must stay as they are to be EXPLAINed. It keeps them in
+ * utility statements, e.g. ALTER ROLE ... PASSWORD 'secret'.
+ */
+export function redactUtilityLiterals(sql: string): string {
+  const start = sql.replace(/^(?:\s+|\(|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)+/, "");
+  if (/^(?:SELECT|INSERT|UPDATE|DELETE|MERGE|WITH|VALUES|TABLE)\b/i.test(start)) return sql;
+  return redactQueryLiterals(sql);
+}

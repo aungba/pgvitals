@@ -2,7 +2,7 @@ import { Queue, Worker } from "bullmq";
 import type { FastifyBaseLogger } from "fastify";
 import IORedis from "ioredis";
 import { db, monitoredDatabases } from "@pgvitals/db";
-import { eq } from "drizzle-orm";
+import { DrizzleQueryError, eq } from "drizzle-orm";
 import { config } from "../config.js";
 import { collectSnapshot } from "./connection-collector.js";
 import { evaluateRules } from "./rules-engine.js";
@@ -53,6 +53,14 @@ function getRedisConnection(): IORedis {
     });
   }
   return redisConnection;
+}
+
+/** Error text that is safe to put in an alert. */
+export function describeError(err: unknown): string {
+  // Drizzle's own message contains the whole query and its values
+  const source = err instanceof DrizzleQueryError ? (err.cause ?? "Database query failed") : err;
+  const message = source instanceof Error ? source.message : String(source);
+  return message.slice(0, 500);
 }
 
 /**
@@ -189,7 +197,7 @@ export async function startScheduler(log: FastifyBaseLogger): Promise<void> {
         failureCountMap.set(data.monitoredDbId, count);
 
         if (count >= META_ALERT_FAILURE_THRESHOLD) {
-          const errorMsg = err instanceof Error ? err.message : String(err);
+          const errorMsg = describeError(err);
           const metaHint = buildMonitoringFailureHint(
             data.monitoredDbId, data.dbName, count, errorMsg
           );
@@ -236,28 +244,31 @@ export async function startScheduler(log: FastifyBaseLogger): Promise<void> {
 
         // Collect replication lag and wire hints to alerting
         const replHints = await collectReplicationLag(data.monitoredDbId, jobLog);
-        if (replHints.length > 0) {
-          await evaluateHintsForDb(data.monitoredDbId, replHints, jobLog);
+        if (replHints) {
+          await evaluateHintsForDb(data.monitoredDbId, replHints, jobLog, { source: "replication" });
         }
 
         // Collect replication slots and guard against WAL accumulation
         const slotHints = await collectReplicationSlots(data.monitoredDbId, jobLog);
-        if (slotHints.length > 0) {
-          await evaluateHintsForDb(data.monitoredDbId, slotHints, jobLog);
+        if (slotHints) {
+          await evaluateHintsForDb(data.monitoredDbId, slotHints, jobLog, { source: "slots" });
         }
 
         await collectLogInsights(data.monitoredDbId, jobLog);
 
         // Collect plan snapshots and detect regressions
-        const planHints = await collectPlanSnapshots(data.monitoredDbId, jobLog);
-        if (planHints.length > 0) {
-          await evaluateHintsForDb(data.monitoredDbId, planHints, jobLog);
+        const plans = await collectPlanSnapshots(data.monitoredDbId, jobLog);
+        if (plans) {
+          await evaluateHintsForDb(data.monitoredDbId, plans.hints, jobLog, {
+            source: "plans",
+            keepOpen: plans.unchecked,
+          });
         }
 
         // Collect PgBouncer pool stats (skips silently if not configured)
         const poolerHints = await collectPoolerStats(data.monitoredDbId, jobLog);
-        if (poolerHints.length > 0) {
-          await evaluateHintsForDb(data.monitoredDbId, poolerHints, jobLog);
+        if (poolerHints) {
+          await evaluateHintsForDb(data.monitoredDbId, poolerHints, jobLog, { source: "pooler" });
         }
       } catch (err) {
         jobLog.error({ err }, "Query stats collection job failed");

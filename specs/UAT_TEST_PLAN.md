@@ -234,6 +234,7 @@ pnpm db:seed
 | TC-127 | Remote Session Termination API | 1. POST `/api/databases/:id/sessions/:pid/terminate` with Admin role | Executes `pg_terminate_backend` and returns termination confirmation | ⬜ | Spec §6.2 |
 | TC-128 | Slack interaction endpoint | 1. POST a form-encoded `payload` to `/api/webhooks/slack/interactions` with a valid Slack signature<br>2. Repeat with a wrong signature<br>3. Repeat with `SLACK_SIGNING_SECRET` unset | 1. Backend PID is terminated<br>2. `401`, nothing terminated<br>3. `503`, nothing terminated | ⬜ | Spec §6.1. The Slack button itself is not sent yet. Automated: `security.spec.ts` (step 3 only) |
 | TC-129 | Writes on monitored databases are blocked | 1. POST `SELECT 1; DELETE FROM <table>` as `overrideQueryText` to `/api/databases/:id/queries/1/explain` | Error returned, no rows deleted | ⬜ | Automated: `tests-integration/read-only.test.ts` |
+| TC-130 | PagerDuty incident closes itself | 1. Set a PagerDuty routing key on an alert rule<br>2. Trigger the alert (e.g. create an unused replication slot)<br>3. Wait past the cooldown<br>4. Fix the problem | One incident opens, the reminder does not open another, and it resolves within one check | ⬜ | PagerDuty itself is faked in `tests-integration/alerting.test.ts` |
 
 ---
 
@@ -250,13 +251,13 @@ pnpm db:seed
 | Query Performance | 6 | | | | |
 | Index Advisor | 6 | | | | |
 | Vacuum & Health | 5 | | | | |
-| Phases 8–10 Pages | 4 | | | | |
+| Phases 8–10 Pages | 5 | | | | |
 | Onboarding Wizard | 5 | | | | |
 | Team Management | 7 | | | | |
 | UI / UX | 10 | | | | |
 | Retention & Security | 4 | | | | |
-| Spec 5 Extended Features (Phase 11) | 6 | | | | |
-| **TOTAL** | **82** | | | | |
+| Spec 5 Extended Features (Phase 11) | 7 | | | | |
+| **TOTAL** | **84** | | | | |
 
 ### Approval
 

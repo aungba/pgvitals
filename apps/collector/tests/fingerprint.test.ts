@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { hintToAlertType, generateFingerprint } from "../src/alerting/fingerprint.js";
+import { alertSource, hintToAlertType, generateFingerprint } from "../src/alerting/fingerprint.js";
 import type { GeneratedHint } from "../src/collector/rules-engine.js";
 
 /* ===================================================================
@@ -178,5 +178,27 @@ describe("generateFingerprint", () => {
     expect(generateFingerprint(dbId, hint1)).not.toBe(
       generateFingerprint(dbId, hint2)
     );
+  });
+});
+
+describe("alertSource", () => {
+  it.each([
+    ["idle_in_transaction_long", "connections"],
+    ["connection_hog", "connections"],
+    ["blocking_chain_long", "connections"],
+    ["connection_exhaustion", "connections"],
+    ["connection_spike", "connections"],
+    ["lock_queue_storm", "connections"],
+    ["monitoring_failure", "connections"],
+    ["replication_lag", "replication"],
+    ["replication_not_streaming", "replication"],
+    ["wal_retention_risk", "slots"],
+    ["replication_slot_stalled", "slots"],
+    // Shares the monitoring_failure alert type, but comes from another check
+    ["plan_regression", "plans"],
+    ["pool_exhaustion", "pooler"],
+  ])("%s alerts belong to the %s check", (ruleType, source) => {
+    const hint = { ruleType, severity: "warning" as const, title: "", description: "", metadata: {} };
+    expect(alertSource(generateFingerprint("db-1", hint))).toBe(source);
   });
 });

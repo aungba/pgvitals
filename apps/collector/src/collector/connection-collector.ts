@@ -114,10 +114,16 @@ export async function collectSnapshot(
   log.info({ monitoredDbId, name: monitoredDb.name }, "Collecting snapshot");
 
   // 3. Query pg_stat_activity
-  const sessions = await safeQuery<SessionRow[]>(
+  const rawSessions = await safeQuery<SessionRow[]>(
     connectionString,
     PG_STAT_ACTIVITY_QUERY
   );
+  // Mask here, before anything can store, show or send the text.
+  // Masking can lengthen it ("1" -> "$1"), so trim it again.
+  const sessions = rawSessions.map((s) => ({
+    ...s,
+    query_text: s.query_text ? redactQueryLiterals(s.query_text).slice(0, 500) : null,
+  }));
 
   // 4. Query blocking chains
   let blockingPairs: BlockingPair[] = [];
@@ -177,8 +183,7 @@ export async function collectSnapshot(
     clientAddr: s.client_addr,
     state: s.state,
     stateDurationSeconds: s.state_duration_seconds,
-    // Redacting can lengthen the text ("1" -> "$1"), so trim it to the column size again
-    queryText: s.query_text ? redactQueryLiterals(s.query_text).slice(0, 500) : null,
+    queryText: s.query_text,
     queryStart: s.query_start ? new Date(s.query_start) : null,
     waitEventType: s.wait_event_type,
     waitEvent: s.wait_event,

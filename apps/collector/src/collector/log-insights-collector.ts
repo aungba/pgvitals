@@ -3,6 +3,7 @@ import { db, logInsights, dbErrorStats, monitoredDatabases } from "@pgvitals/db"
 import { eq, desc, and } from "drizzle-orm";
 import { decrypt } from "../lib/encryption.js";
 import { safeQuery } from "../lib/safe-query.js";
+import { redactQueryLiterals } from "../lib/redact-query.js";
 import { config } from "../config.js";
 
 /* ===================================================================
@@ -268,7 +269,7 @@ export async function collectLogInsights(
             errorType: "aborted_transaction",
             errorMessage: `${abortedSessions.length} session(s) in 'idle in transaction (aborted)' state — these hold locks and consume connections`,
             errorCount: abortedSessions.length,
-            sampleQuery: abortedSessions[0]?.query ?? null,
+            sampleQuery: redactQueryLiterals(abortedSessions[0]?.query ?? "") || null,
             databaseName: abortedSessions[0]?.datname ?? null,
             userName: abortedSessions[0]?.usename ?? null,
           });
@@ -282,7 +283,7 @@ export async function collectLogInsights(
             errorType: "lock_contention",
             errorMessage: `${blockedSessions.length} session(s) waiting on locks — indicates lock contention`,
             errorCount: blockedSessions.length,
-            sampleQuery: blockedSessions[0]?.query ?? null,
+            sampleQuery: redactQueryLiterals(blockedSessions[0]?.query ?? "") || null,
             databaseName: blockedSessions[0]?.datname ?? null,
             userName: blockedSessions[0]?.usename ?? null,
           });

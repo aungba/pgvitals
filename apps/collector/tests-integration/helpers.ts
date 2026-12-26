@@ -1,7 +1,9 @@
 import Fastify, { type FastifyInstance, type FastifyPluginAsync } from "fastify";
 import { inArray } from "drizzle-orm";
-import { db, organizations, users } from "@pgvitals/db";
+import { db, monitoredDatabases, organizations, users } from "@pgvitals/db";
 import { vi } from "vitest";
+import { config } from "../src/config.js";
+import { encrypt } from "../src/lib/encryption.js";
 import { clerkEmails } from "./clerk-fake.js";
 
 export const as = (sub: string, claims: Record<string, string> = {}) => ({
@@ -22,6 +24,21 @@ export async function createOrg(name: string, values: Partial<typeof organizatio
 export async function createUser(values: typeof users.$inferInsert) {
   const [user] = await db.insert(users).values(values).returning();
   return user;
+}
+
+export async function addMonitoredDb(orgId: string, url: string, pgbouncer = false): Promise<string> {
+  const encrypted = encrypt(url, config.encryptionKey);
+  const [row] = await db
+    .insert(monitoredDatabases)
+    .values({
+      orgId,
+      name: "test-db",
+      environment: "development",
+      connectionStringEncrypted: encrypted,
+      pgbouncerConnectionStringEncrypted: pgbouncer ? encrypted : null,
+    })
+    .returning();
+  return row.id;
 }
 
 /** The browser tests sign in as the first organization, so leave none behind. */

@@ -184,8 +184,8 @@ pgvitals/
 │   │   │       ├── redact-query.ts   # Query text literal & comment redaction (PII)
 │   │   │       ├── explain-executor.ts # EXPLAIN with parameter handling
 │   │   │       └── slack-blocks.ts   # Terminate-button Slack payload (unused, see §13)
-│   │   ├── tests-integration/        # Vitest tests on a real Postgres (33 tests, 3 files)
-│   │   ├── tests/                    # Vitest unit tests (195 tests, 21 files)
+│   │   ├── tests-integration/        # Vitest tests on a real Postgres (51 tests, 5 files)
+│   │   ├── tests/                    # Vitest unit tests (216 tests, 21 files)
 │   │   │   ├── encryption.test.ts
 │   │   │   ├── redact-query.test.ts
 │   │   │   ├── fingerprint.test.ts
@@ -241,7 +241,7 @@ pgvitals/
 │       │       └── team/page.tsx        # Organization & team settings
 │       ├── src/middleware.ts           # Clerk route protection
 │       ├── e2e/                        # Playwright tests, mocked API (10 tests, 5 files)
-│       ├── e2e-fullstack/              # Playwright tests, real stack (12 tests, 5 files)
+│       ├── e2e-fullstack/              # Playwright tests, real stack (13 tests, 6 files)
 │       ├── package.json
 │       ├── next.config.ts
 │       └── tsconfig.json
@@ -317,7 +317,7 @@ pgvitals/
 | **Frontend** | Next.js | 15 | React framework + App Router |
 | **Styling** | Vanilla CSS | — | Custom design system with CSS variables |
 | **Charts** | Recharts | 2.x | Area charts, reference lines, tooltips + custom SVG gauges |
-| **Testing** | Vitest | 4.1 | Unit tests (195 tests in 21 files) |
+| **Testing** | Vitest | 4.1 | Unit tests (216 tests in 21 files) |
 | **E2E Testing** | Playwright | 1.62 | 10 tests with a mocked API, 12 against a real collector, Postgres and Redis |
 | **Auth** | Clerk | `@clerk/nextjs` 7, `@clerk/backend` 3 | Sign-in, JWT verification |
 | **Billing** | Stripe | 22 | Checkout, portal, webhooks |
@@ -558,7 +558,7 @@ After 3 consecutive connection poll failures, the scheduler raises a `monitoring
 **File:** `src/collector/connection-collector.ts`
 
 **Queries executed on customer DB** (read-only):
-1. **`pg_stat_activity`** — all sessions for the current database, excluding own PID. Captures: pid, usename, application_name, client_addr, state, state_duration_seconds (computed from `now() - state_change`), query_text (truncated to 500 chars), wait events.
+1. **`pg_stat_activity`** — all sessions for the current database, excluding own PID. Captures: pid, usename, application_name, client_addr, state, state_duration_seconds (computed from `now() - state_change`), query_text (truncated to 500 chars), wait events. Query text is redacted straight away, so storage, SSE, hints and alerts only see masked text.
 2. **`pg_locks` + `pg_stat_activity` join** — builds blocker→blocked pairs by matching lock attributes.
 3. **`SHOW max_connections`** — gets the configured connection limit.
 
@@ -566,7 +566,7 @@ After 3 consecutive connection poll failures, the scheduler raises a `monitoring
 1. Computes aggregates (active/idle/idle-in-txn counts)
 2. Builds blocking map (blocked_pid → blocking_pid)
 3. Inserts into `snapshots` table (blocking pairs as JSONB)
-4. Inserts per-session rows into `sessions_snapshot` in chunks of 250, with query text redacted
+4. Inserts per-session rows into `sessions_snapshot` in chunks of 250
 5. Publishes sessions to `SessionBroadcaster` for SSE clients
 6. Returns `CollectionResult` for downstream rules/alerting
 
@@ -597,15 +597,25 @@ Each rule generates `GeneratedHint` objects that are:
 #### Alerting Engine (`src/alerting/engine.ts`)
 
 **Pipeline per collection cycle:**
-1. Fetch enabled `alert_rules` for the database
+1. Fetch the database's `alert_rules`; only enabled ones fire
 2. Map rule-engine hints to alert types via `hintToAlertType()`
 3. Generate deduplication fingerprint via `generateFingerprint()`
 4. For each hint:
    - If matching active alert exists and cooldown elapsed → re-notify
    - If no matching alert → insert new alert + notify
-5. Resolve every open alert whose fingerprint is not in the current cycle
+5. Resolve open alerts that this check raised earlier and no longer detects, and close their PagerDuty incidents. Alerts whose rule was turned off are resolved too
 
-`evaluateHintsForDb()` runs steps 1–4 for hints from the 5-minute cycle (replication, slots, plans, pooler) and for monitoring failures. Step 5 does not separate the two sources, so the next 10-second cycle resolves those alerts too early (§13).
+Steps 1–4 are in `evaluateHintsForDb()`. Step 5 runs only when the caller names the check that completed, because each check may only resolve its own alerts:
+
+| Check | Interval | Alerts it resolves |
+|-------|----------|--------------------|
+| `connections` | 10s | Connection, blocking and lock alerts, and `monitoring_failure` |
+| `replication` | 5min | `replication_lag` |
+| `slots` | 5min | `wal_retention_risk`, `replication_slot_stalled` |
+| `plans` | 5min | Plan regressions |
+| `pooler` | 5min | `pool_exhaustion` |
+
+`alertSource()` maps a fingerprint to its check. A check that could not run returns `null` and resolves nothing. `info` hints never become alerts.
 
 #### Fingerprinting (`src/alerting/fingerprint.ts`)
 
@@ -662,7 +672,8 @@ Generates unique strings per alert type:
 - Posts to PagerDuty Events API v2 (`events.pagerduty.com/v2/enqueue`)
 - Maps alert severity to PagerDuty severity (critical/warning/error/info)
 - Sets `routing_key`, `dedup_key` (from alert fingerprint), `source`, `component`
-- Sends `trigger` events only; incidents are not resolved automatically (§13)
+- Sends `trigger` when an alert fires (a reminder updates the same incident) and `resolve` when it clears
+- Retries once on 5xx, 429 or a network error
 
 **Microsoft Teams:**
 - Posts Adaptive Cards to Teams Incoming Webhook connector
@@ -674,9 +685,10 @@ Generates unique strings per alert type:
 **File:** `src/collector/query-stats-collector.ts`
 
 1. Checks if `pg_stat_statements` extension is installed
-2. Queries top 100 queries by `total_exec_time DESC`
+2. Queries top 100 queries of the monitored database by `total_exec_time DESC`
 3. Computes `pct_of_total_time` for each query
-4. Inserts into `query_stats` table
+4. Masks literals in utility statements, which Postgres keeps as written (e.g. `ALTER ROLE ... PASSWORD`)
+5. Inserts into `query_stats` table
 
 ### 6.8 EXPLAIN Capture
 
@@ -853,7 +865,7 @@ Delta computation:
 
 Detects structural execution plan changes, cost spikes, and degraded access paths:
 
-1. **Snapshots**: Automatically captures `EXPLAIN (FORMAT JSON)` for top queries by total execution time.
+1. **Snapshots**: Every 5 minutes, captures `EXPLAIN (FORMAT JSON)` for the top 20 queries by total time, up to 20 whose mean time rose over 30%, up to 20 whose latest plan scans a large table, and any with an open regression alert.
 2. **Multi-Factor Regression Scoring (`analyzePlanRegression`)**:
    - **Cost Surge**: Flags planner cost spikes $\ge 30\%$ as `warning` and $\ge 100\%$ as `critical`.
    - **Index Degradation**: Flags transitions from `Index Scan` / `Index Only Scan` to `Seq Scan`, surfacing the unindexed table name and row estimate.
@@ -862,7 +874,8 @@ Detects structural execution plan changes, cost spikes, and degraded access path
 3. **Actionable Remediation**: Generates plain-English root causes and one-click copyable SQL fix commands (e.g. `ANALYZE <table_name>;` to refresh stale planner statistics).
 4. **Plan Flag Detection**: Captures `seq_scan_large_table` (>10,000 rows), `unindexed_filter`, and `nested_loop_high_rows`.
 5. **Interactive Diffing (`PlanDiffVisualizer.tsx`)**: Side-by-side visual comparison between baseline and regressed execution plans with delta metrics ($\Delta$ cost %, $\Delta$ rows).
-6. **On-Demand Capture**: Immediate `⚡ Capture Plan Now` action to execute live `EXPLAIN` and refresh snapshot history.
+6. **Alert Lifetime**: Warning and critical regressions raise an alert. It is compared with the plan from before the regression and stays open until the plan recovers, the query stops running, or 24 hours pass and the new plan is accepted as normal.
+7. **On-Demand Capture**: Immediate `⚡ Capture Plan Now` action to execute live `EXPLAIN` and refresh snapshot history.
 
 ### 6.15 PgBouncer Collector
 
@@ -979,7 +992,7 @@ Replication and log insights are meant to be Pro+, but their routes do not enfor
 - Strips literal values from SQL query text before storage
 - Replaces string, numeric, UUID, hex, boolean and dollar-quoted literals with sequential `$1`, `$2`, … and credentials in comments with `[REDACTED]`
 - Applied to `sessions_snapshot` and SSE session data; best effort, not a guarantee
-- Not applied to rules-engine hints, so hints and alerts can contain raw query text (§13)
+- Applied when sessions are collected, so hints, alerts and log insights are masked too. `redactUtilityLiterals()` covers utility statements from `pg_stat_statements`
 
 ---
 
@@ -1449,7 +1462,7 @@ pnpm dev                          # Start collector (3001) + web (3000)
 | `pnpm build` | All | Build all packages |
 | `pnpm lint` | All | Lint all packages |
 | `pnpm typecheck` | All | Type-check all packages |
-| `pnpm test` | All | Run Vitest test suite (195 tests) |
+| `pnpm test` | All | Run Vitest test suite (216 tests) |
 | `pnpm test:watch` | All | Run Vitest in watch mode |
 | `pnpm test:e2e` | Web | Run Playwright tests (needs a built web app) |
 | `pnpm test:e2e:ui` | Web | Run Playwright in UI mode |
@@ -1472,7 +1485,7 @@ pnpm dev                          # Start collector (3001) + web (3000)
 | 1 | Root-Cause Hints (Rules Engine) | ✅ 7 rules | ✅ HintCard | **Complete** |
 | 2 | Alerting Engine | ⚠️ 5-minute-cycle alerts resolve too early | ✅ Rules UI + feedback | **Partial** |
 | 2 | Slack Integration | ✅ Block Kit + dashboard link | ✅ Test button | **Complete** |
-| 2 | PagerDuty / Teams / Webhook | ✅ All 3 channels + HMAC signing; PagerDuty has no auto-resolve | ✅ Config UI | **Complete** |
+| 2 | PagerDuty / Teams / Webhook | ✅ All 3 channels + HMAC signing; PagerDuty incidents auto-resolve | ✅ Config UI | **Complete** |
 | 2 | Alert Feedback | ✅ Schema + PATCH endpoint | ✅ Thumbs up/down in AlertHistory | **Complete** |
 | 3 | Auth (Clerk) | ✅ JWT verification, org/user sync, roles | ✅ Sign-in/up, route protection | **Complete** |
 | 3 | Billing (Stripe) | ✅ Checkout, portal, verified webhook | ✅ Billing + pricing pages | **Complete** (not yet tested against Stripe) |
@@ -1512,7 +1525,7 @@ pnpm dev                          # Start collector (3001) + web (3000)
 | — | Email Alerting | ✅ Nodemailer SMTP + HTML templates | ✅ SMTP config form + test button | **Complete** |
 | — | Query Text Redaction | ⚠️ Sessions redacted, hints and alerts not | — | **Partial** |
 | — | Plan-based Feature Gating | ⚠️ Not on replication, logs, pooler, config or AI routes | — | **Partial** |
-| — | Test Suite | ✅ Vitest (195 tests, 21 files) | ✅ Playwright (10 mocked, 12 full-stack) | **Complete** |
+| — | Test Suite | ✅ Vitest (216 tests, 21 files) | ✅ Playwright (10 mocked, 13 full-stack) | **Complete** |
 
 > [!IMPORTANT]
 > Status here means the feature works end to end, not only that code exists. §13 explains each Partial, Broken or Not working entry.
@@ -1521,13 +1534,14 @@ pnpm dev                          # Start collector (3001) + web (3000)
 
 ## 13. Known Gaps & Technical Debt
 
-Found by comparing this spec with commit `5683a7c`. The Slack endpoint, Stripe billing and onboarding wizard (failed after creating the database, and sent no login token), connection history over 1 hour, table growth forecasts, collection failing on long queries, unmasked cut-off values, writes through the read-only path, the public encryption key fallback, cross-organization alert feedback and unusable invites are fixed. Paths are relative to `apps/collector/src/` unless noted.
+Found by comparing this spec with commit `5683a7c`. The Slack endpoint, Stripe billing and onboarding wizard (failed after creating the database, and sent no login token), connection history over 1 hour, table growth forecasts, collection failing on long queries, unmasked cut-off values, writes through the read-only path, the public encryption key fallback, cross-organization alert feedback, unusable invites, early-resolving 5-minute alerts, PagerDuty resolution, query stats from other databases, automatic plan captures and raw query text in hints and alerts are fixed. Paths are relative to `apps/collector/src/` unless noted.
 
 ### Security
 
 | Gap | Location | Impact |
 |-----|----------|--------|
-| Raw query text in hints and alerts | `collector/rules-engine.ts` | Literals can reach the database, Slack and email |
+| Alert rules can be changed across organizations | `routes/alerts.ts` | `PUT` and `DELETE` on a rule check the database in the URL but not that the rule belongs to it. Needs the rule's UUID |
+| Log insights include other databases | `collector/log-insights-collector.ts` | Aborted and blocked sessions are not filtered by database |
 | No rate limiting or schema validation | All routes | Validation is manual |
 
 ### Broken or Incomplete Features
@@ -1536,17 +1550,14 @@ Found by comparing this spec with commit `5683a7c`. The Slack endpoint, Stripe b
 |-----|----------|--------|
 | Invites send no email | `routes/org.ts` | Invited people only see the invite after signing in, so they have to be told |
 | HypoPG results are always zero | `collector/hypopg-simulator.ts` | `parsePlan()` does not unwrap the `Plan` key |
-| 5-minute-cycle alerts resolve within about 10 seconds | `alerting/engine.ts` | Replication, slot, plan and pooler alerts re-fire every 5 minutes and skip the cooldown |
 | Slack terminate button is never sent | `lib/slack-blocks.ts`, `alerting/notifier.ts` | Sending it to customers first needs a signing secret per organization and an ownership check |
-| Automatic plan captures never trigger | `collector/plan-regression-collector.ts` | Two raw SQL queries are given a `Date` the driver rejects; the error is only logged at debug level. Fixing it starts extra EXPLAIN runs on monitored databases |
-| Query stats include other databases | `collector/query-stats-collector.ts` | `pg_stat_statements` is not filtered by `dbid`, so queries from every database on the server appear |
 | Onboarding wizard drops two inputs | `apps/web/src/app/onboarding/page.tsx` | The organization name and Slack URL are never saved, though the button says "Save". No page links to the wizard |
 | Rollups do not work | `collector/rollup-collector.ts`, `packages/db/drizzle/` | Nothing schedules them and no migration creates `metric_rollups` |
 | `/pricing` is not a public route | `apps/web/src/middleware.ts` | Signed-out visitors are sent to sign-in |
 | PgBouncer connection cannot be configured | `routes/databases.ts` | The Pooler page stays empty unless the column is set by hand |
 | Trial data is purged after 1 day | `collector/retention.ts` | Retention ignores trial status |
 | Generic plans are never used | `lib/explain-executor.ts` | `safeQuery` rejects `PREPARE`, so plans rely on substituted values |
-| PagerDuty incidents never auto-resolve | `alerting/engine.ts` | No `resolve` event is sent |
+| Deleting a database leaves its PagerDuty incidents open | `routes/databases.ts` | No `resolve` event is sent |
 | Two alert types never fire | `alerting/fingerprint.ts` | `invalid_indexes` and `checkpoint_sync_stall` have no emitter |
 | Plan gates missing | Replication, logs, pooler, config and AI routes | Free orgs can use Pro features |
 

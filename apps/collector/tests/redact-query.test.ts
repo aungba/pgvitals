@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { redactQueryLiterals } from "../src/lib/redact-query.js";
+import { redactQueryLiterals, redactUtilityLiterals } from "../src/lib/redact-query.js";
 
 /* ===================================================================
    Tests: Query Text Redaction
@@ -160,5 +160,25 @@ describe("redactQueryLiterals", () => {
       const sql = "SELECT * FROM t WHERE a = $1 AND b = $2";
       expect(redactQueryLiterals(sql)).toBe(sql);
     });
+  });
+});
+
+describe("redactUtilityLiterals", () => {
+  it.each([
+    "ALTER ROLE app PASSWORD 'hunter2'",
+    "/* setup */ CREATE USER app PASSWORD 'hunter2'",
+    "-- setup\nCREATE USER app PASSWORD 'hunter2'",
+    "COPY (SELECT * FROM t WHERE email = 'hunter2') TO STDOUT",
+  ])("masks %s", (sql) => {
+    expect(redactUtilityLiterals(sql)).not.toContain("hunter2");
+  });
+
+  it.each([
+    "SELECT a::numeric(10,2) FROM t WHERE id = $1",
+    "  (SELECT 1) UNION (SELECT 2)",
+    "/* app */ WITH x AS (SELECT 1) SELECT * FROM x",
+    "UPDATE t SET a = $1",
+  ])("leaves the already normalized query %s", (sql) => {
+    expect(redactUtilityLiterals(sql)).toBe(sql);
   });
 });

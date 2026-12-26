@@ -3,10 +3,10 @@ import { db, alerts, alertRules, monitoredDatabases } from "@pgvitals/db";
 import { eq, and, isNull, desc } from "drizzle-orm";
 import type { CollectionResult } from "../collector/connection-collector.js";
 import type { GeneratedHint } from "../collector/rules-engine.js";
-import { generateFingerprint, hintToAlertType } from "./fingerprint.js";
+import { alertSource, generateFingerprint, hintToAlertType, type AlertSource } from "./fingerprint.js";
 import { sendSlackAlert, type AlertPayload } from "./notifier.js";
 import { sendEmailAlert, type EmailConfig } from "./email-notifier.js";
-import { sendWebhookAlert, sendPagerDutyAlert, sendTeamsAlert } from "./webhook-notifier.js";
+import { sendWebhookAlert, resolvePagerDutyAlert, sendPagerDutyAlert, sendTeamsAlert } from "./webhook-notifier.js";
 import { config } from "../config.js";
 
 /* ===================================================================
@@ -22,39 +22,38 @@ interface ChannelsConfig {
 }
 
 /**
- * Main entry point — runs after each collection cycle.
- * Evaluates generated hints against alert rules, deduplicates,
- * fires new alerts, and resolves stale ones.
+ * Runs after each successful connection collection.
  */
 export async function evaluateAlerts(
   result: CollectionResult,
   hints: GeneratedHint[],
   log: FastifyBaseLogger
 ): Promise<void> {
-  const { monitoredDbId } = result;
+  await evaluateHintsForDb(result.monitoredDbId, hints, log, { source: "connections" });
+}
 
-  // 1. Fetch enabled alert rules for this database
+/**
+ * Fires alerts for the given hints: deduplicates, applies the cooldown and notifies.
+ *
+ * With `completed`, also resolves that source's open alerts that weren't detected
+ * this time. Pass it only when the check really ran: a failed check says nothing
+ * about whether a problem is gone. `keepOpen` lists fingerprints it couldn't check.
+ */
+export async function evaluateHintsForDb(
+  monitoredDbId: string,
+  hints: GeneratedHint[],
+  log: FastifyBaseLogger,
+  completed?: { source: AlertSource; keepOpen?: Set<string> }
+): Promise<void> {
+  if (hints.length === 0 && !completed) return;
+
+  // Disabled rules are included: their open alerts still need resolving
   const rules = await db
     .select()
     .from(alertRules)
-    .where(
-      and(
-        eq(alertRules.monitoredDbId, monitoredDbId),
-        eq(alertRules.enabled, true)
-      )
-    );
-
-  if (rules.length === 0) {
-    return; // No rules configured, nothing to evaluate
-  }
-
-  // Build a lookup: alertType -> rule
+    .where(eq(alertRules.monitoredDbId, monitoredDbId));
   const ruleMap = new Map(rules.map((r) => [r.alertType, r]));
 
-  // Track which alert fingerprints are currently active (detected this cycle)
-  const activeFingerprints = new Set<string>();
-
-  // 2. Fetch the database record for notification context
   const [monitoredDb] = await db
     .select({ name: monitoredDatabases.name, environment: monitoredDatabases.environment })
     .from(monitoredDatabases)
@@ -63,112 +62,82 @@ export async function evaluateAlerts(
 
   if (!monitoredDb) return;
 
-  // 3. Process each hint from the rules engine
+  const openAlerts = await db
+    .select()
+    .from(alerts)
+    .where(and(eq(alerts.monitoredDbId, monitoredDbId), isNull(alerts.resolvedAt)))
+    .orderBy(desc(alerts.firedAt));
+
+  const activeFingerprints = new Set<string>();
+
   for (const hint of hints) {
+    // Alerts have no "info" level; those hints are for the dashboard only
+    if (hint.severity === "info") continue;
+
     const alertType = hintToAlertType(hint.ruleType);
     if (!alertType) continue;
 
     const rule = ruleMap.get(alertType);
-    if (!rule) continue;
+    if (!rule?.enabled) continue;
 
     const fingerprint = generateFingerprint(monitoredDbId, hint);
+    if (activeFingerprints.has(fingerprint)) continue;
     activeFingerprints.add(fingerprint);
 
-    // Check for existing active alert with same fingerprint
-    const [existingAlert] = await db
-      .select()
-      .from(alerts)
-      .where(
-        and(
-          eq(alerts.fingerprint, fingerprint),
-          eq(alerts.monitoredDbId, monitoredDbId),
-          isNull(alerts.resolvedAt)
-        )
-      )
-      .orderBy(desc(alerts.firedAt))
-      .limit(1);
-
+    const existingAlert = openAlerts.find((a) => a.fingerprint === fingerprint);
     const now = new Date();
 
     if (existingAlert) {
-      // Alert already exists — check if we should re-notify
-      const cooldownMs = rule.cooldownMinutes * 60_000;
       const lastNotified = existingAlert.lastNotifiedAt ?? existingAlert.firedAt;
-      const timeSinceNotified = now.getTime() - new Date(lastNotified).getTime();
+      if (now.getTime() - lastNotified.getTime() < rule.cooldownMinutes * 60_000) continue;
 
-      if (timeSinceNotified >= cooldownMs) {
-        // Cooldown elapsed — re-notify
-        await db
-          .update(alerts)
-          .set({ lastNotifiedAt: now })
-          .where(eq(alerts.id, existingAlert.id));
-
-        await dispatchNotification(rule.channels as ChannelsConfig, {
-          alertType,
-          severity: hint.severity as "warning" | "critical",
-          databaseName: monitoredDb.name,
-          environment: monitoredDb.environment,
-          rootCauseHint: hint.description,
-          details: hint.metadata,
-          firedAt: now.toISOString(),
-        dashboardUrl: `${config.dashboardBaseUrl}/databases/${monitoredDbId}/alerts`,
-        }, log);
-      }
-      // Otherwise within cooldown — skip
+      await db
+        .update(alerts)
+        .set({ lastNotifiedAt: now })
+        .where(eq(alerts.id, existingAlert.id));
     } else {
-      // New alert — insert and notify
       await db.insert(alerts).values({
         monitoredDbId,
         alertType,
-        severity: hint.severity as "warning" | "critical",
+        severity: hint.severity,
         fingerprint,
         details: hint.metadata,
         rootCauseHint: hint.description,
         firedAt: now,
         lastNotifiedAt: now,
       });
-
-      log.info(
-        { monitoredDbId, alertType, fingerprint },
-        "New alert fired"
-      );
-
-      await dispatchNotification(rule.channels as ChannelsConfig, {
-        alertType,
-        severity: hint.severity as "warning" | "critical",
-        databaseName: monitoredDb.name,
-        environment: monitoredDb.environment,
-        rootCauseHint: hint.description,
-        details: hint.metadata,
-        firedAt: now.toISOString(),
-        dashboardUrl: `${config.dashboardBaseUrl}/databases/${monitoredDbId}/alerts`,
-      }, log);
+      log.info({ monitoredDbId, alertType, fingerprint }, "New alert fired");
     }
+
+    await dispatchNotification(rule.channels as ChannelsConfig, {
+      alertType,
+      severity: hint.severity,
+      databaseName: monitoredDb.name,
+      environment: monitoredDb.environment,
+      rootCauseHint: hint.description,
+      details: hint.metadata,
+      firedAt: now.toISOString(),
+      dashboardUrl: `${config.dashboardBaseUrl}/databases/${monitoredDbId}/alerts`,
+    }, fingerprint, log);
   }
 
-  // 4. Resolve alerts that are no longer detected
-  const unresolvedAlerts = await db
-    .select()
-    .from(alerts)
-    .where(
-      and(
-        eq(alerts.monitoredDbId, monitoredDbId),
-        isNull(alerts.resolvedAt)
-      )
-    );
+  if (!completed) return;
 
-  const now = new Date();
-  for (const alert of unresolvedAlerts) {
-    if (!activeFingerprints.has(alert.fingerprint)) {
-      await db
-        .update(alerts)
-        .set({ resolvedAt: now })
-        .where(eq(alerts.id, alert.id));
+  for (const alert of openAlerts) {
+    if (
+      alertSource(alert.fingerprint) !== completed.source ||
+      activeFingerprints.has(alert.fingerprint) ||
+      completed.keepOpen?.has(alert.fingerprint)
+    ) {
+      continue;
+    }
 
-      log.info(
-        { alertId: alert.id, fingerprint: alert.fingerprint },
-        "Alert resolved"
-      );
+    await db.update(alerts).set({ resolvedAt: new Date() }).where(eq(alerts.id, alert.id));
+    log.info({ alertId: alert.id, fingerprint: alert.fingerprint }, "Alert resolved");
+
+    const channels = ruleMap.get(alert.alertType)?.channels as ChannelsConfig | undefined;
+    if (channels?.pagerduty?.routingKey) {
+      await resolvePagerDutyAlert(channels.pagerduty.routingKey, alert.fingerprint, log);
     }
   }
 }
@@ -176,6 +145,7 @@ export async function evaluateAlerts(
 async function dispatchNotification(
   channels: ChannelsConfig,
   payload: AlertPayload,
+  fingerprint: string,
   log: FastifyBaseLogger
 ): Promise<void> {
   // Slack
@@ -195,123 +165,11 @@ async function dispatchNotification(
 
   // PagerDuty
   if (channels?.pagerduty?.routingKey) {
-    await sendPagerDutyAlert(channels.pagerduty.routingKey, payload, log);
+    await sendPagerDutyAlert(channels.pagerduty.routingKey, payload, fingerprint, log);
   }
 
   // Microsoft Teams
   if (channels?.teams?.webhookUrl) {
     await sendTeamsAlert(channels.teams.webhookUrl, payload, log);
-  }
-}
-
-/**
- * Lightweight alert evaluator for non-connection-based hints
- * (replication lag, monitoring failures, etc.).
- * Follows the same dedup/cooldown/notify logic as evaluateAlerts.
- */
-export async function evaluateHintsForDb(
-  monitoredDbId: string,
-  hints: GeneratedHint[],
-  log: FastifyBaseLogger
-): Promise<void> {
-  if (hints.length === 0) return;
-
-  // 1. Fetch enabled alert rules for this database
-  const rules = await db
-    .select()
-    .from(alertRules)
-    .where(
-      and(
-        eq(alertRules.monitoredDbId, monitoredDbId),
-        eq(alertRules.enabled, true)
-      )
-    );
-
-  if (rules.length === 0) return;
-
-  const ruleMap = new Map(rules.map((r) => [r.alertType, r]));
-
-  // 2. Fetch the database record for notification context
-  const [monitoredDb] = await db
-    .select({ name: monitoredDatabases.name, environment: monitoredDatabases.environment })
-    .from(monitoredDatabases)
-    .where(eq(monitoredDatabases.id, monitoredDbId))
-    .limit(1);
-
-  if (!monitoredDb) return;
-
-  // 3. Process each hint
-  for (const hint of hints) {
-    const alertType = hintToAlertType(hint.ruleType);
-    if (!alertType) continue;
-
-    const rule = ruleMap.get(alertType);
-    if (!rule) continue;
-
-    const fingerprint = generateFingerprint(monitoredDbId, hint);
-
-    // Check for existing active alert with same fingerprint
-    const [existingAlert] = await db
-      .select()
-      .from(alerts)
-      .where(
-        and(
-          eq(alerts.fingerprint, fingerprint),
-          eq(alerts.monitoredDbId, monitoredDbId),
-          isNull(alerts.resolvedAt)
-        )
-      )
-      .orderBy(desc(alerts.firedAt))
-      .limit(1);
-
-    const now = new Date();
-
-    if (existingAlert) {
-      const cooldownMs = rule.cooldownMinutes * 60_000;
-      const lastNotified = existingAlert.lastNotifiedAt ?? existingAlert.firedAt;
-      const timeSinceNotified = now.getTime() - new Date(lastNotified).getTime();
-
-      if (timeSinceNotified >= cooldownMs) {
-        await db
-          .update(alerts)
-          .set({ lastNotifiedAt: now })
-          .where(eq(alerts.id, existingAlert.id));
-
-        await dispatchNotification(rule.channels as ChannelsConfig, {
-          alertType,
-          severity: hint.severity as "warning" | "critical",
-          databaseName: monitoredDb.name,
-          environment: monitoredDb.environment,
-          rootCauseHint: hint.description,
-          details: hint.metadata,
-          firedAt: now.toISOString(),
-        dashboardUrl: `${config.dashboardBaseUrl}/databases/${monitoredDbId}/alerts`,
-        }, log);
-      }
-    } else {
-      await db.insert(alerts).values({
-        monitoredDbId,
-        alertType,
-        severity: hint.severity as "warning" | "critical",
-        fingerprint,
-        details: hint.metadata,
-        rootCauseHint: hint.description,
-        firedAt: now,
-        lastNotifiedAt: now,
-      });
-
-      log.info({ monitoredDbId, alertType, fingerprint }, "New alert fired");
-
-      await dispatchNotification(rule.channels as ChannelsConfig, {
-        alertType,
-        severity: hint.severity as "warning" | "critical",
-        databaseName: monitoredDb.name,
-        environment: monitoredDb.environment,
-        rootCauseHint: hint.description,
-        details: hint.metadata,
-        firedAt: now.toISOString(),
-        dashboardUrl: `${config.dashboardBaseUrl}/databases/${monitoredDbId}/alerts`,
-      }, log);
-    }
   }
 }

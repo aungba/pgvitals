@@ -33,6 +33,30 @@ export function hintToAlertType(
   return map[ruleType] ?? null;
 }
 
+/** The checks that raise alerts. Each one runs on its own schedule. */
+export type AlertSource = "connections" | "replication" | "slots" | "plans" | "pooler";
+
+const SOURCE_BY_PREFIX: Record<string, AlertSource> = {
+  idle_in_txn: "connections",
+  conn_hog: "connections",
+  block_chain: "connections",
+  conn_exhaust: "connections",
+  conn_spike: "connections",
+  lock_storm: "connections",
+  // Raised when collection fails, so a successful collection clears it
+  monitor_fail: "connections",
+  repl_lag: "replication",
+  wal_retention: "slots",
+  slot_stalled: "slots",
+  plan_regress: "plans",
+  pool_exhaust: "pooler",
+};
+
+/** Which check raised an alert, and is therefore the only one that may resolve it. */
+export function alertSource(fingerprint: string): AlertSource | null {
+  return SOURCE_BY_PREFIX[fingerprint.split(":")[0]] ?? null;
+}
+
 /**
  * Generates a fingerprint string for alert deduplication.
  * Alerts with the same fingerprint within a cooldown window are suppressed.

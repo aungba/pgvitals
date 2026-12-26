@@ -67,11 +67,12 @@ function formatBytes(bytes: number): string {
 /**
  * Collects replication slots for a monitored database.
  * Returns root-cause hints for inactive or WAL-retaining slots.
+ * Returns null if the check couldn't run, which must not count as "no problems".
  */
 export async function collectReplicationSlots(
   monitoredDbId: string,
   log: FastifyBaseLogger
-): Promise<GeneratedHint[]> {
+): Promise<GeneratedHint[] | null> {
   const hints: GeneratedHint[] = [];
 
   const [monitoredDb] = await db
@@ -82,7 +83,7 @@ export async function collectReplicationSlots(
 
   if (!monitoredDb) {
     log.warn({ monitoredDbId }, "DB not found for replication slot collection");
-    return hints;
+    return null;
   }
 
   const connectionString = decrypt(
@@ -196,6 +197,7 @@ export async function collectReplicationSlots(
       { err, monitoredDbId },
       "Failed to query pg_replication_slots (database might be a replica without slot permissions)"
     );
+    return null;
   }
 
   return hints;
