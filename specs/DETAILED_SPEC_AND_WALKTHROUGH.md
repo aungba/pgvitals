@@ -1,7 +1,7 @@
 # PG Vitals — Detailed Technical Specification & Codebase Walkthrough
 
-> **Version:** 0.9.0 | **Last Updated:** 2026-08-25  
-> **Status:** All product phases 1–12, Performance Bottleneck Remediations, and Server-Side Connection History Timeframe Aggregation (15m, 1h, 6h, 24h, 7d, all with PostgreSQL `date_bin` bucketing) implemented: In-Memory Pub/Sub `SessionBroadcaster` ($O(1)$ database query overhead for multi-client SSE live streaming), elimination of duplicate `snapshots.rawPayload` JSON bloat, 250-row chunked bulk session inserts, single-query `verifyDbOwnership` resolution, React Query with custom hooks, Skeleton loading states, and Error Boundaries. Test suite contains 168 tests across 20 test files.
+> **Version:** 0.10.0 | **Last Updated:** 2026-12-26 (synced to commit `5683a7c`, plus the Slack and Stripe fixes of 2026-12-26)  
+> **Status:** Phases 1–12 are built, plus Clerk auth, Stripe billing with a 14-day trial, the GUC Configuration Advisor, the AI Query Optimizer and the public site. The cost estimator was removed. Some features have code but do not work end to end; see [§12](#12-current-state-vs-product-spec) and [§13](#13-known-gaps--technical-debt). Tests: 195 unit tests in 21 files, 33 integration tests against a real Postgres, 10 Playwright tests with a mocked API, and 12 full-stack Playwright tests.
 
 ---
 
@@ -66,6 +66,9 @@ Unlike pganalyze, pgHero, or Datadog, PG Vitals correlates **database-level symp
 │  ├─ Plan Regression Collector│  → EXPLAIN capture + plan shape diffing
 │  ├─ PgBouncer Collector     │  → SHOW POOLS metrics + pool exhaustion
 │  ├─ Schema Diff Collector   │  → information_schema DDL change detection
+│  ├─ Replication Slot Sentinel│  → pg_replication_slots WAL retention
+│  ├─ GUC Advisor (on demand) │  → pg_settings vs. PGTune targets
+│  ├─ AI Optimizer (on demand)│  → Gemini / OpenAI / offline heuristics
 │  └─ Data Retention          │  → tier-based purge (Free=1d, Pro=30d, Team=90d)
 └────────────┬──────────────┘
              │ Writes via Drizzle ORM
@@ -88,7 +91,10 @@ Unlike pganalyze, pgHero, or Datadog, PG Vitals correlates **database-level symp
 │  ├─ Query Performance       │
 │  ├─ Index Advisor           │
 │  ├─ Vacuum & DB Health      │
-│  ├─ Log Insights            │
+│  ├─ Log Insights / Hints    │
+│  ├─ Plans / Schema / Pooler │
+│  ├─ Config (GUC Advisor)    │
+│  ├─ Public site & docs      │
 │  ├─ Team Settings           │
 │  └─ Billing Settings        │
 └────────────────────────────┘
@@ -98,10 +104,13 @@ Unlike pganalyze, pgHero, or Datadog, PG Vitals correlates **database-level symp
 
 | From | To | Protocol |
 |------|-----|----------|
-| Collector → Customer DB | `postgres` (ephemeral connections via `postgres.js`) | Read-only SQL |
+| Collector → Customer DB | `postgres.js` via `TargetDbClientPool` (max 2 connections per DB, 3 min idle eviction) | Monitoring SQL, plus `pg_terminate_backend` on request |
 | Collector → TimescaleDB | `drizzle-orm` over `postgres.js` (persistent pool) | SQL |
 | Collector → Redis | `ioredis` | BullMQ protocol |
-| Web → Collector | `fetch()` over HTTP | REST JSON |
+| Web → Collector | `fetch()` over HTTP with Clerk JWT | REST JSON + SSE |
+| Collector → Clerk | `@clerk/backend` | JWT verification |
+| Collector ↔ Stripe | `stripe` SDK / webhook | Checkout, portal, subscription events |
+| Collector → Gemini / OpenAI | `fetch()` (only if an API key is set) | HTTPS JSON; sends query text and plan |
 | Collector → Slack | `fetch()` | Webhook POST |
 | Collector → Email (SMTP) | `nodemailer` | SMTP/TLS |
 | Collector → PagerDuty | `fetch()` | Events API v2 POST |
@@ -132,11 +141,13 @@ pgvitals/
 │   │   │   │   ├── org.ts            # Organization & team member management
 │   │   │   │   ├── billing.ts        # Billing/subscription routes
 │   │   │   │   ├── schema-events.ts  # Schema change event history
-│   │   │   │   └── pooler.ts         # PgBouncer pool metrics & history
+│   │   │   │   ├── pooler.ts         # PgBouncer pool metrics & history
+│   │   │   │   ├── guc-advisor.ts    # PostgreSQL configuration advice
+│   │   │   │   └── remediation.ts    # Session termination + Slack interactions
 │   │   │   ├── collector/
 │   │   │   │   ├── scheduler.ts      # BullMQ queue/worker lifecycle
 │   │   │   │   ├── connection-collector.ts  # pg_stat_activity + pg_locks polling
-│   │   │   │   ├── rules-engine.ts   # 5 heuristic rules → root-cause hints
+│   │   │   │   ├── rules-engine.ts   # 7 heuristic rules → root-cause hints
 │   │   │   │   ├── query-stats-collector.ts # pg_stat_statements polling
 │   │   │   │   ├── explain-capture.ts      # On-demand EXPLAIN plan capture
 │   │   │   │   ├── index-advisor.ts  # Unused/missing index detection
@@ -148,7 +159,13 @@ pgvitals/
 │   │   │   │   ├── pooler-collector.ts       # PgBouncer SHOW POOLS metrics
 │   │   │   │   ├── schema-diff-collector.ts  # DDL change detection via diffing
 │   │   │   │   ├── hypopg-simulator.ts       # HypoPG hypothetical index simulation
-│   │   │   │   ├── rollup-collector.ts       # Continuous 5m/1h/1d metrics rollups
+│   │   │   │   ├── rollup-collector.ts       # 5m/1h/1d rollups (not scheduled, see §13)
+│   │   │   │   ├── replication-slot-collector.ts # Slot WAL retention sentinel
+│   │   │   │   ├── sql-advisor.ts            # SQL-aware index DDL generation
+│   │   │   │   ├── ai-query-optimizer.ts     # Gemini/OpenAI/heuristic query rewriter
+│   │   │   │   ├── guc-advisor.ts            # PGTune-style settings engine
+│   │   │   │   ├── percentile-calculator.ts  # Log-normal P50/P95/P99 estimation
+│   │   │   │   ├── rules/io-stall-rule.ts    # I/O stall heuristic
 │   │   │   │   └── retention.ts      # Tier-based data purge
 │   │   │   ├── alerting/
 │   │   │   │   ├── engine.ts         # Alert evaluation, dedup, fire/resolve
@@ -165,11 +182,12 @@ pgvitals/
 │   │   │       ├── client-pool.ts    # Managed target DB connection pool (LRU + idle eviction)
 │   │   │       ├── session-broadcaster.ts # Pub/sub event broadcaster for multi-client SSE live streaming
 │   │   │       ├── redact-query.ts   # Query text literal & comment redaction (PII)
-│   │   │       └── cost-model.ts     # Cost-per-query USD estimation
-│   │   ├── tests/                    # Vitest unit tests (129 tests, 15 suites)
+│   │   │       ├── explain-executor.ts # EXPLAIN with parameter handling
+│   │   │       └── slack-blocks.ts   # Terminate-button Slack payload (unused, see §13)
+│   │   ├── tests-integration/        # Vitest tests on a real Postgres (33 tests, 3 files)
+│   │   ├── tests/                    # Vitest unit tests (195 tests, 21 files)
 │   │   │   ├── encryption.test.ts
 │   │   │   ├── redact-query.test.ts
-│   │   │   ├── cost-model.test.ts
 │   │   │   ├── fingerprint.test.ts
 │   │   │   ├── safe-query.test.ts
 │   │   │   ├── client-pool.test.ts
@@ -197,7 +215,8 @@ pgvitals/
 │       │   │   ├── StatusBadge.tsx      # Environment/state badge
 │       │   │   ├── AlertBanner.tsx      # Active alert notification
 │       │   │   ├── AlertHistory.tsx     # Alert history timeline
-│       │   │   └── ThemeToggle.tsx      # Dark/light mode toggle
+│       │   │   ├── ThemeToggle.tsx      # Dark/light mode toggle
+│       │   │   └── ...                  # Full list in §7.3
 │       │   └── databases/
 │       │       ├── new/page.tsx         # Add database form
 │       │       └── [id]/
@@ -207,15 +226,22 @@ pgvitals/
 │       │           ├── indexes/page.tsx # Index recommendations + HypoPG simulation
 │       │           ├── health/page.tsx  # Vacuum & DB health
 │       │           ├── logs/page.tsx    # Log insights — errors, deadlocks
-│       │           ├── costs/page.tsx   # Query cost estimator dashboard
+│       │           ├── hints/page.tsx   # Root-cause hint history
+│       │           ├── config/page.tsx  # GUC configuration advisor
 │       │           ├── plans/page.tsx   # Plan regression detection timeline
 │       │           ├── pooler/page.tsx  # PgBouncer pool stats dashboard
 │       │           └── schema/page.tsx  # Schema change event log
 │       │   ├── onboarding/
 │       │   │   └── page.tsx            # 7-step onboarding wizard
+│       │   ├── landing, pricing, quickstart, faq, docs/        # Public site
+│       │   ├── security, privacy, terms/                       # Public site
+│       │   ├── sign-in, sign-up/       # Clerk auth pages
 │       │   └── settings/
 │       │       ├── billing/page.tsx     # Billing management
 │       │       └── team/page.tsx        # Organization & team settings
+│       ├── src/middleware.ts           # Clerk route protection
+│       ├── e2e/                        # Playwright tests, mocked API (10 tests, 5 files)
+│       ├── e2e-fullstack/              # Playwright tests, real stack (12 tests, 5 files)
 │       ├── package.json
 │       ├── next.config.ts
 │       └── tsconfig.json
@@ -234,22 +260,27 @@ pgvitals/
 │       │       ├── query-performance.ts # query_stats, explain_captures
 │       │       ├── index-advisor.ts   # index_recommendations
 │       │       ├── vacuum-health.ts   # table_bloat_stats, db_health_snapshots, table_size_history
-│       │       ├── replication.ts     # replication_snapshots
+│       │       ├── replication.ts     # replication_snapshots, replication_slot_snapshots
 │       │       ├── log-insights.ts    # log_insights, db_error_stats
 │       │       ├── schema-events.ts   # schema_events, schema_snapshots
 │       │       ├── query-plans.ts     # query_plan_snapshots
 │       │       ├── pooler.ts          # pooler_snapshots
 │       │       └── rollups.ts         # metric_rollups (5m, 1h, 1d pre-aggregated metrics)
-│       ├── drizzle/                   # Generated SQL migrations (12 files)
+│       ├── drizzle/                   # SQL migrations (20 files, 19 journaled)
 │       ├── drizzle.config.ts
 │       ├── package.json
 │       └── tsconfig.json
 │
 ├── specs/                  # Product specifications
-│   ├── postgres-monitoring-product-spec.md
+│   ├── DETAILED_SPEC_AND_WALKTHROUGH.md   # This file: the as-built spec
+│   ├── UAT_TEST_PLAN.md
+│   ├── postgres-monitoring-product-spec*.md # Original plans v1–v5 (historical)
 │   ├── dark_mode.txt
 │   └── light_mode.txt
 │
+├── docs/                   # User, API, architecture and auth docs
+├── Jenkinsfile             # Build, test, deploy, verify pipeline
+├── ecosystem.config.cjs    # PM2 process config
 ├── docker-compose.yml      # Local dev: TimescaleDB + Redis
 ├── vitest.config.ts        # Vitest test configuration
 ├── package.json            # Workspace root scripts
@@ -286,7 +317,12 @@ pgvitals/
 | **Frontend** | Next.js | 15 | React framework + App Router |
 | **Styling** | Vanilla CSS | — | Custom design system with CSS variables |
 | **Charts** | Recharts | 2.x | Area charts, reference lines, tooltips + custom SVG gauges |
-| **Testing** | Vitest | 4.1 | Unit test framework (80 tests across 5 suites) |
+| **Testing** | Vitest | 4.1 | Unit tests (195 tests in 21 files) |
+| **E2E Testing** | Playwright | 1.62 | 10 tests with a mocked API, 12 against a real collector, Postgres and Redis |
+| **Auth** | Clerk | `@clerk/nextjs` 7, `@clerk/backend` 3 | Sign-in, JWT verification |
+| **Billing** | Stripe | 22 | Checkout, portal, webhooks |
+| **Server State** | TanStack React Query | 5 | Client data fetching and cache |
+| **API Docs** | `@fastify/swagger` + UI | 9 / 6 | OpenAPI + Swagger UI |
 | **Logging** | Pino | 9.6 | Structured JSON logging |
 | **Encryption** | Node crypto | built-in | AES-256-GCM for connection strings |
 
@@ -318,6 +354,10 @@ erDiagram
     monitored_databases ||--o{ schema_snapshots : stores
     monitored_databases ||--o{ query_plan_snapshots : tracks
     monitored_databases ||--o{ pooler_snapshots : monitors
+    monitored_databases ||--o{ query_suggestions : suggests
+    monitored_databases ||--o{ replication_slot_snapshots : monitors
+    monitored_databases ||--o{ autovacuum_starvation_events : records
+    monitored_databases ||--o{ metric_rollups : aggregates
 ```
 
 ### 5.2 Tables — Detailed Schema
@@ -344,6 +384,7 @@ erDiagram
 | `db_error_stats` | `captured_at` | Aggregate error counters from pg_stat_database |
 | `query_plan_snapshots` | `captured_at` | EXPLAIN plan shapes for regression detection |
 | `pooler_snapshots` | `captured_at` | PgBouncer pool metrics (cl_active, cl_waiting, etc.) |
+| `replication_slot_snapshots` | `captured_at` | Per-slot retained WAL bytes, activity and status |
 
 > [!NOTE]
 > Hypertables use composite primary keys `(id, partition_column)` because TimescaleDB requires the partitioning column in any unique index.
@@ -361,6 +402,8 @@ erDiagram
 | `query_suggestions` | AI-style query optimization suggestions |
 | `schema_events` | DDL change events detected via schema diffing |
 | `schema_snapshots` | Periodic schema state snapshots for diffing |
+| `autovacuum_starvation_events` | Starved tables and worker saturation at detection time |
+| `metric_rollups` | 5m/1h/1d aggregates. Defined in Drizzle only: **no migration creates it** (§13) |
 
 ### 5.3 Enums
 
@@ -369,23 +412,27 @@ erDiagram
 | `plan_tier` | `free`, `pro`, `team` |
 | `user_role` | `owner`, `admin`, `member` |
 | `environment` | `production`, `staging`, `development` |
-| `alert_type` | `idle_in_transaction`, `connection_hog`, `blocking_chain`, `connection_exhaustion`, `connection_spike`, `replication_lag`, `monitoring_failure`, `pool_exhaustion` |
+| `alert_type` | `idle_in_transaction`, `connection_hog`, `blocking_chain`, `connection_exhaustion`, `connection_spike`, `replication_lag`, `monitoring_failure`, `pool_exhaustion`, `wal_retention_risk`, `replication_slot_stalled`, `invalid_indexes`, `lock_queue_storm`, `checkpoint_sync_stall` |
 | `alert_severity` | `warning`, `critical` |
-| `recommendation_type` | `unused`, `missing` |
+| `recommendation_type` | `unused`, `missing`, `invalid`, `redundant`, `bloat` |
 | `log_severity` | `error`, `warning`, `info` |
 
 ### 5.4 Key Schema Details
 
+**`organizations`** — Tenant, plan and billing state:
+- `plan_tier`, `clerk_org_id`, `stripe_customer_id`, `stripe_subscription_id`
+- `trial_started_at`, `trial_ends_at`, `has_used_trial` — 14-day trial, set when the org is created at first login
+
 **`monitored_databases`** — Central entity linking all monitoring data:
 - `connection_string_encrypted` — AES-256-GCM encrypted (format: `iv:authTag:ciphertext`)
-- `pgbouncer_connection_string_encrypted` — Optional AES-256-GCM encrypted PgBouncer admin connection
+- `pgbouncer_connection_string_encrypted` — Optional AES-256-GCM encrypted PgBouncer admin connection. No API or UI sets it yet (§13)
 - `is_active` — Controls whether the scheduler polls this database (stored as varchar `"true"/"false"`)
 - All child tables cascade on delete
 
 **`snapshots`** — Stores aggregated connection metrics:
 - `connection_count`, `active_count`, `idle_count`, `idle_in_txn_count`, `idle_in_txn_aborted_count`
 - `max_connections` — from `SHOW max_connections`
-- `raw_payload` — Full sessions + blocking pairs as JSONB
+- `raw_payload` — Blocking pairs only; sessions live in `sessions_snapshot`
 
 **`sessions_snapshot`** — Per-session detail:
 - `blocking_pid` — nullable FK-like reference to the blocking session
@@ -395,29 +442,37 @@ erDiagram
 **`query_stats`** — Per-query fingerprint metrics:
 - `pct_of_total_time` — precomputed percentage of total database time
 - Sorted by `total_exec_time DESC`, limited to top 100 per poll
+- `stddev_exec_time`, `p95_exec_time`, `p99_exec_time`, `variance_ratio` — tail latency estimates
+- `blk_read_time`, `blk_write_time`, `io_time_percentage` — I/O timing (needs `track_io_timing`)
 
 ### 5.5 Migrations
 
-12 migration files in `drizzle/`:
+20 SQL files in `drizzle/`, 19 of them in the Drizzle journal:
 
 | Migration | Content |
 |-----------|---------|
 | `0000_ordinary_the_executioner.sql` | Initial schema: orgs, users, monitored_databases, snapshots, sessions_snapshot, root_cause_hints |
 | `0001_lovely_big_bertha.sql` | Alerting: alerts, alert_rules, enums |
-| `0002_add_connection_spike_enum.sql` | Add `connection_spike` to alert_type enum |
+| `0002_add_connection_spike_enum.sql` | Not journaled, never runs. `0002_bitter_robbie_robertson` adds `connection_spike` instead |
 | `0002_bitter_robbie_robertson.sql` | Query performance: query_stats, explain_captures |
 | `0003_late_meltdown.sql` | Index advisor: index_recommendations |
 | `0004_loving_lester.sql` | Vacuum health: table_bloat_stats, db_health_snapshots |
-| `0005_query_suggestions.sql` | Query suggestions table |
-| `0006_table_size_history.sql` | Table size history for growth forecast |
-| `0007_db_health_txid.sql` | TX ID wraparound fields in db_health_snapshots |
+| `0005_add_clerk_stripe_columns.sql` | Clerk and Stripe IDs on organizations and users |
+| `0005_query_suggestions.sql` | Query suggestions table, `temp_blks_written` |
+| `0006_cache_and_growth.sql` | Per-table cache hit ratios, table size history |
+| `0007_xid_wraparound.sql` | TX ID wraparound fields in db_health_snapshots |
 | `0008_replication_snapshots.sql` | Replication lag monitoring snapshots |
 | `0009_log_insights.sql` | Log insights + error stats tables |
 | `0010_spec_sync_gaps.sql` | Replication lag + monitoring failure alert types, bloat estimation columns |
 | `0011_phase_8_10_features.sql` | Schema events, query plan snapshots, pooler snapshots, PgBouncer connection field, pool exhaustion alert type |
-| `0012_alert_feedback.sql` | Alert feedback columns (feedback enum + feedback_at timestamp) |
+| `0012_alert_feedback.sql` | Alert `feedback` (varchar with CHECK) and `feedback_at` |
+| `0013_spec_5_features.sql` | Tail latency and I/O columns, autovacuum starvation events |
+| `0014_dba_features_phase1.sql` | Replication slot snapshots, slot/index alert types, new index recommendation types |
+| `0015_dba_features_phase2_4.sql` | Lock storm and checkpoint alert types, HOT update, checkpoint, WAL and archiver columns |
+| `0016_add_trial_columns.sql` | Trial columns on organizations |
+| `0017_table_size_history_indexes.sql` | Table size history indexes |
 
-The `migrate.ts` script runs Drizzle migrations **then** creates TimescaleDB hypertables idempotently via raw SQL.
+The `migrate.ts` script runs Drizzle migrations **then** creates six TimescaleDB hypertables idempotently via raw SQL. The other five are created inside migrations `0008`, `0009` and `0011`.
 
 ---
 
@@ -430,11 +485,12 @@ The `migrate.ts` script runs Drizzle migrations **then** creates TimescaleDB hyp
 Startup sequence:
 1. Load environment via `dotenv/config`
 2. Create Fastify instance with Pino structured logging
-3. Register CORS (all origins in dev)
-4. Register all route plugins
-5. Add `/health` endpoint
-6. Start BullMQ scheduler (`startScheduler()`)
-7. Start HTTP server on `COLLECTOR_PORT` (default 3001)
+3. Register CORS (all origins outside production, `ALLOWED_ORIGINS` in production)
+4. Register OpenAPI and Swagger UI at `/documentation`
+5. Register all route plugins
+6. Add `/health` endpoint
+7. Start BullMQ scheduler (`startScheduler()`)
+8. Start HTTP server on `COLLECTOR_PORT` (default 3001)
 
 Graceful shutdown (`SIGINT`/`SIGTERM`): stops scheduler → closes Fastify → exits.
 
@@ -444,13 +500,22 @@ Graceful shutdown (`SIGINT`/`SIGTERM`): stops scheduler → closes Fastify → e
 
 | Config Key | Env Var | Default | Required |
 |-----------|---------|---------|----------|
-| `databaseUrl` | `DATABASE_URL` | — | ✅ |
+| `databaseUrl` | `DATABASE_URL` | local dev URL | ✅ in production |
 | `redisUrl` | `REDIS_URL` | `redis://localhost:6379` | ❌ |
 | `collectorPort` | `COLLECTOR_PORT` | `3001` | ❌ |
 | `pollingIntervalMs` | `POLLING_INTERVAL_MS` | `10000` (10s) | ❌ |
 | `queryStatsIntervalMs` | `QUERY_STATS_INTERVAL_MS` | `300000` (5min) | ❌ |
-| `encryptionKey` | `ENCRYPTION_KEY` | — | ✅ |
+| `encryptionKey` | `ENCRYPTION_KEY` | none; the collector refuses to start if it is missing, malformed or the old public default | ✅ |
 | `dashboardBaseUrl` | `DASHBOARD_BASE_URL` | `http://localhost:3000` | ❌ |
+| `allowedOrigins` | `ALLOWED_ORIGINS` (comma-separated) | dashboard URL + localhost | ❌ |
+| `clerkSecretKey` | `CLERK_SECRET_KEY` | empty = auth disabled (dev mode) | ✅ in production |
+| `clerkPublishableKey` | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | empty | ✅ in production |
+| `slackSigningSecret` | `SLACK_SIGNING_SECRET` | empty = Slack endpoint returns 503 | ❌ |
+| `stripeSecretKey` | `STRIPE_SECRET_KEY` | empty = billing returns 503 | ❌ |
+| `stripeWebhookSecret` | `STRIPE_WEBHOOK_SECRET` | empty | ❌ |
+| `stripeProPriceId` / `stripeTeamPriceId` | `STRIPE_PRO_PRICE_ID` / `STRIPE_TEAM_PRICE_ID` | empty | ❌ |
+
+Read directly from the environment, not through `config.ts`: `GEMINI_API_KEY`, `OPENAI_API_KEY`, `DISK_LIMIT_BYTES` (growth forecast, default 100 GB) and `LOG_LEVEL`. The web app also reads `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_STRIPE_PRO_PRICE_ID` and `NEXT_PUBLIC_STRIPE_TEAM_PRICE_ID`.
 
 ### 6.3 Scheduler (BullMQ)
 
@@ -471,7 +536,8 @@ collectSnapshot() → evaluateRules() → evaluateAlerts()
 **Query stats job** (5min cycle):
 ```
 collectQueryStats() → analyzeIndexes() → collectVacuumHealth()
-  → analyzeQuerySuggestions() → collectReplicationLag() → collectLogInsights()
+  → analyzeQuerySuggestions() → collectReplicationLag() → collectReplicationSlots()
+  → collectLogInsights()
   → collectPlanSnapshots() → collectPoolerStats()
 ```
 
@@ -480,6 +546,9 @@ collectQueryStats() → analyzeIndexes() → collectVacuumHealth()
 purgeOldData() — tier-based retention (Free=1d, Pro=30d, Team=90d)
 collectSchemaDiff() — DDL change detection for all active databases
 ```
+
+After 3 consecutive connection poll failures, the scheduler raises a `monitoring_failure` alert. `rollup-collector.ts` is not part of any cycle.
+
 - On startup: clears stale repeatable jobs → schedules for all active databases
 - `scheduleDatabase()` / `unscheduleDatabase()` — called when DBs are added/removed via API
 - `purgeOldData()` — runs on startup + every 24h via `setInterval`
@@ -496,15 +565,16 @@ collectSchemaDiff() — DDL change detection for all active databases
 **Output pipeline:**
 1. Computes aggregates (active/idle/idle-in-txn counts)
 2. Builds blocking map (blocked_pid → blocking_pid)
-3. Inserts into `snapshots` table (with raw payload as JSONB)
-4. Inserts per-session rows into `sessions_snapshot`
-5. Returns `CollectionResult` for downstream rules/alerting
+3. Inserts into `snapshots` table (blocking pairs as JSONB)
+4. Inserts per-session rows into `sessions_snapshot` in chunks of 250, with query text redacted
+5. Publishes sessions to `SessionBroadcaster` for SSE clients
+6. Returns `CollectionResult` for downstream rules/alerting
 
 ### 6.5 Rules Engine
 
 **File:** `src/collector/rules-engine.ts`
 
-6 heuristic rules evaluated per snapshot:
+7 heuristic rules evaluated per snapshot:
 
 | # | Rule | Severity | Threshold | What It Detects |
 |---|------|----------|-----------|-----------------|
@@ -513,11 +583,14 @@ collectSchemaDiff() — DDL change detection for all active databases
 | 3 | `blocking_chain_long` | critical | >30s | Lock chains where blocked session waits >30s |
 | 4 | `connection_exhaustion` | critical | >80% of max_connections | Approaching connection limit; checks for pooler |
 | 5 | `connection_spike` | warning | >50% increase from previous snapshot (min 10 conns) | Sudden jump in connection count |
-| 6 | `micro_query_lock_storm` | critical / warning | ≥3 concurrent write/lock sessions or >15 calls/sec consuming >20% CPU | High-frequency micro-queries clashing on row/table locks and saturating CPU |
+| 6 | `micro_query_lock_storm` | warning / critical | ≥3 active sessions on the same write/lock statement; critical if any waits on a lock or ≥5 sessions | Concurrent statements contending on hot rows |
+| 7 | `lock_queue_storm` | critical | One session blocking ≥2 others | Root blocker of a lock cascade; flags DDL and suggests a terminate statement |
 
 Each rule generates `GeneratedHint` objects that are:
 - Inserted into `root_cause_hints` table
 - Passed to the alerting engine for notification
+
+`micro_query_lock_storm` is stored as a hint only: it has no alert type, so it never notifies.
 
 ### 6.6 Alerting System
 
@@ -530,7 +603,9 @@ Each rule generates `GeneratedHint` objects that are:
 4. For each hint:
    - If matching active alert exists and cooldown elapsed → re-notify
    - If no matching alert → insert new alert + notify
-5. Resolve alerts no longer detected (fingerprint not in current cycle)
+5. Resolve every open alert whose fingerprint is not in the current cycle
+
+`evaluateHintsForDb()` runs steps 1–4 for hints from the 5-minute cycle (replication, slots, plans, pooler) and for monitoring failures. Step 5 does not separate the two sources, so the next 10-second cycle resolves those alerts too early (§13).
 
 #### Fingerprinting (`src/alerting/fingerprint.ts`)
 
@@ -545,6 +620,12 @@ Generates unique strings per alert type:
 | replication_lag | `repl_lag:{dbId}:{replicaName}` |
 | monitoring_failure | `monitor_fail:{dbId}` |
 | pool_exhaustion | `pool_exhaust:{dbId}:{poolName}` |
+| plan regression (sent as `monitoring_failure`) | `plan_regress:{dbId}:{queryid}` |
+| wal_retention_risk | `wal_retention:{dbId}:{slotName}` |
+| replication_slot_stalled | `slot_stalled:{dbId}:{slotName}` |
+| lock_queue_storm | `lock_storm:{dbId}:{rootPid}` |
+| invalid_indexes (never emitted) | `invalid_idx:{dbId}:{indexName}` |
+| checkpoint_sync_stall (never emitted) | `checkpoint_sync:{dbId}` |
 
 #### Notifier (`src/alerting/notifier.ts`)
 
@@ -581,7 +662,7 @@ Generates unique strings per alert type:
 - Posts to PagerDuty Events API v2 (`events.pagerduty.com/v2/enqueue`)
 - Maps alert severity to PagerDuty severity (critical/warning/error/info)
 - Sets `routing_key`, `dedup_key` (from alert fingerprint), `source`, `component`
-- Sends `resolve` events when alerts are resolved
+- Sends `trigger` events only; incidents are not resolved automatically (§13)
 
 **Microsoft Teams:**
 - Posts Adaptive Cards to Teams Incoming Webhook connector
@@ -602,15 +683,18 @@ Generates unique strings per alert type:
 **File:** `src/collector/explain-capture.ts`
 
 - Triggered on-demand via API (not automatic)
-- Uses `EXPLAIN (FORMAT JSON, BUFFERS, COSTS)` — **no ANALYZE** for safety
+- Uses `EXPLAIN (FORMAT JSON, COSTS)` through `lib/explain-executor.ts`; the app never adds `ANALYZE`
+- Rejects utility statements and truncated query text with a clear error
+- Handles `$N` parameters with user-supplied bindings, then context-aware substitution. The planned `PREPARE` + `GENERIC_PLAN` step never succeeds (§13)
+- Saves to `explain_captures` and `query_plan_snapshots`
 - Parses plan tree recursively, detecting 4 warning types:
 
 | Warning | Condition |
 |---------|-----------|
 | `seq_scan_large_table` | Seq Scan with >10,000 estimated rows |
 | `nested_loop_high_rows` | Nested Loop producing >10,000 rows |
-| `high_cache_miss` | Read blocks > hit blocks |
-| `sort_disk_spill` | Sort method contains "external" |
+| `high_cache_miss` | Read blocks > hit blocks (cannot trigger without `BUFFERS`/`ANALYZE`) |
+| `sort_disk_spill` | Sort method contains "external" (cannot trigger without `ANALYZE`) |
 
 ### 6.8b SQL-Aware Index & Query Advisor
 
@@ -646,7 +730,7 @@ Analyzes historical query statistics to generate actionable, statement-aware arc
 
 **File:** `src/collector/index-advisor.ts`
 
-Two detection modes:
+Five detection modes:
 
 **Unused Indexes:**
 - Queries `pg_stat_user_indexes` for indexes with 0 scans
@@ -659,7 +743,13 @@ Two detection modes:
 - Generates template `CREATE INDEX CONCURRENTLY` suggestions
 - Impact rating based on sequential scan count
 
-Both modes clear previous un-dismissed recommendations before regenerating.
+**Invalid Indexes:** `indisvalid` or `indisready` is false, left by failed `CONCURRENTLY` builds.
+
+**Redundant Indexes:** non-unique indexes whose columns are contained in a longer index with the same leading column.
+
+**Bloated Indexes:** estimates B-tree page bloat and suggests `REINDEX INDEX CONCURRENTLY`.
+
+All modes clear previous un-dismissed recommendations before regenerating.
 
 ### 6.10a HypoPG Index Simulator
 
@@ -667,7 +757,7 @@ Both modes clear previous un-dismissed recommendations before regenerating.
 
 Allows users to simulate hypothetical indexes using the HypoPG extension (opt-in):
 
-1. Checks if HypoPG extension is installed (`SELECT * FROM hypopg()`)
+1. Checks if HypoPG extension is installed (`pg_extension`)
 2. Automatically normalizes DDL by stripping `CONCURRENTLY` (since HypoPG hypothetical indexes are in-memory and reject `CONCURRENTLY`)
 3. Parses target table name supporting quoted identifiers (`ON "table"`)
 4. Creates a session-scoped hypothetical index via `SELECT hypopg_create_index(ddl)`
@@ -677,6 +767,9 @@ Allows users to simulate hypothetical indexes using the HypoPG extension (opt-in
 8. Returns: `costBefore`, `costAfter`, `costReductionPct`, `planBefore`, `planAfter`
 9. Propagates underlying database error diagnostics on simulation failures
 10. All operations use a single connection (HypoPG indexes are session-scoped)
+
+> [!WARNING]
+> `parsePlan()` reads the wrong level of the EXPLAIN JSON, so costs come back as 0 and plan nodes as "Unknown" (§13).
 
 Exposed via `POST /api/databases/:id/indexes/simulate` with `{ indexDdl, testQuery }` body.
 
@@ -699,6 +792,10 @@ Collects two types of data:
 - Buffer stats, DB size, backend count
 - Transaction commit/rollback counts
 - Conflicts, deadlocks, temp file bytes
+- Checkpoint write/sync time, WAL velocity, archiver success and failure counts
+- Transaction ID age and wraparound percentage
+
+Also records per-table HOT update ratio, cache hit ratios and estimated bloat, table size history, and autovacuum starvation events.
 
 ### 6.11 Data Retention
 
@@ -710,8 +807,10 @@ Collects two types of data:
   - Team: 90-day retention
 - Runs on startup + every 24h
 - Determines tier per monitored database via org → plan lookup
-- Purges from 14 tables in order:
-  1. `sessions_snapshot` → 2. `snapshots` → 3. `root_cause_hints` → 4. `alerts` (resolved only) → 5. `query_stats` → 6. `explain_captures` → 7. `index_recommendations` (dismissed only) → 8. `table_bloat_stats` → 9. `db_health_snapshots` → 10. `query_suggestions` → 11. `table_size_history` → 12. `replication_snapshots` → 13. `log_insights` → 14. `db_error_stats`
+- An active trial is stored as `free`, so trial data is kept for 1 day, not the 30 days `plan-limits.ts` promises
+- Not purged: `replication_slot_snapshots`, `autovacuum_starvation_events`, `metric_rollups`
+- Purges from 18 tables in order:
+  1. `sessions_snapshot` → 2. `snapshots` → 3. `root_cause_hints` → 4. `alerts` (resolved only) → 5. `query_stats` → 6. `explain_captures` → 7. `index_recommendations` (dismissed only) → 8. `table_bloat_stats` → 9. `db_health_snapshots` → 10. `query_suggestions` → 11. `table_size_history` → 12. `replication_snapshots` → 13. `log_insights` → 14. `db_error_stats` → 15. `query_plan_snapshots` → 16. `pooler_snapshots` → 17. `schema_events` → 18. `schema_snapshots`
 
 ### 6.12 Replication Lag Collector
 
@@ -792,33 +891,95 @@ Detects DDL changes (CREATE/DROP table/column/index) via periodic schema diffing
 4. Generates `schema_events` records for each detected change
 5. Runs daily (not per-poll) to minimize overhead
 
-### 6.17 Security Layer
+### 6.17 Replication Slot Sentinel
+
+**File:** `src/collector/replication-slot-collector.ts`
+
+- Reads `pg_replication_slots` every 5 minutes and computes retained WAL per slot
+- Warning at 250 MB retained, critical at 1,000 MB
+- Emits `wal_retention_risk` and `replication_slot_stalled` hints
+
+### 6.18 GUC Configuration Advisor
+
+**Files:** `src/collector/guc-advisor.ts`, `src/routes/guc-advisor.ts`
+
+- Compares live `pg_settings` with PGTune-style targets for 19 settings
+- Inputs: RAM, CPU cores, disk type (`ssd`/`hdd`/`san`), workload (`web`/`oltp`/`dw`/`mixed`/`desktop`), max connections
+- Defaults to 8 GB RAM, 4 cores and SSD; hardware is not detected
+- Returns a status per setting, whether it needs a restart, an `ALTER SYSTEM` script and a `postgresql.conf` snippet. It never applies changes
+- If `pg_settings` cannot be read, it still returns advice based on defaults
+
+### 6.19 AI Query Optimizer
+
+**File:** `src/collector/ai-query-optimizer.ts`
+
+- Tries Gemini (`gemini-2.0-flash`) if `GEMINI_API_KEY` is set, then OpenAI (`gpt-4o-mini`) if `OPENAI_API_KEY` is set, then offline heuristics
+- Returns a summary, bottlenecks, rewritten SQL, index DDL, an estimated speedup and the `provider` used
+- Provider errors fall through silently to the next option
+- With a key set, query text and plan JSON leave the deployment
+
+### 6.20 Authentication, Roles & Plan Limits
+
+**Files:** `src/middleware/auth.ts`, `src/middleware/plan-limits.ts`
+
+- **Production:** verifies the Clerk JWT and creates the org and user on first login, with a 14-day trial
+- **Dev mode:** without `CLERK_SECRET_KEY`, every request acts as the first org in the database
+- **Roles:** `requireRole()` guards writes; org routes check roles inline
+- **Isolation:** routes check that the database belongs to the caller's org (exceptions in §13)
+
+| Limit | Free | Trial (14 days) | Pro | Team |
+|-------|------|-----------------|-----|------|
+| Monitored databases | 1 | 2 | 5 | 15 |
+| Team members | 1 | 1 | 1 | Unlimited |
+| Retention (intended) | 1 day | 30 days | 30 days | 90 days |
+| Alert rules, queries, indexes, health | ❌ | ✅ | ✅ | ✅ |
+
+Replication and log insights are meant to be Pro+, but their routes do not enforce it (§13).
+
+### 6.21 Billing
+
+**File:** `src/routes/billing.ts`
+
+- Flat tiers: Pro $39/month, Team $99/month. The Stripe quantity is always 1; `checkDatabaseLimit` enforces the database caps
+- An org that already has a subscription gets a Customer Portal URL from the checkout route, so an upgrade cannot create a second subscription. Plan switching must be enabled in the Stripe portal settings
+- Stripe Checkout and Customer Portal, owner only
+- Webhook handles `checkout.session.completed`, `customer.subscription.updated` and `customer.subscription.deleted`. The signature is checked against the raw request body
+- `pnpm --filter @pgvitals/collector billing:check` lists subscriptions with quantity above 1, left by an earlier per-database sync. `--reset` sets them to 1 without refunds
+
+### 6.22 Session Termination
+
+**File:** `src/routes/remediation.ts`
+
+- Owners and admins can call `pg_terminate_backend` through the API. No dashboard button calls it yet
+- The monitoring role needs `pg_signal_backend`, which the read-only setup does not grant
+- The Slack interaction endpoint returns 503 unless `SLACK_SIGNING_SECRET` is set, and accepts only form-encoded requests with a valid signature less than 5 minutes old
+- One secret serves the whole deployment, so it cannot separate customers. Set it only when a single trusted Slack app is used
+- No alert sends the Terminate button yet (§13)
+
+### 6.23 Security Layer
 
 **Encryption (`src/lib/encryption.ts`):**
 - Algorithm: AES-256-GCM
 - Key: 32-byte hex-encoded (`ENCRYPTION_KEY` env var)
+- `pnpm --filter @pgvitals/collector encryption:check` checks the key and how many saved connection strings it decrypts. Jenkins runs it before restarting, so a bad key stops the deploy and the old version keeps running
+- `pnpm --filter @pgvitals/collector encryption:rotate` re-encrypts saved connection strings from `OLD_ENCRYPTION_KEY` to `ENCRYPTION_KEY`. Dry run unless `--apply` is given; all or nothing
 - Format: `iv:authTag:ciphertext` (all hex)
 - IV: 16 random bytes per encryption
 - Auth tag: 16 bytes (GCM authentication)
 
 **Safe Query (`src/lib/safe-query.ts`):**
 - Validates SQL starts with `SELECT`, `SHOW`, `WITH`, or `EXPLAIN`
-- Rejects any write operations at the code level (defense in depth)
-- Creates ephemeral connections (max 1, idle timeout 5s)
+- Checks only the first keyword. It does not block a second statement after `;` or functions with side effects, so the database role's own privileges are the real boundary
+- Every query runs in a `BEGIN READ ONLY` transaction and is sent as a single statement, so Postgres refuses writes and nothing can be appended
+- Does not set `statement_timeout`; the timeout is client-side
+- Uses `TargetDbClientPool` by default (max 2 connections per DB, 3 min idle eviction)
 - Configurable query timeout (default 10s, override per-call)
 
 **Query Text Redaction (`src/lib/redact-query.ts`):**
 - Strips literal values from SQL query text before storage
-- Replaces: single-quoted strings → `$1`, numeric literals → `$N`, UUID patterns → `$UUID`, hex literals → `$HEX`, boolean literals → `$BOOL`
-- Applied to `pg_stat_activity` query text during connection collection
-- Prevents accidental PII/secret leakage in stored query text
-
-**Cost-Per-Query Estimator (`src/lib/cost-model.ts`):**
-- Estimates monthly IO + CPU cost per query in USD
-- Default cost model based on AWS RDS gp3 pricing ($0.08/M IOPS, ~$0.26/hr vCPU)
-- Customizable via API query parameters
-- Extrapolates from snapshot window to monthly volume
-- Results clearly labeled as directional estimates
+- Replaces string, numeric, UUID, hex, boolean and dollar-quoted literals with sequential `$1`, `$2`, … and credentials in comments with `[REDACTED]`
+- Applied to `sessions_snapshot` and SSE session data; best effort, not a guarantee
+- Not applied to rules-engine hints, so hints and alerts can contain raw query text (§13)
 
 ---
 
@@ -828,7 +989,8 @@ Detects DDL changes (CREATE/DROP table/column/index) via periodic schema diffing
 
 - **Next.js 15** with App Router
 - All pages are `"use client"` components (client-side rendering + fetch)
-- Data fetching via `NEXT_PUBLIC_API_URL` → collector API
+- Data fetching via `NEXT_PUBLIC_API_URL` → collector API, with the Clerk token attached
+- `src/middleware.ts` protects all non-public routes when Clerk is configured
 - 10-second auto-refresh intervals on dashboard pages
 
 ### 7.2 Pages
@@ -844,13 +1006,18 @@ Detects DDL changes (CREATE/DROP table/column/index) via periodic schema diffing
 | `/databases/[id]/indexes` | `databases/[id]/indexes/page.tsx` | Index advisor — default table view (toggleable to cards), reclaimable disk space & seq scan summary, search, sort, filter chips, CONCURRENTLY safe DDL, expandable indexdef, HypoPG simulation |
 | `/databases/[id]/health` | `databases/[id]/health/page.tsx` | Health score banner (0-100) + 4-tab layout (Overview/VACUUM & Bloat/Storage/Replication) with search, sort, filter, expandable rows, copy-to-clipboard VACUUM commands, disk growth sparklines |
 | `/databases/[id]/logs` | `databases/[id]/logs/page.tsx` | Log insights — errors, deadlocks, rollbacks |
-| `/databases/[id]/costs` | `databases/[id]/costs/page.tsx` | Query cost estimator — monthly IO+CPU cost per query |
+| `/databases/[id]/config` | `databases/[id]/config/page.tsx` | GUC advisor — hardware profile form, per-setting status, copyable `ALTER SYSTEM` and `postgresql.conf` output |
 | `/databases/[id]/plans` | `databases/[id]/plans/page.tsx` | Plan regression timeline — multi-factor regression scoring, side-by-side diffing (`PlanDiffVisualizer`), SVG map tree (`PlanTreeVisualizer`), flat list (`PlanListView`), cost evolution chart, on-demand capture |
 | `/databases/[id]/pooler` | `databases/[id]/pooler/page.tsx` | PgBouncer pool stats — active/waiting clients, pool utilization |
 | `/databases/[id]/schema` | `databases/[id]/schema/page.tsx` | Schema change event log — DDL events with diffs |
 | `/onboarding` | `onboarding/page.tsx` | 7-step onboarding wizard (connection validation, capability detection, setup SQL, Slack config) |
 | `/settings/billing` | `settings/billing/page.tsx` | Billing/subscription management |
 | `/settings/team` | `settings/team/page.tsx` | Organization & team member management |
+| `/sign-in`, `/sign-up` | `sign-in/`, `sign-up/` | Clerk authentication |
+| `/landing` (and `/` when signed out) | `landing/page.tsx` | Marketing page |
+| `/pricing` | `pricing/page.tsx` | Plan comparison |
+| `/docs`, `/quickstart`, `/faq` | same name | Public documentation |
+| `/security`, `/privacy`, `/terms` | same name | Trust and legal pages |
 
 ### 7.3 Components
 
@@ -874,6 +1041,12 @@ Detects DDL changes (CREATE/DROP table/column/index) via periodic schema diffing
 | `ErrorBoundary` | React class Error Boundary with retry trigger to isolate chart/table failures |
 | `Skeleton` | Shimmering card, chart, and table loading skeleton placeholders |
 | `QueryProvider` | Global `@tanstack/react-query` context provider |
+| `AppShell` | Chooses the dashboard shell or the public layout |
+| `AuthTokenProvider` | Makes the Clerk token available to the API client |
+| `DatabaseNav` | 11-tab navigation on database pages |
+| `AiQueryModal` | AI Query Optimizer results (Queries and Plans pages) |
+| `LandingPage`, `PublicNav`, `PublicFooter` | Public site |
+| `CodeCard`, `Logo` | Code block with copy button; brand mark |
 
 ### 7.4 Collapsible Sidebar
 
@@ -905,7 +1078,7 @@ Type-safe fetch wrapper with:
 - Centralized error handling (`ApiError` class with HTTP status)
 - Auto `Content-Type: application/json` for POST/PUT bodies
 - Full TypeScript interfaces for all API responses
-- 35+ API functions covering all collector endpoints
+- 50+ API functions; billing checkout and portal are called directly from the billing page
 
 ### 7.7 React Query Architecture & Monitoring Hooks
 
@@ -914,7 +1087,7 @@ Type-safe fetch wrapper with:
 Standardized `@tanstack/react-query` hooks with window-focus revalidation, automatic cache deduplication, and streaming fallback:
 - `useOverview(dbId, token)`: Overview metrics and connection gauge data (cached with 10s refetch interval).
 - `useSnapshots(dbId, limit, from, to, token, timeframe)`: Time-series connection history snapshots with optional server-side timeframe filtering.
-- `useRollups(dbId, resolution, hours, token)`: Pre-aggregated 5m/1h/1d continuous rollups.
+- `useRollups(dbId, resolution, hours, token)`: 5m/1h/1d rollups. No page uses it and the endpoint has no data (§13).
 - `useQueriesList(dbId, sort, limit, token)`: Query performance metrics with tail latencies.
 - `useLiveSessions(dbId, token)`: Subscribes directly to Server-Sent Events with automatic fallback to polling if disconnected.
 
@@ -948,7 +1121,7 @@ Standardized `@tanstack/react-query` hooks with window-focus revalidation, autom
 | `GET` | `/api/databases/:id/overview` | Latest snapshot + utilization % |
 | `GET` | `/api/databases/:id/sessions` | Latest or historical session details (`?timestamp=` or `?snapshotId=`) |
 | `GET` | `/api/databases/:id/live-sessions` | Real-time Server-Sent Events (SSE) stream for live active sessions & locks |
-| `GET` | `/api/databases/:id/rollups` | Pre-aggregated metric rollups (`?resolution=5m\|1h\|1d&hours=24`) |
+| `GET` | `/api/databases/:id/rollups` | Metric rollups (`?resolution=5m\|1h\|1d&hours=24`). Fails: table is missing (§13) |
 | `GET` | `/api/databases/:id/snapshots` | Time-series snapshots (`?from=&to=&limit=&timeframe=`) with automatic PostgreSQL `date_bin` bucketing for multi-hour ranges (`6h`, `24h`, `7d`, `all`) |
 | `GET` | `/api/databases/:id/hints` | Active or historical root-cause hints (`?hours=&severity=&ruleType=&limit=&offset=`) |
 
@@ -957,8 +1130,7 @@ Standardized `@tanstack/react-query` hooks with window-focus revalidation, autom
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `GET` | `/documentation` | Interactive Swagger UI API documentation portal |
-| `GET` | `/openapi.json` | OpenAPI 3.1 JSON specification |
-
+| `GET` | `/documentation/json` | OpenAPI JSON specification |
 
 ### Alerts
 
@@ -984,8 +1156,22 @@ Standardized `@tanstack/react-query` hooks with window-focus revalidation, autom
 | `GET` | `/api/databases/:id/io-diagnostics` | Storage I/O wait times and `track_io_timing` status |
 | `POST` | `/api/databases/:id/queries/:queryid/explain` | Trigger EXPLAIN capture |
 | `GET` | `/api/databases/:id/queries/:queryid/explains` | List past EXPLAIN captures |
-| `GET` | `/api/databases/:id/queries/cost-estimates` | Estimated monthly cost per query (§2.11) |
+| `GET` | `/api/databases/:id/queries/plan-tracked` | Query IDs that have plan snapshots |
 | `GET` | `/api/databases/:id/queries/:queryid/plans` | Plan shape history + regression markers (§2.10) |
+
+### Query Suggestions & AI
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `GET` | `/api/databases/:id/query-suggestions` | List query suggestions |
+| `POST` | `/api/databases/:id/query-suggestions/:sugId/dismiss` | Dismiss a suggestion (Admin+) |
+| `POST` | `/api/databases/:id/queries/ai-optimize` | Explain and rewrite a query |
+
+### Configuration Advisor
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `GET` | `/api/databases/:id/guc-advice` | Settings advice (`?totalRamGb=&cpuCores=&diskType=&workloadType=&maxConnections=`) |
 
 ### Index Advisor
 
@@ -1003,8 +1189,9 @@ Standardized `@tanstack/react-query` hooks with window-focus revalidation, autom
 |--------|----------|-------------|
 | `GET` | `/api/databases/:id/vacuum-stats` | Latest table bloat stats |
 | `GET` | `/api/databases/:id/health` | Current + 24h health history |
-| `GET` | `/api/databases/:id/table-cache-hit` | Per-table cache hit ratios |
+| `GET` | `/api/databases/:id/cache-hit` | Per-table cache hit ratios |
 | `GET` | `/api/databases/:id/disk-growth` | Table size history + growth forecast |
+| `GET` | `/api/databases/:id/xid-per-table` | Transaction ID age per table |
 | `GET` | `/api/databases/:id/autovacuum/starvation` | Worker pool saturation & starved tables sentinel |
 
 ### Replication
@@ -1013,6 +1200,7 @@ Standardized `@tanstack/react-query` hooks with window-focus revalidation, autom
 |--------|----------|-------------|
 | `GET` | `/api/databases/:id/replication` | Current replication snapshot (per-replica) |
 | `GET` | `/api/databases/:id/replication/history` | Replication lag time-series |
+| `GET` | `/api/databases/:id/replication/slots` | Replication slots and retained WAL |
 
 ### Log Insights
 
@@ -1051,6 +1239,18 @@ Standardized `@tanstack/react-query` hooks with window-focus revalidation, autom
 | `POST` | `/api/org/members` | Invite a new member |
 | `PUT` | `/api/org/members/:memberId` | Update member role |
 | `DELETE` | `/api/org/members/:memberId` | Remove member |
+| `GET` | `/api/invitations` | Pending invites for the signed-in person's verified Clerk email addresses |
+| `POST` | `/api/invitations/:id/accept` | Join the inviting organization. `409` if the person owns an organization with databases, a subscription or other members |
+| `POST` | `/api/invitations/:id/decline` | Delete the invite |
+
+### Billing (owner only)
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `GET` | `/api/billing/status` | Plan, trial and database usage |
+| `POST` | `/api/billing/checkout` | Create a Stripe Checkout session, or a portal session if already subscribed |
+| `POST` | `/api/billing/portal` | Create a Stripe Customer Portal session |
+| `POST` | `/api/billing/webhook` | Stripe events, verified by signature instead of Clerk |
 
 ### System
 
@@ -1084,7 +1284,7 @@ sequenceDiagram
     Worker->>TDB: INSERT snapshots row
     Worker->>TDB: INSERT sessions_snapshot rows
     Worker->>Rules: evaluateRules(result)
-    Rules->>Rules: Check 5 heuristic rules
+    Rules->>Rules: Check 7 heuristic rules
     Rules->>TDB: INSERT root_cause_hints
     Rules-->>Alert: return GeneratedHint[]
     Worker->>Alert: evaluateAlerts(result, hints)
@@ -1120,6 +1320,8 @@ sequenceDiagram
     Worker->>TDB: INSERT table_bloat_stats + db_health_snapshots
     Worker->>CDB: Query pg_stat_replication (replicas)
     Worker->>TDB: INSERT replication_snapshots
+    Worker->>CDB: Query pg_replication_slots
+    Worker->>TDB: INSERT replication_slot_snapshots
     Worker->>CDB: Query pg_stat_database (error counters)
     Worker->>CDB: Query pg_stat_activity (error sessions)
     Worker->>CDB: Query pg_stat_bgwriter (checkpoints)
@@ -1247,8 +1449,18 @@ pnpm dev                          # Start collector (3001) + web (3000)
 | `pnpm build` | All | Build all packages |
 | `pnpm lint` | All | Lint all packages |
 | `pnpm typecheck` | All | Type-check all packages |
-| `pnpm test` | All | Run Vitest test suite (80 tests) |
+| `pnpm test` | All | Run Vitest test suite (195 tests) |
 | `pnpm test:watch` | All | Run Vitest in watch mode |
+| `pnpm test:e2e` | Web | Run Playwright tests (needs a built web app) |
+| `pnpm test:e2e:ui` | Web | Run Playwright in UI mode |
+| `pnpm test:e2e:full` | All | Run the integration and full-stack Playwright tests. Needs Docker; starts throwaway containers from `docker-compose.e2e.yml`, migrates, seeds, builds the web app into `.next-e2e`, then cleans up. `--keep` leaves the containers running |
+
+### 11.4 Production Deployment
+
+- **Jenkins:** checkout → build and unit test in `node:22-slim` → rsync to the server → migrate → restart PM2 → health check
+- **PM2:** `pgvitals-collector` (compiled `dist/`) and `pgvitals-web` (`next start`), one instance each
+- **Nginx:** serves one domain, `/api/` and `/health` to the collector and everything else to Next.js
+- The pipeline does not run typecheck, lint or E2E tests, and it continues if a migration fails
 
 ---
 
@@ -1257,19 +1469,20 @@ pnpm dev                          # Start collector (3001) + web (3000)
 | Phase | Spec Feature | Backend | Frontend | Status |
 |-------|-------------|---------|----------|--------|
 | 1 | Connection & Session Monitoring | ✅ Full | ✅ Full | **Complete** |
-| 1 | Root-Cause Hints (Rules Engine) | ✅ 5 rules | ✅ HintCard | **Complete** |
-| 2 | Alerting Engine | ✅ Dedup + cooldown + meta-alerting | ✅ Rules UI + feedback | **Complete** |
+| 1 | Root-Cause Hints (Rules Engine) | ✅ 7 rules | ✅ HintCard | **Complete** |
+| 2 | Alerting Engine | ⚠️ 5-minute-cycle alerts resolve too early | ✅ Rules UI + feedback | **Partial** |
 | 2 | Slack Integration | ✅ Block Kit + dashboard link | ✅ Test button | **Complete** |
-| 2 | PagerDuty / Teams / Webhook | ✅ All 3 channels + HMAC signing | ✅ Config UI | **Complete** |
+| 2 | PagerDuty / Teams / Webhook | ✅ All 3 channels + HMAC signing; PagerDuty has no auto-resolve | ✅ Config UI | **Complete** |
 | 2 | Alert Feedback | ✅ Schema + PATCH endpoint | ✅ Thumbs up/down in AlertHistory | **Complete** |
-| 3 | Auth (Clerk) | ❌ Not implemented | ❌ Not implemented | **Not started** |
-| 3 | Billing (Stripe) | ❌ Not implemented | ❌ Not implemented | **Not started** |
-| 3 | Multi-tenancy | ✅ Org CRUD + member invite/role/remove APIs | ✅ Team settings page + sidebar nav | **Complete** |
+| 3 | Auth (Clerk) | ✅ JWT verification, org/user sync, roles | ✅ Sign-in/up, route protection | **Complete** |
+| 3 | Billing (Stripe) | ✅ Checkout, portal, verified webhook | ✅ Billing + pricing pages | **Complete** (not yet tested against Stripe) |
+| 3 | 14-Day Trial | ⚠️ Works, but data is kept for 1 day | ✅ Trial status in UI | **Partial** |
+| 3 | Multi-tenancy | ✅ Invites are accepted or declined after sign-in; no invite email is sent | ✅ Team settings page, sidebar nav and invitation banner | **Complete** |
 | 4 | Query Performance (pg_stat_statements) | ✅ Full | ✅ Full | **Complete** |
 | 4 | EXPLAIN Capture | ✅ On-demand + warning parser | ✅ Full | **Complete** |
 | 4 | Query Trend Delta (week-over-week) | ✅ 7-day comparison | ✅ ↑/↓ badge per query | **Complete** |
 | 5 | Index Advisor | ✅ Unused + missing detection | ✅ Full + HypoPG simulation | **Complete** |
-| 5 | HypoPG Index Simulation | ✅ Session-scoped simulate endpoint | ✅ Inline UI on missing index cards | **Complete** |
+| 5 | HypoPG Index Simulation | ❌ Always reports zero cost | ✅ Inline UI on missing index cards | **Broken** |
 | 5 | Cache Hit Ratio Monitor | ✅ DB-level + per-table (`pg_statio_user_tables`) | ✅ Health page table + chart | **Complete** |
 | 6 | VACUUM/Bloat Advisor | ✅ Table bloat + health + per-table guidance | ✅ Full | **Complete** |
 | 6 | TX ID Wraparound Risk | ✅ `age(datfrozenxid)` tracking | ✅ Warning/critical badge + alert banner | **Complete** |
@@ -1278,12 +1491,14 @@ pnpm dev                          # Start collector (3001) + web (3000)
 | 8 | Log Insights | ✅ `pg_stat_database` + `pg_stat_activity` + delta tracking | ✅ Error/warning table + summary cards + filters | **Complete** |
 | 8 | Schema Change Markers | ✅ Schema diff collector + event tracking | ✅ Schema page + chart overlay markers | **Complete** |
 | 9 | Query Plan Regression Detection | ✅ EXPLAIN capture + plan shape hash diffing | ✅ Plans page with timeline + regression markers | **Complete** |
-| 9 | PgBouncer Awareness | ✅ Pool metrics + pool exhaustion alerting | ✅ Pooler page with pool utilization dashboard | **Complete** |
+| 9 | PgBouncer Awareness | ⚠️ Collector works, but no way to set the connection | ✅ Pooler page with pool utilization dashboard | **Partial** |
 | 9 | Onboarding Wizard | ✅ Validate + capabilities endpoints | ✅ 7-step guided setup at /onboarding | **Complete** |
 | 11 | P95/P99 Percentiles & Tail Latency | ✅ Continuous log-normal estimation algorithm | ✅ API endpoint + serializers | **Complete** |
 | 11 | Storage I/O Diagnostics (`track_io_timing`) | ✅ `pg_settings` check + stall heuristics | ✅ Diagnostics API + suggestion rules | **Complete** |
 | 11 | Autovacuum Starvation Sentinel | ✅ Worker pool saturation + starved candidate queries | ✅ Starvation API + event tracking | **Complete** |
-| 11 | Remote Session Termination & ChatOps | ✅ `pg_terminate_backend` API + Slack webhook HMAC | ✅ Interactive Slack Block Kit alerts | **Complete** |
+| 11 | Remote Session Termination | ✅ `pg_terminate_backend` API | ❌ No dashboard button | **Partial** |
+| 11 | Slack ChatOps Termination | ⚠️ Endpoint secured; button never sent | — | **Not working** |
+| 11 | Metric Rollups | ❌ Not scheduled, table missing | ❌ Hook unused | **Not working** |
 | 12 | Replication Slot WAL Sentinel | ✅ `pg_replication_slots` LSN diff + alert triggers | ✅ Slot table + drop slot action on Health/Replication | **Complete** |
 | 12 | Invalid & Redundant Index Detector | ✅ `indisvalid=false` + `indkey` subset queries | ✅ Card & Table views + safe concurrent DDL | **Complete** |
 | 12 | B-Tree Index Bloat Estimator | ✅ Tuple packing vs page allocation heuristic | ✅ REINDEX CONCURRENTLY advisor & filter chip | **Complete** |
@@ -1291,50 +1506,64 @@ pnpm dev                          # Start collector (3001) + web (3000)
 | 12 | Checkpoint Sync/Write & WAL Velocity | ✅ `pg_stat_bgwriter`, `pg_stat_archiver`, LSN rate | ✅ Gauges on Health Overview | **Complete** |
 | 12 | HOT Update Efficiency & Autovacuum Tuner | ✅ `n_tup_hot_upd` / `n_tup_upd` tracking | ✅ Table bloat column + fillfactor/scale advice | **Complete** |
 | — | Data Retention | ✅ Tier-based (Free=1d, Pro=30d, Team=90d) | — | **Complete** |
+| 13 | GUC Configuration Advisor | ✅ 19 settings | ✅ Config page | **Complete** |
+| 13 | AI Query Optimizer | ✅ Gemini / OpenAI / heuristic | ✅ Modal on Queries + Plans | **Complete** |
+| — | Cost-Per-Query Estimator (§2.11) | — | — | **Removed** (2026-08-26) |
 | — | Email Alerting | ✅ Nodemailer SMTP + HTML templates | ✅ SMTP config form + test button | **Complete** |
-| — | Query Text Redaction | ✅ Literal stripping before storage | — | **Complete** |
-| — | Plan-based Feature Gating | ✅ Pro/Team tier enforcement | — | **Complete** |
-| — | Test Suite | ✅ Vitest (115 tests, 12 suites) | — | **Complete** |
+| — | Query Text Redaction | ⚠️ Sessions redacted, hints and alerts not | — | **Partial** |
+| — | Plan-based Feature Gating | ⚠️ Not on replication, logs, pooler, config or AI routes | — | **Partial** |
+| — | Test Suite | ✅ Vitest (195 tests, 21 files) | ✅ Playwright (10 mocked, 12 full-stack) | **Complete** |
 
 > [!IMPORTANT]
-> **All phases 1–12 are fully implemented (backend + frontend/APIs).** Phase 3 auth (Clerk) and billing (Stripe) require external service credentials to connect in live production environments. All other features across all specifications are complete.
+> Status here means the feature works end to end, not only that code exists. §13 explains each Partial, Broken or Not working entry.
 
 ---
 
 ## 13. Known Gaps & Technical Debt
 
-### Critical Gaps (Blocking Production Launch)
+Found by comparing this spec with commit `5683a7c`. The Slack endpoint, Stripe billing and onboarding wizard (failed after creating the database, and sent no login token), connection history over 1 hour, table growth forecasts, collection failing on long queries, unmasked cut-off values, writes through the read-only path, the public encryption key fallback, cross-organization alert feedback and unusable invites are fixed. Paths are relative to `apps/collector/src/` unless noted.
 
-| Gap | Impact | Effort |
-|-----|--------|--------|
-| **No authentication** — anyone can access any database | Security blocker | Phase 3 — integrate Clerk |
-| **CORS allows all origins** — `origin: true` in Fastify CORS | Security in production | Config change |
-| **`isActive` stored as varchar instead of boolean** | Minor schema smell | Migration |
+### Security
 
-### Missing Features (from Spec)
+| Gap | Location | Impact |
+|-----|----------|--------|
+| Raw query text in hints and alerts | `collector/rules-engine.ts` | Literals can reach the database, Slack and email |
+| No rate limiting or schema validation | All routes | Validation is manual |
 
-| Feature | Priority | Notes |
-|---------|----------|-------|
-| Auth (Clerk JWT) | High | Middleware exists but requires Clerk account to activate |
-| Billing (Stripe) | Medium | Schema has `plan_tier` + `stripe_customer_id` ready |
-| EXPLAIN ANALYZE (with execution) | Low | Currently uses `EXPLAIN` without `ANALYZE` for safety |
+### Broken or Incomplete Features
+
+| Gap | Location | Impact |
+|-----|----------|--------|
+| Invites send no email | `routes/org.ts` | Invited people only see the invite after signing in, so they have to be told |
+| HypoPG results are always zero | `collector/hypopg-simulator.ts` | `parsePlan()` does not unwrap the `Plan` key |
+| 5-minute-cycle alerts resolve within about 10 seconds | `alerting/engine.ts` | Replication, slot, plan and pooler alerts re-fire every 5 minutes and skip the cooldown |
+| Slack terminate button is never sent | `lib/slack-blocks.ts`, `alerting/notifier.ts` | Sending it to customers first needs a signing secret per organization and an ownership check |
+| Automatic plan captures never trigger | `collector/plan-regression-collector.ts` | Two raw SQL queries are given a `Date` the driver rejects; the error is only logged at debug level. Fixing it starts extra EXPLAIN runs on monitored databases |
+| Query stats include other databases | `collector/query-stats-collector.ts` | `pg_stat_statements` is not filtered by `dbid`, so queries from every database on the server appear |
+| Onboarding wizard drops two inputs | `apps/web/src/app/onboarding/page.tsx` | The organization name and Slack URL are never saved, though the button says "Save". No page links to the wizard |
+| Rollups do not work | `collector/rollup-collector.ts`, `packages/db/drizzle/` | Nothing schedules them and no migration creates `metric_rollups` |
+| `/pricing` is not a public route | `apps/web/src/middleware.ts` | Signed-out visitors are sent to sign-in |
+| PgBouncer connection cannot be configured | `routes/databases.ts` | The Pooler page stays empty unless the column is set by hand |
+| Trial data is purged after 1 day | `collector/retention.ts` | Retention ignores trial status |
+| Generic plans are never used | `lib/explain-executor.ts` | `safeQuery` rejects `PREPARE`, so plans rely on substituted values |
+| PagerDuty incidents never auto-resolve | `alerting/engine.ts` | No `resolve` event is sent |
+| Two alert types never fire | `alerting/fingerprint.ts` | `invalid_indexes` and `checkpoint_sync_stall` have no emitter |
+| Plan gates missing | Replication, logs, pooler, config and AI routes | Free orgs can use Pro features |
 
 ### Technical Debt
 
 | Item | Location | Issue |
 |------|----------|-------|
-| Alert `resolved` status filtering | `routes/alerts.ts:30` | Broken Drizzle query for resolved filter — falls back to in-memory filter |
-| Duplicate snapshot query in connection spike | `rules-engine.ts:250-266` | Queries snapshots twice (once unused) |
-| No input validation framework | All routes | Manual validation, no Fastify schema/Zod |
-| No rate limiting | Collector API | Wide open — needs rate limiting for production |
-| Web app uses `<a>` instead of `<Link>` | Page components | Should use Next.js `Link` for client-side navigation to avoid full page reloads |
+| `resolved` alert filter | `routes/alerts.ts` | Filters in memory after `LIMIT`, so it can return too few rows |
+| Duplicate query in connection spike rule | `collector/rules-engine.ts` | Queries snapshots twice, one result unused |
+| `is_active` is a varchar | `packages/db/src/schema/organizations.ts` | Should be boolean |
+| Three tables are never purged | `collector/retention.ts` | See §6.11 |
+| Plan regressions use the `monitoring_failure` type | `alerting/fingerprint.ts` | They cannot be configured separately |
+| Migration failures do not stop a deploy | `Jenkinsfile` | The app can start on an outdated schema |
 
 ### Environment & Configuration Notes
 
 | Note | Detail |
 |------|--------|
-| `.env` files are manually copied | Root `.env` must be copied to `apps/collector/.env` and `packages/db/.env` |
-| `pnpm-workspace.yaml` has placeholder | `allowBuilds: esbuild: set this to true or false` needs to be set |
-| No CI/CD pipeline | No GitHub Actions or similar |
-| No Dockerfile in repo | Deployment guide describes them but they're not committed |
-
+| `.env` copies | Copy the root `.env` to `apps/collector/.env` and `packages/db/.env` for local development; Jenkins copies it to both apps on deploy |
+| No Dockerfile in repo | Production uses PM2, not containers |

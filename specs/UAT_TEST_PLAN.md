@@ -4,6 +4,8 @@
 > **Environment:** UAT (pre-production)
 > **Tester:** _______________
 
+> Cases marked "Automated" are covered by `pnpm test:e2e:full` (tests in `apps/web/e2e-fullstack/`).
+
 ---
 
 ## 1. UAT Environment Setup
@@ -65,10 +67,10 @@ pnpm db:seed
 
 | ID | Test Case | Steps | Expected Result | Status | Notes |
 |----|-----------|-------|----------------|--------|-------|
-| TC-001 | Register a valid database | 1. Go to `/databases/new`<br>2. Enter name: "UAT-Primary"<br>3. Paste valid connection string<br>4. Select environment: production<br>5. Click "Add Database" | Database card appears on dashboard, collector starts polling within 10s | ⬜ | |
+| TC-001 | Register a valid database | 1. Go to `/databases/new`<br>2. Enter name: "UAT-Primary"<br>3. Paste valid connection string<br>4. Select environment: production<br>5. Click "Add Database" | Database card appears on dashboard, collector starts polling within 10s | ⬜ | Automated: `monitoring.spec.ts` |
 | TC-002 | Register with invalid connection | 1. Go to `/databases/new`<br>2. Enter invalid connection string<br>3. Submit | Error message shown, database NOT created | ⬜ | |
 | TC-003 | Register second database | 1. Add "UAT-Staging" with staging environment | Both databases show on dashboard with different environment badges | ⬜ | |
-| TC-004 | Delete a database | 1. Delete "Fake-DB"<br>2. Confirm deletion | Database removed from dashboard, all associated data purged | ⬜ | |
+| TC-004 | Delete a database | 1. Delete "Fake-DB"<br>2. Confirm deletion | Database removed from dashboard, all associated data purged | ⬜ | Automated: `monitoring.spec.ts` |
 | TC-005 | Connection string encryption | 1. Register a DB<br>2. Query `monitored_databases` table directly | `connection_string_encrypted` is in `iv:authTag:ciphertext` format, NOT plaintext | ⬜ | |
 
 ---
@@ -79,7 +81,7 @@ pnpm db:seed
 |----|-----------|-------|----------------|--------|-------|
 | TC-010 | Dashboard loads | 1. Open `/` | All registered databases shown as cards with connection gauges | ⬜ | |
 | TC-011 | Connection gauge updates | 1. Open dashboard<br>2. Wait 10-20 seconds | Gauge percentage updates, connection count refreshes | ⬜ | |
-| TC-012 | Database detail page | 1. Click a database card | Detail page shows: overview stats, connection chart, sessions table, hints | ⬜ | |
+| TC-012 | Database detail page | 1. Click a database card | Detail page shows: overview stats, connection chart, sessions table, hints | ⬜ | Automated: `monitoring.spec.ts` (overview gauge only) |
 | TC-013 | Connection chart renders | 1. Open database detail<br>2. Check chart area | Recharts area chart with connection time series, smooth rendering | ⬜ | |
 | TC-014 | Sessions table populated | 1. Open database detail<br>2. Scroll to sessions | Sessions table shows PID, user, app, state, duration, query | ⬜ | |
 | TC-015 | Sessions table sorting | 1. Click column headers | Rows re-sort by clicked column | ⬜ | |
@@ -122,7 +124,7 @@ pnpm db:seed
 
 | ID | Test Case | Steps | Expected Result | Status | Notes |
 |----|-----------|-------|----------------|--------|-------|
-| TC-050 | Query stats page loads | 1. Navigate to `/databases/[id]/queries` | Query table loads with top queries | ⬜ | Requires `pg_stat_statements` extension |
+| TC-050 | Query stats page loads | 1. Navigate to `/databases/[id]/queries` | Query table loads with top queries | ⬜ | Requires `pg_stat_statements` extension. Automated: `monitoring.spec.ts` |
 | TC-051 | Query sorting | 1. Click "Total Time", "Calls", "Mean Time" | Table re-sorts correctly | ⬜ | |
 | TC-052 | Query trend badges | 1. Wait for 2+ collection cycles<br>2. Check query rows | ↑/↓ trend badges show week-over-week changes | ⬜ | |
 | TC-053 | EXPLAIN capture | 1. Click "Explain" on a query<br>2. Wait for result | EXPLAIN plan displayed with formatted JSON, warnings flagged | ⬜ | |
@@ -152,7 +154,7 @@ pnpm db:seed
 | TC-071 | Table bloat stats | 1. Check bloat table | Shows: table name, live/dead tuples, dead ratio, last vacuum | ⬜ | |
 | TC-072 | Cache hit ratio | 1. Check health metrics | Cache hit ratio displayed (should be > 99% on dev) | ⬜ | |
 | TC-073 | TX ID wraparound | 1. Check wraparound section | Shows current XID age, warning if > 50% | ⬜ | |
-| TC-074 | Disk growth forecast | 1. Check growth section | Table sizes with growth rate + days-to-limit projection | ⬜ | Needs multiple daily collections |
+| TC-074 | Disk growth forecast | 1. Check growth section | Table sizes with growth rate + days-to-limit projection | ⬜ | Needs multiple daily collections. Automated: `history.spec.ts` |
 
 ---
 
@@ -164,7 +166,7 @@ pnpm db:seed
 | TC-081 | Schema change page | 1. Navigate to `/databases/[id]/schema` | DDL event log with change type, object name, timestamp | ⬜ | |
 | TC-082 | Plan regression page | 1. Navigate to `/databases/[id]/plans` | Plan timeline with shape hash changes + regression markers | ⬜ | |
 | TC-083 | PgBouncer page | 1. Navigate to `/databases/[id]/pooler` | Pool stats dashboard (or "not configured" message) | ⬜ | Requires PgBouncer |
-| TC-084 | Cost estimator page | 1. Navigate to `/databases/[id]/costs` | Monthly IO+CPU cost per query with breakdown | ⬜ | |
+| TC-084 | ~~Cost estimator page~~ | — | Removed from the product on 2026-08-26 | N/A | Do not test |
 
 ---
 
@@ -176,7 +178,7 @@ pnpm db:seed
 | TC-091 | Connection validation | 1. Enter valid connection string<br>2. Click "Validate" | Shows: PG version, DB name, max_connections | ⬜ | |
 | TC-092 | Invalid connection | 1. Enter bad connection string<br>2. Click "Validate" | Error message displayed, cannot proceed | ⬜ | |
 | TC-093 | Capability detection | 1. After validation, click "Detect" | Shows checkmarks for: pg_stat_statements, hypopg, pgbouncer | ⬜ | |
-| TC-094 | Complete wizard | 1. Walk through all 7 steps<br>2. Finish | Database registered, redirected to dashboard | ⬜ | |
+| TC-094 | Complete wizard | 1. Walk through all 7 steps<br>2. Finish | Database registered, redirected to dashboard | ⬜ | Automated: `onboarding.spec.ts` |
 
 ---
 
@@ -189,6 +191,8 @@ pnpm db:seed
 | TC-102 | Invite member | 1. Enter email + select role (admin)<br>2. Click "Invite" | Member appears in list with correct role | ⬜ | |
 | TC-103 | Change member role | 1. Change Alice from admin → member | Role updated in list | ⬜ | |
 | TC-104 | Remove member | 1. Remove Bob from team | Member removed from list | ⬜ | |
+| TC-105 | Accept an invite | 1. Invite a new email address<br>2. Sign in with that address<br>3. Click "Accept" in the banner | User joins the inviting organization with the invited role | ⬜ | Needs two real Clerk accounts |
+| TC-106 | Decline an invite | 1. Invite a new email address<br>2. Sign in with that address<br>3. Click "Decline" | Banner and pending member disappear; user keeps their own organization | ⬜ | |
 
 ---
 
@@ -205,7 +209,7 @@ pnpm db:seed
 | TC-116 | Auto-refresh | 1. Open database detail<br>2. Wait 10+ seconds | Data refreshes without manual reload | ⬜ | |
 | TC-117 | Navigation between pages | 1. Click through all sidebar links | All pages load without errors | ⬜ | |
 | TC-118 | 404 handling | 1. Navigate to `/databases/invalid-uuid` | Graceful error or redirect (not crash) | ⬜ | |
-| TC-119 | Billing page | 1. Navigate to `/settings/billing` | Billing page loads (placeholder if Stripe not configured) | ⬜ | |
+| TC-119 | Billing page | 1. Navigate to `/settings/billing` | Billing page loads (placeholder if Stripe not configured) | ⬜ | Automated: `billing.spec.ts` |
 
 ---
 
@@ -228,7 +232,8 @@ pnpm db:seed
 | TC-125 | Storage I/O Diagnostics | 1. Query `/api/databases/:id/io-diagnostics` | Returns `track_io_timing` status and queries with disk stall warnings | ⬜ | Spec §4 |
 | TC-126 | Autovacuum Starvation Sentinel | 1. Query `/api/databases/:id/autovacuum/starvation` | Returns worker saturation status and starved table dead tuple metrics | ⬜ | Spec §5 |
 | TC-127 | Remote Session Termination API | 1. POST `/api/databases/:id/sessions/:pid/terminate` with Admin role | Executes `pg_terminate_backend` and returns termination confirmation | ⬜ | Spec §6.2 |
-| TC-128 | Interactive Slack ChatOps Webhook | 1. POST `/api/webhooks/slack/interactions` with valid HMAC and session kill payload | Validates HMAC signature and terminates backend PID with card update | ⬜ | Spec §6.1 |
+| TC-128 | Slack interaction endpoint | 1. POST a form-encoded `payload` to `/api/webhooks/slack/interactions` with a valid Slack signature<br>2. Repeat with a wrong signature<br>3. Repeat with `SLACK_SIGNING_SECRET` unset | 1. Backend PID is terminated<br>2. `401`, nothing terminated<br>3. `503`, nothing terminated | ⬜ | Spec §6.1. The Slack button itself is not sent yet. Automated: `security.spec.ts` (step 3 only) |
+| TC-129 | Writes on monitored databases are blocked | 1. POST `SELECT 1; DELETE FROM <table>` as `overrideQueryText` to `/api/databases/:id/queries/1/explain` | Error returned, no rows deleted | ⬜ | Automated: `tests-integration/read-only.test.ts` |
 
 ---
 
@@ -245,13 +250,13 @@ pnpm db:seed
 | Query Performance | 6 | | | | |
 | Index Advisor | 6 | | | | |
 | Vacuum & Health | 5 | | | | |
-| Phases 8–10 Pages | 5 | | | | |
+| Phases 8–10 Pages | 4 | | | | |
 | Onboarding Wizard | 5 | | | | |
-| Team Management | 5 | | | | |
+| Team Management | 7 | | | | |
 | UI / UX | 10 | | | | |
 | Retention & Security | 4 | | | | |
-| Spec 5 Extended Features (Phase 11) | 5 | | | | |
-| **TOTAL** | **80** | | | | |
+| Spec 5 Extended Features (Phase 11) | 6 | | | | |
+| **TOTAL** | **82** | | | | |
 
 ### Approval
 
