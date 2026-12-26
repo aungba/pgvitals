@@ -1,35 +1,11 @@
 import { describe, it, expect } from "vitest";
+import { assertReadOnly } from "../src/lib/safe-query.js";
 
 /* ===================================================================
-   Tests: Safe Query — read-only SQL validation
-   We can't easily test the full safeQuery (requires Postgres connection)
-   but we CAN test the assertReadOnly logic by importing and testing
-   the boundary: what gets accepted vs rejected.
-   
-   Since assertReadOnly is not exported, we'll test via safeQuery
-   catching the thrown errors (without a real DB).
+   Tests: assertReadOnly — the first-keyword check
+   Blocking writes is Postgres's job; tests-integration/read-only.test.ts
+   covers that against a real database.
    =================================================================== */
-
-// We need to test the read-only check, which is an internal function.
-// Since we can't call safeQuery without a real DB, we'll replicate the
-// logic in a test helper and verify correctness.
-
-function assertReadOnly(sql: string): void {
-  const normalized = sql
-    .replace(/\/\*[\s\S]*?\*\//g, "")
-    .replace(/--.*$/gm, "")
-    .trimStart();
-
-  const firstKeyword = normalized.split(/\s+/)[0]?.toUpperCase();
-
-  const allowedKeywords = new Set(["SELECT", "SHOW", "WITH", "EXPLAIN"]);
-
-  if (!firstKeyword || !allowedKeywords.has(firstKeyword)) {
-    throw new Error(
-      `Unsafe SQL rejected: only SELECT/SHOW/WITH/EXPLAIN statements are allowed. Got: "${firstKeyword}"`
-    );
-  }
-}
 
 describe("assertReadOnly", () => {
   describe("should ALLOW safe statements", () => {

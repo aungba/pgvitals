@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useAuth } from "@clerk/nextjs";
 import Sidebar from "./Sidebar";
 import ScrollToTop from "./ScrollToTop";
+import InvitationBanner from "./InvitationBanner";
 
 const clerkEnabled = !!process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
 
@@ -37,6 +38,7 @@ export default function AppShell({ children }: AppShellProps) {
     <div className="app-layout">
       <Sidebar />
       <main className="main-content">
+        <InvitationBanner />
         {children}
         <ScrollToTop />
       </main>

@@ -7,7 +7,10 @@
     "dev": "tsx watch src/index.ts",
     "start": "node dist/index.js",
     "build": "tsc",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "encryption:check": "tsx src/scripts/check-encryption-key.ts",
+    "encryption:rotate": "tsx src/scripts/rotate-encryption-key.ts",
+    "billing:check": "tsx src/scripts/check-stripe-quantities.ts"
   },
   "dependencies": {
     "@clerk/backend": "^3.13.2",

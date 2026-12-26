@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { encrypt, decrypt, LocalAesGcmKeyProvider } from "../src/lib/encryption.js";
+import { encrypt, decrypt, encryptionKeyProblem, LocalAesGcmKeyProvider } from "../src/lib/encryption.js";
 import crypto from "node:crypto";
 
 /* ===================================================================
@@ -112,6 +112,23 @@ describe("encryption", () => {
 
       const decrypted = provider.decrypt(encrypted);
       expect(decrypted).toBe(secret);
+    });
+  });
+
+  describe("encryptionKeyProblem", () => {
+    it("accepts a random key", () => {
+      expect(encryptionKeyProblem(crypto.randomBytes(32).toString("hex"))).toBeNull();
+    });
+
+    it.each([
+      ["a missing key", "", /not set/],
+      ["a short key", "abcd", /64 hex/],
+      ["the .env.example placeholder", "replace_with_64_char_hex_string", /64 hex/],
+      ["non-hex characters", "z".repeat(64), /64 hex/],
+      ["the old public default", "0123456789abcdef".repeat(4), /public/],
+      ["the old public default in capitals", "0123456789ABCDEF".repeat(4), /public/],
+    ])("rejects %s", (_name, key, message) => {
+      expect(encryptionKeyProblem(key)).toMatch(message);
     });
   });
 });

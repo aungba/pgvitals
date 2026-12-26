@@ -150,7 +150,17 @@ pipeline {
                         '
                     """
 
-                    // 4. Restart PM2 services on the remote server
+                    // 4. Stop here if the encryption key is unusable: the collector would refuse
+                    //    to start, so the running version must stay up
+                    sh """
+                        ssh -i ${SSH_KEY} -o StrictHostKeyChecking=no ${env.DEPLOY_USER}@${env.DEPLOY_HOST} '
+                            cd ${env.APP_DIR}
+                            export PATH="/usr/local/bin:\$PATH"
+                            pnpm --filter @pgvitals/collector encryption:check
+                        '
+                    """
+
+                    // 5. Restart PM2 services on the remote server
                     sh """
                         ssh -i ${SSH_KEY} -o StrictHostKeyChecking=no ${env.DEPLOY_USER}@${env.DEPLOY_HOST} '
                             cd ${env.APP_DIR}

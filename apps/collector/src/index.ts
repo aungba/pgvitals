@@ -4,8 +4,19 @@ import cors from "@fastify/cors";
 import swagger from "@fastify/swagger";
 import swaggerUi from "@fastify/swagger-ui";
 import { config } from "./config.js";
+import { encryptionKeyProblem } from "./lib/encryption.js";
 import routes from "./routes/index.js";
 import { startScheduler, stopScheduler } from "./collector/scheduler.js";
+
+// Checked before anything starts, so no data is ever saved under an unusable key
+const keyProblem = encryptionKeyProblem(config.encryptionKey);
+if (keyProblem) {
+  console.error(
+    `Cannot start: ${keyProblem}.\n` +
+      `Generate a key with: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`
+  );
+  process.exit(1);
+}
 
 const app = Fastify({
   logger: {

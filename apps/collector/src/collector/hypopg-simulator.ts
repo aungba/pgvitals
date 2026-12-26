@@ -1,6 +1,6 @@
 import type { FastifyBaseLogger } from "fastify";
 import postgres from "postgres";
-import { safeQuery } from "../lib/safe-query.js";
+import { queryReadOnly, safeQuery } from "../lib/safe-query.js";
 
 /* ===================================================================
    HypoPG Index Simulator — Spec §2.4
@@ -70,7 +70,7 @@ function parsePlan(
  * 4. Clean up with hypopg_reset()
  * 5. Return before/after comparison
  * 
- * Uses a direct postgres connection (not safeQuery) because HypoPG
+ * Uses its own postgres connection (not safeQuery) because HypoPG
  * functions require the same session for the hypothetical index to be visible.
  */
 export async function simulateIndex(
@@ -96,13 +96,15 @@ export async function simulateIndex(
     max: 1,
     idle_timeout: 5,
     connect_timeout: 10,
+    prepare: false,
   });
 
   try {
     // 1. Baseline EXPLAIN (without hypothetical index)
-    const planBeforeRaw = await client.unsafe(
+    const planBeforeRaw = await queryReadOnly<Array<{ "QUERY PLAN": PlanNode[] }>>(
+      client,
       `EXPLAIN (FORMAT JSON) ${testQuery}`
-    ) as unknown as Array<{ "QUERY PLAN": PlanNode[] }>;
+    );
 
     const before = parsePlan(planBeforeRaw);
     if (!before) {
@@ -111,16 +113,15 @@ export async function simulateIndex(
     }
 
     // 2. Create hypothetical index (session-scoped, no disk write)
-    await client.unsafe(
-      `SELECT * FROM hypopg_create_index('${hypopgDdl.replace(/'/g, "''")}')`
-    );
+    await client`SELECT * FROM hypopg_create_index(${hypopgDdl}::text)`;
 
     // 3. EXPLAIN with hypothetical index (same session)
     let after: { topNode: string; cost: number } | null = null;
     try {
-      const planAfterRaw = await client.unsafe(
+      const planAfterRaw = await queryReadOnly<Array<{ "QUERY PLAN": PlanNode[] }>>(
+        client,
         `EXPLAIN (FORMAT JSON) ${testQuery}`
-      ) as unknown as Array<{ "QUERY PLAN": PlanNode[] }>;
+      );
       after = parsePlan(planAfterRaw);
     } finally {
       // 4. Always clean up hypothetical indexes

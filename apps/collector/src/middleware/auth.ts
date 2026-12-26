@@ -123,11 +123,13 @@ export async function authMiddleware(
 
     const clerkUserId = payload.sub;
     const clerkOrgId = (payload as Record<string, unknown>).org_id as string | undefined;
+    const clerkOrgRole = (payload as Record<string, unknown>).org_role as string | undefined;
 
     // Sync user and org to our database
     const authData = await syncUserAndOrg(
       clerkUserId,
       clerkOrgId ?? null,
+      clerkOrgRole === "org:admin" ? "admin" : "member",
       request
     );
 
@@ -156,6 +158,7 @@ export async function authMiddleware(
 async function syncUserAndOrg(
   clerkUserId: string,
   clerkOrgId: string | null,
+  clerkOrgRole: "admin" | "member",
   request: FastifyRequest
 ): Promise<{
   userId: string;
@@ -169,6 +172,7 @@ async function syncUserAndOrg(
 }> {
   // 1. Find or create organization
   let org;
+  let createdOrg = false;
 
   if (clerkOrgId) {
     // Look up by Clerk org ID
@@ -193,6 +197,7 @@ async function syncUserAndOrg(
           hasUsedTrial: true,
         })
         .returning();
+      createdOrg = true;
       request.log.info({ orgId: org.id, clerkOrgId }, "Created new organization from Clerk with 14-day trial");
     }
   } else {
@@ -243,7 +248,8 @@ async function syncUserAndOrg(
         orgId: org.id,
         email: `${clerkUserId}@clerk.user`,
         clerkUserId,
-        role: "owner",
+        // Whoever's sign-in creates the organization owns it; for others, Clerk decides
+        role: clerkOrgId && !createdOrg ? clerkOrgRole : "owner",
       })
       .returning();
     request.log.info({ userId: user.id, clerkUserId }, "Created new user from Clerk");
@@ -259,7 +265,8 @@ async function syncUserAndOrg(
     isTrialActive: trialInfo.isTrialActive,
     trialDaysRemaining: trialInfo.trialDaysRemaining,
     trialEndsAt: trialInfo.trialEndsAt,
-    role: user.role,
+    // The stored role belongs to the user's own organization, not to every one they open
+    role: user.orgId === org.id ? user.role : clerkOrgRole,
   };
 }
 

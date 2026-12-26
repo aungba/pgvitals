@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { db, alerts, alertRules, monitoredDatabases } from "@pgvitals/db";
-import { eq, and, isNull, desc } from "drizzle-orm";
+import { eq, and, isNull, desc, inArray } from "drizzle-orm";
 import { sendTestNotification } from "../alerting/notifier.js";
 import { sendTestEmailNotification, type EmailConfig } from "../alerting/email-notifier.js";
 import { authMiddleware, requireRole } from "../middleware/auth.js";
@@ -371,7 +371,18 @@ export default async function alertRoutes(app: FastifyInstance): Promise<void> {
         const [updated] = await db
           .update(alerts)
           .set({ feedback, feedbackAt: new Date() })
-          .where(eq(alerts.id, id))
+          .where(
+            and(
+              eq(alerts.id, id),
+              inArray(
+                alerts.monitoredDbId,
+                db
+                  .select({ id: monitoredDatabases.id })
+                  .from(monitoredDatabases)
+                  .where(eq(monitoredDatabases.orgId, request.auth.orgId))
+              )
+            )
+          )
           .returning({ id: alerts.id });
 
         if (!updated) {

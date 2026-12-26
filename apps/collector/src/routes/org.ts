@@ -1,7 +1,8 @@
 import type { FastifyInstance } from "fastify";
-import { db, organizations, users } from "@pgvitals/db";
-import { eq, and } from "drizzle-orm";
+import { db, monitoredDatabases, organizations, users } from "@pgvitals/db";
+import { and, eq, inArray, isNull, ne } from "drizzle-orm";
 import { authMiddleware } from "../middleware/auth.js";
+import { getVerifiedEmails } from "../lib/clerk-user.js";
 
 /* ===================================================================
    Organization & Team Management Routes — Multi-tenancy
@@ -51,13 +52,7 @@ export default async function orgRoutes(app: FastifyInstance): Promise<void> {
         }
 
         // Only owners/admins can update org
-        const [user] = await db
-          .select({ role: users.role })
-          .from(users)
-          .where(eq(users.id, request.auth.userId))
-          .limit(1);
-
-        if (!user || (user.role !== "owner" && user.role !== "admin")) {
+        if (request.auth.role === "member") {
           return reply.status(403).send({ error: "Insufficient permissions" });
         }
 
@@ -124,13 +119,7 @@ export default async function orgRoutes(app: FastifyInstance): Promise<void> {
         }
 
         // Only owners/admins can invite
-        const [currentUser] = await db
-          .select({ role: users.role })
-          .from(users)
-          .where(eq(users.id, request.auth.userId))
-          .limit(1);
-
-        if (!currentUser || (currentUser.role !== "owner" && currentUser.role !== "admin")) {
+        if (request.auth.role === "member") {
           return reply.status(403).send({ error: "Insufficient permissions" });
         }
 
@@ -151,15 +140,20 @@ export default async function orgRoutes(app: FastifyInstance): Promise<void> {
           });
         }
 
-        // Check if user already exists in this org
+        // An address can only belong to one organization at a time
         const [existing] = await db
-          .select({ id: users.id })
+          .select({ orgId: users.orgId })
           .from(users)
-          .where(and(eq(users.email, email.trim().toLowerCase()), eq(users.orgId, request.auth.orgId)))
+          .where(eq(users.email, email.trim().toLowerCase()))
           .limit(1);
 
         if (existing) {
-          return reply.status(409).send({ error: "User already exists in this organization" });
+          return reply.status(409).send({
+            error:
+              existing.orgId === request.auth.orgId
+                ? "User already exists in this organization"
+                : "This person already belongs to, or has been invited to, another organization",
+          });
         }
 
         const [newUser] = await db
@@ -202,13 +196,7 @@ export default async function orgRoutes(app: FastifyInstance): Promise<void> {
         }
 
         // Only owners can change roles
-        const [currentUser] = await db
-          .select({ role: users.role })
-          .from(users)
-          .where(eq(users.id, request.auth.userId))
-          .limit(1);
-
-        if (!currentUser || currentUser.role !== "owner") {
+        if (request.auth.role !== "owner") {
           return reply.status(403).send({ error: "Only owners can change roles" });
         }
 
@@ -258,13 +246,7 @@ export default async function orgRoutes(app: FastifyInstance): Promise<void> {
         const { memberId } = request.params;
 
         // Only owners/admins can remove members
-        const [currentUser] = await db
-          .select({ role: users.role })
-          .from(users)
-          .where(eq(users.id, request.auth.userId))
-          .limit(1);
-
-        if (!currentUser || (currentUser.role !== "owner" && currentUser.role !== "admin")) {
+        if (request.auth.role === "member") {
           return reply.status(403).send({ error: "Insufficient permissions" });
         }
 
@@ -294,6 +276,114 @@ export default async function orgRoutes(app: FastifyInstance): Promise<void> {
       } catch (err) {
         request.log.error({ err }, "Failed to remove member");
         return reply.status(500).send({ error: "Failed to remove member" });
+      }
+    }
+  );
+
+  // An invite is a users row that no Clerk account is linked to yet
+  const pendingInviteFor = (emails: string[]) =>
+    and(isNull(users.clerkUserId), inArray(users.email, emails));
+
+  /**
+   * GET /api/invitations — Pending invites for the signed-in person.
+   */
+  app.get("/api/invitations", { preHandler: [authMiddleware] }, async (request, reply) => {
+    try {
+      const emails = await getVerifiedEmails(request.auth.clerkUserId);
+      if (emails.length === 0) return reply.send({ invitations: [] });
+
+      const invitations = await db
+        .select({ id: users.id, organizationName: organizations.name, role: users.role })
+        .from(users)
+        .innerJoin(organizations, eq(organizations.id, users.orgId))
+        .where(pendingInviteFor(emails));
+
+      return reply.send({ invitations });
+    } catch (err) {
+      request.log.error({ err }, "Failed to list invitations");
+      return reply.status(500).send({ error: "Failed to list invitations" });
+    }
+  });
+
+  /**
+   * POST /api/invitations/:id/accept — Move the signed-in person into the inviting organization.
+   */
+  app.post<{ Params: { id: string } }>(
+    "/api/invitations/:id/accept",
+    { preHandler: [authMiddleware] },
+    async (request, reply) => {
+      try {
+        const { clerkUserId } = request.auth;
+        const emails = await getVerifiedEmails(clerkUserId);
+        if (emails.length === 0) return reply.status(404).send({ error: "Invitation not found" });
+
+        const result = await db.transaction(async (tx) => {
+          const [invite] = await tx
+            .select({ id: users.id })
+            .from(users)
+            .where(and(eq(users.id, request.params.id), pendingInviteFor(emails)))
+            .for("update");
+          if (!invite) return "not_found";
+
+          const [current] = await tx.select().from(users).where(eq(users.clerkUserId, clerkUserId)).for("update");
+          if (current) {
+            if (current.role === "owner") {
+              const [org] = await tx.select().from(organizations).where(eq(organizations.id, current.orgId));
+              const databases = await tx
+                .select({ id: monitoredDatabases.id })
+                .from(monitoredDatabases)
+                .where(eq(monitoredDatabases.orgId, current.orgId))
+                .limit(1);
+              const others = await tx
+                .select({ id: users.id })
+                .from(users)
+                .where(and(eq(users.orgId, current.orgId), ne(users.id, current.id)))
+                .limit(1);
+              if (org.stripeSubscriptionId || databases.length || others.length) return "owns_organization";
+            }
+            // The invite row replaces this one; a Clerk account can only have one
+            await tx.delete(users).where(eq(users.id, current.id));
+          }
+          await tx.update(users).set({ clerkUserId }).where(eq(users.id, invite.id));
+          return "accepted";
+        });
+
+        if (result === "not_found") return reply.status(404).send({ error: "Invitation not found" });
+        if (result === "owns_organization") {
+          return reply.status(409).send({
+            error:
+              "You own an organization that is still in use. Remove its databases and members and cancel its subscription before joining another one.",
+            code: "OWNS_ORGANIZATION",
+          });
+        }
+        return reply.send({ success: true });
+      } catch (err) {
+        request.log.error({ err }, "Failed to accept invitation");
+        return reply.status(500).send({ error: "Failed to accept invitation" });
+      }
+    }
+  );
+
+  /**
+   * POST /api/invitations/:id/decline — Delete an invite addressed to the signed-in person.
+   */
+  app.post<{ Params: { id: string } }>(
+    "/api/invitations/:id/decline",
+    { preHandler: [authMiddleware] },
+    async (request, reply) => {
+      try {
+        const emails = await getVerifiedEmails(request.auth.clerkUserId);
+        const deleted = emails.length
+          ? await db
+              .delete(users)
+              .where(and(eq(users.id, request.params.id), pendingInviteFor(emails)))
+              .returning({ id: users.id })
+          : [];
+        if (deleted.length === 0) return reply.status(404).send({ error: "Invitation not found" });
+        return reply.send({ success: true });
+      } catch (err) {
+        request.log.error({ err }, "Failed to decline invitation");
+        return reply.status(500).send({ error: "Failed to decline invitation" });
       }
     }
   );

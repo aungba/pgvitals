@@ -1,0 +1,39 @@
+import Fastify, { type FastifyInstance, type FastifyPluginAsync } from "fastify";
+import { inArray } from "drizzle-orm";
+import { db, organizations, users } from "@pgvitals/db";
+import { vi } from "vitest";
+import { clerkEmails } from "./clerk-fake.js";
+
+export const as = (sub: string, claims: Record<string, string> = {}) => ({
+  authorization: `Bearer ${JSON.stringify({ sub, ...claims })}`,
+});
+
+export async function buildApp(...routes: FastifyPluginAsync[]): Promise<FastifyInstance> {
+  const app = Fastify();
+  for (const route of routes) await app.register(route);
+  return app;
+}
+
+export async function createOrg(name: string, values: Partial<typeof organizations.$inferInsert> = {}) {
+  const [org] = await db.insert(organizations).values({ name, planTier: "team", ...values }).returning();
+  return org;
+}
+
+export async function createUser(values: typeof users.$inferInsert) {
+  const [user] = await db.insert(users).values(values).returning();
+  return user;
+}
+
+/** The browser tests sign in as the first organization, so leave none behind. */
+export async function removeCreatedOrgs(before: Set<string>) {
+  const all = await db.select({ id: organizations.id }).from(organizations);
+  const extra = all.map((o) => o.id).filter((id) => !before.has(id));
+  if (extra.length) await db.delete(organizations).where(inArray(organizations.id, extra));
+  clerkEmails.clear();
+}
+
+export async function orgIds() {
+  return new Set((await db.select({ id: organizations.id }).from(organizations)).map((o) => o.id));
+}
+
+export const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as never;

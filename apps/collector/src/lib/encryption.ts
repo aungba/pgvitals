@@ -13,6 +13,19 @@ export interface KeyProvider {
   decrypt(ciphertext: string): Promise<string> | string;
 }
 
+/** Used as a fallback in earlier versions, so anyone can read it in the source code. */
+const PUBLIC_KEY = "0123456789abcdef".repeat(4);
+
+/** Returns why a key can't be used, or null if it's fine. */
+export function encryptionKeyProblem(hexKey: string): string | null {
+  if (!hexKey) return "ENCRYPTION_KEY is not set";
+  if (!/^[0-9a-f]{64}$/i.test(hexKey)) return "ENCRYPTION_KEY must be 64 hex characters (32 bytes)";
+  if (hexKey.toLowerCase() === PUBLIC_KEY) {
+    return "ENCRYPTION_KEY is the old default key, which is public. Run encryption:rotate to replace it";
+  }
+  return null;
+}
+
 /**
  * Derives a 32-byte key from the hex-encoded ENCRYPTION_KEY.
  */

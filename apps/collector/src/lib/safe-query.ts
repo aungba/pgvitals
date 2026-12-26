@@ -4,8 +4,8 @@ import { globalClientPool } from "./client-pool.js";
 const DEFAULT_TIMEOUT_MS = 10_000;
 
 /**
- * Validates that a SQL string is a read-only SELECT/SHOW/WITH statement.
- * Rejects anything that looks like a write operation.
+ * Quick check that a SQL string starts like a read-only statement.
+ * It only looks at the first keyword; queryReadOnly is what prevents writes.
  */
 export function assertReadOnly(sql: string): void {
   // Normalize: strip leading whitespace, comments, and get the first keyword
@@ -28,6 +28,19 @@ export function assertReadOnly(sql: string): void {
       `Unsafe SQL rejected: only SELECT/SHOW/WITH/EXPLAIN statements are allowed. Got: "${firstKeyword}"`
     );
   }
+}
+
+/**
+ * Runs one statement in a read-only transaction, so Postgres itself refuses writes.
+ *
+ * `simple: false` selects the protocol that accepts a single statement. Without it,
+ * text such as "SELECT 1; COMMIT; DELETE ..." could leave the transaction.
+ * `prepare: false` keeps the statement unnamed, which PgBouncer requires.
+ */
+export function queryReadOnly<T>(client: postgres.Sql, sql: string): Promise<T> {
+  // `simple` is missing from the driver's types
+  const options = { simple: false, prepare: false } as postgres.UnsafeQueryOptions;
+  return client.begin("read only", (tx) => tx.unsafe(sql, [], options)) as Promise<T>;
 }
 
 export interface SafeQueryOptions {
@@ -65,7 +78,7 @@ export async function safeQuery<T extends postgres.MaybeRow[]>(
   let timer: NodeJS.Timeout | null = null;
 
   try {
-    const queryPromise = client.unsafe(sql) as Promise<T>;
+    const queryPromise = queryReadOnly<T>(client, sql);
     const timeoutPromise = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
         reject(new Error(`Query timed out after ${timeoutMs}ms`));

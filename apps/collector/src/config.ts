@@ -9,6 +9,7 @@ export interface Config {
   encryptionKey: string;
   clerkSecretKey: string;
   clerkPublishableKey: string;
+  slackSigningSecret: string;
   stripeSecretKey: string;
   stripeWebhookSecret: string;
   stripeProPriceId: string;
@@ -32,9 +33,10 @@ export const config: Config = {
   collectorPort: parseInt(process.env.COLLECTOR_PORT ?? "3001", 10),
   pollingIntervalMs: parseInt(process.env.POLLING_INTERVAL_MS ?? "10000", 10),
   queryStatsIntervalMs: parseInt(process.env.QUERY_STATS_INTERVAL_MS ?? "300000", 10),
-  encryptionKey: process.env.ENCRYPTION_KEY ?? "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  encryptionKey: process.env.ENCRYPTION_KEY ?? "",
   clerkSecretKey: process.env.CLERK_SECRET_KEY ?? "",
   clerkPublishableKey: process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY ?? "",
+  slackSigningSecret: process.env.SLACK_SIGNING_SECRET ?? "",
   stripeSecretKey: process.env.STRIPE_SECRET_KEY ?? "",
   stripeWebhookSecret: process.env.STRIPE_WEBHOOK_SECRET ?? "",
   stripeProPriceId: process.env.STRIPE_PRO_PRICE_ID ?? "",
