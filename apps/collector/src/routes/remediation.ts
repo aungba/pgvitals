@@ -26,7 +26,7 @@ async function verifyDbOwnership(dbId: string, orgId: string): Promise<boolean> 
 /**
  * Validates Slack webhook request HMAC-SHA256 signature.
  */
-function verifySlackSignature(
+export function verifySlackSignature(
   signingSecret: string,
   timestamp: string | undefined,
   rawBody: string,
@@ -36,9 +36,9 @@ function verifySlackSignature(
     return false;
   }
 
-  // Prevent replay attacks (older than 5 minutes)
+  // Prevent replay attacks (older than 5 minutes); also rejects a NaN timestamp
   const currentTime = Math.floor(Date.now() / 1000);
-  if (Math.abs(currentTime - parseInt(timestamp, 10)) > 300) {
+  if (!(Math.abs(currentTime - parseInt(timestamp, 10)) <= 300)) {
     return false;
   }
 
@@ -131,124 +131,123 @@ export default async function remediationRoutes(fastify: FastifyInstance): Promi
     }
   );
 
-  /**
-   * POST /api/webhooks/slack/interactions
-   * Receives and validates Slack interactive button actions for session termination.
-   * Spec §6.1 & §7
-   */
-  fastify.post(
-    "/api/webhooks/slack/interactions",
-    async (request: FastifyRequest, reply: FastifyReply) => {
-      const slackSigningSecret = process.env.SLACK_SIGNING_SECRET;
-      const slackSignature = request.headers["x-slack-signature"] as string | undefined;
-      const slackTimestamp = request.headers["x-slack-request-timestamp"] as string | undefined;
+  // Own scope: the signature covers the exact bytes Slack sent, so this route
+  // accepts only form-encoded bodies and keeps them as the raw string.
+  await fastify.register(async (scope) => {
+    scope.removeAllContentTypeParsers();
+    scope.addContentTypeParser(
+      "application/x-www-form-urlencoded",
+      { parseAs: "string" },
+      (_request, body, done) => done(null, body)
+    );
 
-      // In production, enforce signature validation if secret is set
-      if (slackSigningSecret) {
-        const rawBody =
-          typeof request.body === "string"
-            ? request.body
-            : JSON.stringify(request.body);
-
+    /**
+     * POST /api/webhooks/slack/interactions
+     * Receives and validates Slack interactive button actions for session termination.
+     * Spec §6.1 & §7
+     */
+    scope.post(
+      "/api/webhooks/slack/interactions",
+      {
+        onRequest: async (_request, reply) => {
+          if (!config.slackSigningSecret) {
+            return reply.status(503).send({ error: "Slack interactions are not configured" });
+          }
+        },
+      },
+      async (request: FastifyRequest, reply: FastifyReply) => {
+        const rawBody = request.body as string;
         const isValid = verifySlackSignature(
-          slackSigningSecret,
-          slackTimestamp,
+          config.slackSigningSecret,
+          request.headers["x-slack-request-timestamp"] as string | undefined,
           rawBody,
-          slackSignature
+          request.headers["x-slack-signature"] as string | undefined
         );
 
         if (!isValid) {
           request.log.warn("Slack interaction signature validation failed");
           return reply.status(401).send({ error: "Invalid Slack signature" });
         }
-      }
 
-      // Parse payload from Slack form or JSON
-      let payload: any = request.body;
-      if (typeof payload === "object" && payload?.payload) {
+        // Slack sends the interaction as JSON in the "payload" form field
+        let payload: any;
         try {
-          payload = JSON.parse(payload.payload);
+          payload = JSON.parse(new URLSearchParams(rawBody).get("payload") ?? "");
         } catch {
-          // ignore parse error
+          return reply.status(400).send({ error: "Invalid Slack payload" });
         }
-      } else if (typeof payload === "string") {
-        try {
-          payload = JSON.parse(payload);
-        } catch {
-          // ignore parse error
-        }
-      }
 
-      const actions = payload?.actions ?? [];
-      const user = payload?.user?.username || payload?.user?.name || "Slack User";
+        const actions = payload?.actions ?? [];
+        const user = payload?.user?.username || payload?.user?.name || "Slack User";
 
-      for (const action of actions) {
-        if (action.action_id === "pgvitals_terminate_session") {
-          let parsedValue: { dbId: string; pid: number };
-          try {
-            parsedValue =
-              typeof action.value === "string"
-                ? JSON.parse(action.value)
-                : action.value;
-          } catch {
-            return reply.status(400).send({ error: "Invalid action value payload" });
-          }
+        for (const action of actions) {
+          if (action.action_id === "pgvitals_terminate_session") {
+            let parsedValue: { dbId: string; pid: number };
+            try {
+              parsedValue =
+                typeof action.value === "string"
+                  ? JSON.parse(action.value)
+                  : action.value;
+            } catch {
+              return reply.status(400).send({ error: "Invalid action value payload" });
+            }
 
-          const { dbId, pid } = parsedValue;
-          const targetPid = parseInt(String(pid), 10);
+            const { dbId, pid } = parsedValue;
+            const targetPid = parseInt(String(pid), 10);
 
-          if (!dbId || isNaN(targetPid)) {
-            return reply.status(400).send({ error: "Missing dbId or pid in action payload" });
-          }
+            if (!dbId || isNaN(targetPid) || targetPid <= 0) {
+              return reply.status(400).send({ error: "Missing dbId or pid in action payload" });
+            }
 
-          // Lookup monitored database
-          const [monitoredDb] = await db
-            .select()
-            .from(monitoredDatabases)
-            .where(eq(monitoredDatabases.id, dbId))
-            .limit(1);
+            // Lookup monitored database
+            const [monitoredDb] = await db
+              .select()
+              .from(monitoredDatabases)
+              .where(eq(monitoredDatabases.id, dbId))
+              .limit(1);
 
-          if (!monitoredDb) {
-            return reply.send({
-              response_type: "ephemeral",
-              replace_original: false,
-              text: `⚠️ Database not found for session termination.`,
-            });
-          }
+            if (!monitoredDb) {
+              return reply.send({
+                response_type: "ephemeral",
+                replace_original: false,
+                text: `⚠️ Database not found for session termination.`,
+              });
+            }
 
-          const rawConnStr = decrypt(
-            monitoredDb.connectionStringEncrypted,
-            config.encryptionKey
-          );
-
-          try {
-            const result = await safeQuery<Array<{ terminated: boolean }>>(
-              rawConnStr,
-              `SELECT pg_terminate_backend(${targetPid}) AS terminated`,
-              { timeoutMs: 10000 }
+            const rawConnStr = decrypt(
+              monitoredDb.connectionStringEncrypted,
+              config.encryptionKey
             );
 
-            const wasTerminated = result[0]?.terminated ?? false;
+            try {
+              const result = await safeQuery<Array<{ terminated: boolean }>>(
+                rawConnStr,
+                `SELECT pg_terminate_backend(${targetPid}) AS terminated`,
+                { timeoutMs: 10000 }
+              );
 
-            return reply.send({
-              response_type: "in_channel",
-              replace_original: true,
-              text: wasTerminated
-                ? `✅ Blocker PID \`${targetPid}\` was successfully terminated by @${user}.`
-                : `⚠️ Backend PID \`${targetPid}\` could not be terminated (session may have already exited).`,
-            });
-          } catch (err: unknown) {
-            const errorMsg = err instanceof Error ? err.message : String(err);
-            return reply.send({
-              response_type: "ephemeral",
-              replace_original: false,
-              text: `❌ Failed to terminate PID \`${targetPid}\`: ${errorMsg}`,
-            });
+              const wasTerminated = result[0]?.terminated ?? false;
+
+              return reply.send({
+                response_type: "in_channel",
+                replace_original: true,
+                text: wasTerminated
+                  ? `✅ Blocker PID \`${targetPid}\` was successfully terminated by @${user}.`
+                  : `⚠️ Backend PID \`${targetPid}\` could not be terminated (session may have already exited).`,
+              });
+            } catch (err: unknown) {
+              const errorMsg = err instanceof Error ? err.message : String(err);
+              return reply.send({
+                response_type: "ephemeral",
+                replace_original: false,
+                text: `❌ Failed to terminate PID \`${targetPid}\`: ${errorMsg}`,
+              });
+            }
           }
         }
-      }
 
-      return reply.send({ ok: true });
-    }
-  );
+        return reply.send({ ok: true });
+      }
+    );
+  });
 }

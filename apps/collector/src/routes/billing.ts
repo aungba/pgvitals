@@ -71,6 +71,7 @@ export default async function billingRoutes(app: FastifyInstance): Promise<void>
 
   /**
    * POST /api/billing/checkout — Create a Stripe Checkout session.
+   * Orgs that already have a subscription get a Customer Portal URL instead.
    */
   app.post<{ Body: { priceId: string; successUrl: string; cancelUrl: string } }>(
     "/api/billing/checkout",
@@ -101,6 +102,16 @@ export default async function billingRoutes(app: FastifyInstance): Promise<void>
         }
 
         let customerId = org.stripeCustomerId;
+
+        // Already subscribed: change plans in the portal. A new Checkout session
+        // would create a second subscription and leave the first one billing.
+        if (customerId && org.stripeSubscriptionId) {
+          const portal = await stripe.billingPortal.sessions.create({
+            customer: customerId,
+            return_url: cancelUrl,
+          });
+          return reply.send({ url: portal.url });
+        }
 
         if (!customerId) {
           const customer = await stripe.customers.create({
@@ -172,168 +183,126 @@ export default async function billingRoutes(app: FastifyInstance): Promise<void>
     }
   );
 
-  /**
-   * POST /api/billing/webhook — Stripe webhook handler.
-   * NOT authenticated via Clerk — verified via Stripe signature.
-   */
-  app.post(
-    "/api/billing/webhook",
-    {
-      config: { rawBody: true },
-    },
-    async (request, reply) => {
-      const stripe = getStripe();
-      if (!stripe || !config.stripeWebhookSecret) {
-        return reply.status(503).send({ error: "Stripe webhooks not configured" });
-      }
+  // Own scope: the signature covers the exact bytes Stripe sent, so this route
+  // keeps the body as an unparsed buffer.
+  await app.register(async (scope) => {
+    scope.removeAllContentTypeParsers();
+    scope.addContentTypeParser(
+      "application/json",
+      { parseAs: "buffer" },
+      (_request, body, done) => done(null, body)
+    );
 
-      try {
-        const sig = request.headers["stripe-signature"] as string;
-        const rawBody = (request as unknown as { rawBody: string }).rawBody || JSON.stringify(request.body);
-
-        let event: Stripe.Event;
-        try {
-          event = stripe.webhooks.constructEvent(rawBody, sig, config.stripeWebhookSecret);
-        } catch (err) {
-          request.log.warn({ err }, "Stripe webhook signature verification failed");
-          return reply.status(400).send({ error: "Invalid signature" });
+    /**
+     * POST /api/billing/webhook — Stripe webhook handler.
+     * NOT authenticated via Clerk — verified via Stripe signature.
+     */
+    scope.post(
+      "/api/billing/webhook",
+      async (request, reply) => {
+        const stripe = getStripe();
+        if (!stripe || !config.stripeWebhookSecret) {
+          return reply.status(503).send({ error: "Stripe webhooks not configured" });
         }
 
-        request.log.info({ type: event.type }, "Stripe webhook received");
+        try {
+          const sig = request.headers["stripe-signature"];
+          if (typeof sig !== "string") {
+            return reply.status(400).send({ error: "Missing Stripe signature" });
+          }
 
-        switch (event.type) {
-          case "checkout.session.completed": {
-            const session = event.data.object as Stripe.Checkout.Session;
-            const orgId = session.metadata?.orgId;
-            const subscriptionId = session.subscription as string;
+          let event: Stripe.Event;
+          try {
+            event = stripe.webhooks.constructEvent(request.body as Buffer, sig, config.stripeWebhookSecret);
+          } catch (err) {
+            request.log.warn({ err }, "Stripe webhook signature verification failed");
+            return reply.status(400).send({ error: "Invalid signature" });
+          }
 
-            if (orgId && subscriptionId) {
-              // Determine plan tier from the price
-              const subscription = await stripe.subscriptions.retrieve(subscriptionId);
+          request.log.info({ type: event.type }, "Stripe webhook received");
+
+          switch (event.type) {
+            case "checkout.session.completed": {
+              const session = event.data.object as Stripe.Checkout.Session;
+              const orgId = session.metadata?.orgId;
+              const subscriptionId = session.subscription as string;
+
+              if (orgId && subscriptionId) {
+                // Determine plan tier from the price
+                const subscription = await stripe.subscriptions.retrieve(subscriptionId);
+                const priceId = subscription.items.data[0]?.price?.id;
+                const planTier = priceId === config.stripeTeamPriceId ? "team" : "pro";
+
+                await db
+                  .update(organizations)
+                  .set({
+                    stripeSubscriptionId: subscriptionId,
+                    planTier,
+                  })
+                  .where(eq(organizations.id, orgId));
+
+                request.log.info({ orgId, planTier, subscriptionId }, "Subscription activated");
+              }
+              break;
+            }
+
+            case "customer.subscription.updated": {
+              const subscription = event.data.object as Stripe.Subscription;
+              const customerId = subscription.customer as string;
               const priceId = subscription.items.data[0]?.price?.id;
               const planTier = priceId === config.stripeTeamPriceId ? "team" : "pro";
 
-              await db
-                .update(organizations)
-                .set({
-                  stripeSubscriptionId: subscriptionId,
-                  planTier,
-                })
-                .where(eq(organizations.id, orgId));
+              const [org] = await db
+                .select({ id: organizations.id })
+                .from(organizations)
+                .where(eq(organizations.stripeCustomerId, customerId))
+                .limit(1);
 
-              request.log.info({ orgId, planTier, subscriptionId }, "Subscription activated");
+              if (org) {
+                await db
+                  .update(organizations)
+                  .set({ planTier })
+                  .where(eq(organizations.id, org.id));
+
+                request.log.info({ orgId: org.id, planTier }, "Subscription updated");
+              }
+              break;
             }
-            break;
+
+            case "customer.subscription.deleted": {
+              const subscription = event.data.object as Stripe.Subscription;
+              const customerId = subscription.customer as string;
+
+              const [org] = await db
+                .select({ id: organizations.id })
+                .from(organizations)
+                .where(eq(organizations.stripeCustomerId, customerId))
+                .limit(1);
+
+              if (org) {
+                await db
+                  .update(organizations)
+                  .set({
+                    planTier: "free",
+                    stripeSubscriptionId: null,
+                  })
+                  .where(eq(organizations.id, org.id));
+
+                request.log.info({ orgId: org.id }, "Subscription cancelled, downgraded to free");
+              }
+              break;
+            }
+
+            default:
+              request.log.debug({ type: event.type }, "Unhandled Stripe event");
           }
 
-          case "customer.subscription.updated": {
-            const subscription = event.data.object as Stripe.Subscription;
-            const customerId = subscription.customer as string;
-            const priceId = subscription.items.data[0]?.price?.id;
-            const planTier = priceId === config.stripeTeamPriceId ? "team" : "pro";
-
-            const [org] = await db
-              .select({ id: organizations.id })
-              .from(organizations)
-              .where(eq(organizations.stripeCustomerId, customerId))
-              .limit(1);
-
-            if (org) {
-              await db
-                .update(organizations)
-                .set({ planTier })
-                .where(eq(organizations.id, org.id));
-
-              request.log.info({ orgId: org.id, planTier }, "Subscription updated");
-            }
-            break;
-          }
-
-          case "customer.subscription.deleted": {
-            const subscription = event.data.object as Stripe.Subscription;
-            const customerId = subscription.customer as string;
-
-            const [org] = await db
-              .select({ id: organizations.id })
-              .from(organizations)
-              .where(eq(organizations.stripeCustomerId, customerId))
-              .limit(1);
-
-            if (org) {
-              await db
-                .update(organizations)
-                .set({
-                  planTier: "free",
-                  stripeSubscriptionId: null,
-                })
-                .where(eq(organizations.id, org.id));
-
-              request.log.info({ orgId: org.id }, "Subscription cancelled, downgraded to free");
-            }
-            break;
-          }
-
-          default:
-            request.log.debug({ type: event.type }, "Unhandled Stripe event");
+          return reply.send({ received: true });
+        } catch (err) {
+          request.log.error({ err }, "Stripe webhook handler failed");
+          return reply.status(500).send({ error: "Webhook handler failed" });
         }
-
-        return reply.send({ received: true });
-      } catch (err) {
-        request.log.error({ err }, "Stripe webhook handler failed");
-        return reply.status(500).send({ error: "Webhook handler failed" });
       }
-    }
-  );
-}
-
-/**
- * Sync the Stripe subscription quantity with the actual number of
- * monitored databases. Call this after adding or removing a database.
- *
- * Per-database billing: $39/mo (Pro) or $99/mo (Team) per database.
- */
-export async function syncSubscriptionQuantity(
-  orgId: string,
-  log?: { info: (...args: unknown[]) => void; error: (...args: unknown[]) => void }
-): Promise<void> {
-  const stripe = getStripe();
-  if (!stripe) return;
-
-  try {
-    const [org] = await db
-      .select({
-        stripeSubscriptionId: organizations.stripeSubscriptionId,
-        planTier: organizations.planTier,
-      })
-      .from(organizations)
-      .where(eq(organizations.id, orgId))
-      .limit(1);
-
-    if (!org?.stripeSubscriptionId || org.planTier === "free") return;
-
-    // Count current monitored databases
-    const dbs = await db
-      .select({ id: monitoredDatabases.id })
-      .from(monitoredDatabases)
-      .where(eq(monitoredDatabases.orgId, orgId));
-
-    const newQuantity = Math.max(dbs.length, 1);
-
-    // Get the subscription and update quantity
-    const subscription = await stripe.subscriptions.retrieve(org.stripeSubscriptionId);
-    const itemId = subscription.items.data[0]?.id;
-
-    if (itemId) {
-      await stripe.subscriptionItems.update(itemId, {
-        quantity: newQuantity,
-      });
-
-      log?.info(
-        { orgId, quantity: newQuantity, subscriptionId: org.stripeSubscriptionId },
-        "Stripe subscription quantity synced with database count"
-      );
-    }
-  } catch (err) {
-    log?.error({ err, orgId }, "Failed to sync Stripe subscription quantity");
-  }
+    );
+  });
 }

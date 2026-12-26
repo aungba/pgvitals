@@ -1,84 +1,129 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import crypto from "crypto";
+import Fastify, { type FastifyInstance } from "fastify";
 
-function verifySlackSignature(
-  signingSecret: string,
-  timestamp: string | undefined,
-  rawBody: string,
-  signature: string | undefined
-): boolean {
-  if (!signingSecret || !timestamp || !signature) {
-    return false;
-  }
+const { safeQuery } = vi.hoisted(() => ({ safeQuery: vi.fn() }));
 
-  const currentTime = Math.floor(Date.now() / 1000);
-  if (Math.abs(currentTime - parseInt(timestamp, 10)) > 300) {
-    return false;
-  }
+vi.mock("../src/lib/safe-query.js", () => ({ safeQuery }));
+vi.mock("../src/lib/encryption.js", () => ({ decrypt: () => "postgres://target" }));
+vi.mock("@pgvitals/db", () => ({
+  db: {
+    select: () => ({
+      from: () => ({
+        where: () => ({ limit: async () => [{ id: "db1", connectionStringEncrypted: "x" }] }),
+      }),
+    }),
+  },
+  monitoredDatabases: {},
+  organizations: {},
+  users: {},
+}));
 
-  const sigBaseString = `v0:${timestamp}:${rawBody}`;
-  const hmac = crypto
-    .createHmac("sha256", signingSecret)
-    .update(sigBaseString, "utf8")
-    .digest("hex");
-  const computedSignature = `v0=${hmac}`;
+import { config } from "../src/config.js";
+import remediationRoutes, { verifySlackSignature } from "../src/routes/remediation.js";
 
-  try {
-    return crypto.timingSafeEqual(
-      Buffer.from(computedSignature, "utf8"),
-      Buffer.from(signature, "utf8")
-    );
-  } catch {
-    return false;
-  }
+const secret = "test_slack_signing_secret_12345";
+const now = () => Math.floor(Date.now() / 1000).toString();
+const sign = (timestamp: string, body: string) =>
+  `v0=${crypto.createHmac("sha256", secret).update(`v0:${timestamp}:${body}`).digest("hex")}`;
+
+function slackBody(value: unknown): string {
+  return new URLSearchParams({
+    payload: JSON.stringify({
+      user: { username: "dana" },
+      actions: [{ action_id: "pgvitals_terminate_session", value: JSON.stringify(value) }],
+    }),
+  }).toString();
 }
 
-describe("Remediation & Slack Interaction Security (Spec §6)", () => {
-  const secret = "test_slack_signing_secret_12345";
+describe("verifySlackSignature", () => {
+  it("accepts a valid signature", () => {
+    const ts = now();
+    expect(verifySlackSignature(secret, ts, "body", sign(ts, "body"))).toBe(true);
+  });
 
-  it("verifies valid Slack HMAC-SHA256 signature", () => {
-    const timestamp = Math.floor(Date.now() / 1000).toString();
-    const body = JSON.stringify({
-      actions: [{ action_id: "pgvitals_terminate_session", value: "{\"dbId\":\"db1\",\"pid\":1234}" }],
+  it("rejects a tampered body", () => {
+    const ts = now();
+    expect(verifySlackSignature(secret, ts, "other", sign(ts, "body"))).toBe(false);
+  });
+
+  it("rejects requests older than 5 minutes", () => {
+    const ts = (Number(now()) - 400).toString();
+    expect(verifySlackSignature(secret, ts, "body", sign(ts, "body"))).toBe(false);
+  });
+
+  it("rejects a non-numeric timestamp", () => {
+    expect(verifySlackSignature(secret, "abc", "body", sign("abc", "body"))).toBe(false);
+  });
+});
+
+describe("POST /api/webhooks/slack/interactions", () => {
+  let app: FastifyInstance;
+
+  beforeEach(async () => {
+    config.slackSigningSecret = secret;
+    safeQuery.mockReset().mockResolvedValue([{ terminated: true }]);
+    app = Fastify();
+    await app.register(remediationRoutes);
+  });
+
+  afterEach(async () => {
+    config.slackSigningSecret = "";
+    await app.close();
+  });
+
+  const post = (body: string, headers: Record<string, string> = {}) =>
+    app.inject({
+      method: "POST",
+      url: "/api/webhooks/slack/interactions",
+      headers: { "content-type": "application/x-www-form-urlencoded", ...headers },
+      payload: body,
     });
+  const signed = (body: string) => {
+    const ts = now();
+    return post(body, { "x-slack-request-timestamp": ts, "x-slack-signature": sign(ts, body) });
+  };
 
-    const sigBase = `v0:${timestamp}:${body}`;
-    const hmac = crypto.createHmac("sha256", secret).update(sigBase).digest("hex");
-    const signature = `v0=${hmac}`;
-
-    const isValid = verifySlackSignature(secret, timestamp, body, signature);
-    expect(isValid).toBe(true);
+  it("returns 503 when no signing secret is configured", async () => {
+    config.slackSigningSecret = "";
+    expect((await signed(slackBody({ dbId: "db1", pid: 1234 }))).statusCode).toBe(503);
+    expect(safeQuery).not.toHaveBeenCalled();
   });
 
-  it("rejects tampered body or invalid signature", () => {
-    const timestamp = Math.floor(Date.now() / 1000).toString();
-    const body = "original body";
-    const signature = "v0=invalid_signature_hex";
-
-    const isValid = verifySlackSignature(secret, timestamp, body, signature);
-    expect(isValid).toBe(false);
+  it("rejects missing, wrong and expired signatures", async () => {
+    const body = slackBody({ dbId: "db1", pid: 1234 });
+    const old = (Number(now()) - 400).toString();
+    const responses = [
+      await post(body),
+      await post(body, { "x-slack-request-timestamp": now(), "x-slack-signature": "v0=bad" }),
+      await post(body, { "x-slack-request-timestamp": old, "x-slack-signature": sign(old, body) }),
+    ];
+    expect(responses.map((r) => r.statusCode)).toEqual([401, 401, 401]);
+    expect(safeQuery).not.toHaveBeenCalled();
   });
 
-  it("rejects expired requests older than 5 minutes (replay prevention)", () => {
-    const expiredTimestamp = (Math.floor(Date.now() / 1000) - 400).toString();
-    const body = "test body";
-    const sigBase = `v0:${expiredTimestamp}:${body}`;
-    const hmac = crypto.createHmac("sha256", secret).update(sigBase).digest("hex");
-    const signature = `v0=${hmac}`;
-
-    const isValid = verifySlackSignature(secret, expiredTimestamp, body, signature);
-    expect(isValid).toBe(false);
+  it("rejects JSON bodies", async () => {
+    const res = await post("{}", { "content-type": "application/json" });
+    expect(res.statusCode).toBe(415);
+    expect(safeQuery).not.toHaveBeenCalled();
   });
 
-  it("validates PID parsing safely for termination", () => {
-    const validPid = parseInt("8419", 10);
-    expect(isNaN(validPid)).toBe(false);
-    expect(validPid).toBe(8419);
+  it("terminates the session for a valid signed request", async () => {
+    const res = await signed(slackBody({ dbId: "db1", pid: 1234 }));
+    expect(res.statusCode).toBe(200);
+    expect(res.json().text).toContain("1234");
+    expect(safeQuery).toHaveBeenCalledTimes(1);
+    expect(safeQuery.mock.calls[0][1]).toContain("pg_terminate_backend(1234)");
+  });
 
-    const invalidPid = parseInt("invalid_pid", 10);
-    expect(isNaN(invalidPid)).toBe(true);
-
-    const negativePid = parseInt("-5", 10);
-    expect(negativePid <= 0).toBe(true);
+  it("returns 400 for malformed payloads and invalid PIDs", async () => {
+    const responses = [
+      await signed("payload=not-json"),
+      await signed("other=1"),
+      await signed(slackBody({ dbId: "db1", pid: -5 })),
+      await signed(slackBody({ dbId: "db1", pid: "abc" })),
+    ];
+    expect(responses.map((r) => r.statusCode)).toEqual([400, 400, 400, 400]);
+    expect(safeQuery).not.toHaveBeenCalled();
   });
 });
