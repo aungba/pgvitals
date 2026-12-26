@@ -97,7 +97,7 @@ export interface CreateDatabasePayload {
 
 /* ---------- Fetch helper ---------- */
 
-class ApiError extends Error {
+export class ApiError extends Error {
   constructor(
     public status: number,
     message: string,
@@ -196,6 +196,34 @@ export async function createDatabase(
     token,
   });
   return data.database;
+}
+
+export interface ConnectionDetails {
+  version: string;
+  maxConnections: number;
+  databaseName: string;
+}
+
+export interface DatabaseCapabilities {
+  pgStatStatements: boolean;
+  hypopg: boolean;
+  pgbouncer: boolean;
+}
+
+/** Tests a connection string. Throws an ApiError with the database's message if it fails. */
+export async function validateConnection(connectionString: string): Promise<ConnectionDetails> {
+  const data = await request<{ details: ConnectionDetails }>("/api/databases/validate", {
+    method: "POST",
+    body: JSON.stringify({ connectionString }),
+  });
+  return data.details;
+}
+
+export async function detectCapabilities(connectionString: string): Promise<DatabaseCapabilities> {
+  return request<DatabaseCapabilities>("/api/databases/capabilities", {
+    method: "POST",
+    body: JSON.stringify({ connectionString }),
+  });
 }
 
 export async function deleteDatabase(id: string, token?: string): Promise<void> {
@@ -1041,6 +1069,21 @@ export async function removeMember(
     method: "DELETE",
     token,
   });
+}
+
+export interface Invitation {
+  id: string;
+  organizationName: string;
+  role: "admin" | "member";
+}
+
+export async function getInvitations(): Promise<Invitation[]> {
+  const data = await request<{ invitations?: Invitation[] }>("/api/invitations");
+  return data.invitations ?? [];
+}
+
+export async function respondToInvitation(id: string, action: "accept" | "decline"): Promise<void> {
+  await request<{ success: boolean }>(`/api/invitations/${id}/${action}`, { method: "POST" });
 }
 
 /* ---------- Plan Regression Detection (§2.10) ---------- */

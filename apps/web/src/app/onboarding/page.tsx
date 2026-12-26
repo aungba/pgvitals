@@ -3,6 +3,12 @@
 import React, { useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { ApiError, createDatabase, detectCapabilities, validateConnection } from "../lib/api";
+import type {
+  ConnectionDetails,
+  CreateDatabasePayload,
+  DatabaseCapabilities as CapabilityResult,
+} from "../lib/api";
 
 /* ===================================================================
    Onboarding Wizard — Spec §9
@@ -17,22 +23,10 @@ import Link from "next/link";
    7. Optional Slack setup
    =================================================================== */
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "";
-
 interface ValidationResult {
   success: boolean;
   error?: string;
-  details?: {
-    version: string;
-    maxConnections: number;
-    databaseName: string;
-  };
-}
-
-interface CapabilityResult {
-  pgStatStatements: boolean;
-  hypopg: boolean;
-  pgbouncer: boolean;
+  details?: ConnectionDetails;
 }
 
 const SETUP_SQL = `-- Run this SQL on your PostgreSQL database as a superuser/admin
@@ -130,7 +124,7 @@ export default function OnboardingPage() {
   const [orgName, setOrgName] = useState("");
   const [dbName, setDbName] = useState("");
   const [connectionString, setConnectionString] = useState("");
-  const [environment, setEnvironment] = useState("production");
+  const [environment, setEnvironment] = useState<CreateDatabasePayload["environment"]>("production");
   const [sqlCopied, setSqlCopied] = useState(false);
   const [validating, setValidating] = useState(false);
   const [validation, setValidation] = useState<ValidationResult | null>(null);
@@ -157,20 +151,12 @@ export default function OnboardingPage() {
     setError(null);
 
     try {
-      const res = await fetch(`${API_BASE}/api/databases/validate`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ connectionString }),
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setValidation({
-          success: true,
-          details: data.details,
-        });
-      } else {
+      const details = await validateConnection(connectionString);
+      setValidation({ success: true, details });
+    } catch (err) {
+      if (err instanceof ApiError) {
         // Provide specific, actionable error messages
-        let errorMsg = data.error || "Connection failed";
+        let errorMsg = err.message;
         if (errorMsg.includes("timeout") || errorMsg.includes("ETIMEDOUT")) {
           errorMsg = `Connection timed out — check that your database allows inbound connections from our IP range and that port ${connectionString.match(/:(\d+)/)?.[1] || "5432"} is open.`;
         } else if (
@@ -191,13 +177,13 @@ export default function OnboardingPage() {
             "SSL connection failed — try adding ?sslmode=require to your connection string, or check your SSL certificate configuration.";
         }
         setValidation({ success: false, error: errorMsg });
+      } else {
+        setValidation({
+          success: false,
+          error:
+            "Could not reach the PgVitals API. Ensure the collector service is running.",
+        });
       }
-    } catch {
-      setValidation({
-        success: false,
-        error:
-          "Could not reach the PgVitals API. Ensure the collector service is running.",
-      });
     } finally {
       setValidating(false);
     }
@@ -206,17 +192,7 @@ export default function OnboardingPage() {
   const handleDetectCapabilities = useCallback(async () => {
     setDetectingCaps(true);
     try {
-      const res = await fetch(`${API_BASE}/api/databases/capabilities`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ connectionString }),
-      });
-      const data = await res.json();
-      setCapabilities({
-        pgStatStatements: data.pgStatStatements ?? false,
-        hypopg: data.hypopg ?? false,
-        pgbouncer: data.pgbouncer ?? false,
-      });
+      setCapabilities(await detectCapabilities(connectionString));
     } catch {
       setCapabilities({
         pgStatStatements: false,
@@ -232,24 +208,15 @@ export default function OnboardingPage() {
     setCreating(true);
     setError(null);
     try {
-      const res = await fetch(`${API_BASE}/api/databases`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: dbName,
-          connectionString,
-          environment,
-        }),
-      });
-      const data = await res.json();
-      if (res.ok && data.id) {
-        setCreatedDbId(data.id);
-        setStep(7);
-      } else {
-        setError(data.error || "Failed to create database");
-      }
-    } catch {
-      setError("Failed to reach the API. Ensure the collector is running.");
+      const database = await createDatabase({ name: dbName, connectionString, environment });
+      setCreatedDbId(database.id);
+      setStep(7);
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : "Failed to reach the API. Ensure the collector is running."
+      );
     } finally {
       setCreating(false);
     }
@@ -365,7 +332,7 @@ export default function OnboardingPage() {
                 Environment
               </label>
               <div style={{ display: "flex", gap: 8 }}>
-                {["production", "staging", "development"].map((env) => (
+                {(["production", "staging", "development"] as const).map((env) => (
                   <button
                     key={env}
                     onClick={() => setEnvironment(env)}
