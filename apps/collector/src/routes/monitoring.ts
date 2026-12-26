@@ -379,9 +379,10 @@ export default async function monitoringRoutes(app: FastifyInstance): Promise<vo
           }
 
           try {
+            // Raw SQL skips Drizzle's column mapping, so dates must be passed as strings
             const bucketQuery = sql`
               SELECT
-                min(${snapshots.id})::text AS id,
+                min(${snapshots.id}::text) AS id,
                 date_bin(${sql.raw(`INTERVAL '${intervalStr}'`)}, ${snapshots.timestamp}, TIMESTAMPTZ '2000-01-01 00:00:00Z') AS timestamp,
                 ROUND(AVG(${snapshots.connectionCount}))::int AS "connectionCount",
                 ROUND(AVG(${snapshots.activeCount}))::int AS "activeCount",
@@ -391,8 +392,8 @@ export default async function monitoringRoutes(app: FastifyInstance): Promise<vo
                 MAX(${snapshots.maxConnections})::int AS "maxConnections"
               FROM ${snapshots}
               WHERE ${snapshots.monitoredDbId} = ${id}
-                ${startDate ? sql`AND ${snapshots.timestamp} >= ${startDate}` : sql``}
-                ${endDate ? sql`AND ${snapshots.timestamp} <= ${endDate}` : sql``}
+                ${startDate ? sql`AND ${snapshots.timestamp} >= ${startDate.toISOString()}::timestamptz` : sql``}
+                ${endDate ? sql`AND ${snapshots.timestamp} <= ${endDate.toISOString()}::timestamptz` : sql``}
               GROUP BY date_bin(${sql.raw(`INTERVAL '${intervalStr}'`)}, ${snapshots.timestamp}, TIMESTAMPTZ '2000-01-01 00:00:00Z')
               ORDER BY timestamp DESC
               LIMIT 600

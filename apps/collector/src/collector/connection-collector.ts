@@ -177,7 +177,8 @@ export async function collectSnapshot(
     clientAddr: s.client_addr,
     state: s.state,
     stateDurationSeconds: s.state_duration_seconds,
-    queryText: s.query_text ? redactQueryLiterals(s.query_text) : null,
+    // Redacting can lengthen the text ("1" -> "$1"), so trim it to the column size again
+    queryText: s.query_text ? redactQueryLiterals(s.query_text).slice(0, 500) : null,
     queryStart: s.query_start ? new Date(s.query_start) : null,
     waitEventType: s.wait_event_type,
     waitEvent: s.wait_event,

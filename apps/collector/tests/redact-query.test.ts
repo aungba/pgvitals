@@ -142,4 +142,23 @@ describe("redactQueryLiterals", () => {
       expect(result).toContain("[REDACTED]");
     });
   });
+
+  // Captured text is cut to 500 characters first, which can remove the closing quote
+  describe("literals cut off before the closing quote", () => {
+    it.each([
+      ["a string", "SELECT * FROM t WHERE id = 5 AND email = 'jane@example.co", "SELECT * FROM t WHERE id = $2 AND email = $1"],
+      ["a string after a complete one", "SELECT 'a', 'jane@exam", "SELECT $1, $2"],
+      ["a string cut inside an escaped quote", "SELECT 'O''", "SELECT $1$2"],
+      ["a string spanning lines", "SELECT 'jane\ndoe", "SELECT $1"],
+      ["a dollar-quoted string", "SELECT $$jane doe", "SELECT $1"],
+      ["a tagged dollar-quoted string", "SELECT $body$it's jane", "SELECT $1"],
+    ])("should redact %s", (_name, sql, expected) => {
+      expect(redactQueryLiterals(sql)).toBe(expected);
+    });
+
+    it("should leave parameter placeholders alone", () => {
+      const sql = "SELECT * FROM t WHERE a = $1 AND b = $2";
+      expect(redactQueryLiterals(sql)).toBe(sql);
+    });
+  });
 });

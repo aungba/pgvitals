@@ -14,6 +14,7 @@
  * - String literals: 'value' → '$1' (handles escaped quotes)
  * - Numeric literals: 123, 45.67 → $N
  * - Dollar-quoted strings: $$value$$ → $N
+ * - Either kind cut off before its closing quote: 'val → $N
  * - Hex literals: 0xFF → $N
  * - Boolean literals: TRUE/FALSE → $N
  * - UUID-like values: 550e8400-e29b-41d4-a716-446655440000 → $N
@@ -42,6 +43,11 @@ export function redactQueryLiterals(sql: string): string {
 
   // 2. Replace single-quoted strings (handling escaped quotes: '', covers JSON and string literals)
   result = result.replace(/'(?:[^']|'')*'/g, () => next());
+
+  // 2b. Replace literals with no closing quote, up to the end. Captured text is
+  // cut to a fixed length, which can drop the closing quote.
+  result = result.replace(/\$([a-zA-Z_]*)\$[\s\S]*$/, () => next());
+  result = result.replace(/'[\s\S]*$/, () => next());
 
   // 3. Replace UUID-like patterns (before general hex/numeric)
   result = result.replace(

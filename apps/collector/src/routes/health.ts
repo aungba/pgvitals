@@ -241,6 +241,7 @@ export default async function healthRoutes(app: FastifyInstance): Promise<void> 
         const since = new Date();
         since.setDate(since.getDate() - 30);
 
+        // Raw SQL skips Drizzle's column mapping, so dates must be passed as strings
         const historyRows = await db.execute<{
           table_name: string;
           total_size_bytes: string | number;
@@ -252,7 +253,7 @@ export default async function healthRoutes(app: FastifyInstance): Promise<void> 
             captured_at
           FROM table_size_history
           WHERE monitored_db_id = ${id}
-            AND captured_at >= ${since}
+            AND captured_at >= ${since.toISOString()}::timestamptz
           ORDER BY table_name, date_trunc('day', captured_at), captured_at DESC
         `);
 

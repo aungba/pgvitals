@@ -354,6 +354,7 @@ export async function collectVacuumHealth(
         const DISK_LIMIT_BYTES = parseInt(process.env.DISK_LIMIT_BYTES ?? "107374182400", 10);
         const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
 
+        // Raw SQL skips Drizzle's column mapping, so dates must be passed as strings
         // Fetch baseline oldest entry for all tables in a single query instead of N+1 queries in a loop
         const oldestEntriesResult = await db.execute<{
           table_name: string;
@@ -366,7 +367,7 @@ export async function collectVacuumHealth(
             captured_at
           FROM table_size_history
           WHERE monitored_db_id = ${monitoredDbId}
-            AND captured_at >= ${sevenDaysAgo}
+            AND captured_at >= ${sevenDaysAgo.toISOString()}::timestamptz
           ORDER BY table_name, captured_at ASC
         `);
 
