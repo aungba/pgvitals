@@ -1,0 +1,53 @@
+# Throwaway stack for `test:e2e:full` (scripts/e2e-full.mjs).
+# Ports differ from docker-compose.yml, and all data is in memory.
+name: pgvitals-e2e
+
+services:
+  app-db:
+    image: timescale/timescaledb:latest-pg16
+    ports:
+      - "127.0.0.1:55442:5432"
+    environment:
+      POSTGRES_USER: e2e
+      POSTGRES_PASSWORD: e2e
+      POSTGRES_DB: pgvitals_e2e
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      # -h forces TCP: the image's setup-phase server only listens on a socket
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U e2e -d pgvitals_e2e"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+
+  # Separate server: pg_stat_statements covers every database on a server
+  target-db:
+    image: postgres:16-alpine
+    # 37 connections: distinct from the UI's fallback of 100, so tests can tell
+    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements", "-c", "max_connections=37"]
+    ports:
+      - "127.0.0.1:55443:5432"
+    environment:
+      POSTGRES_USER: e2e
+      POSTGRES_PASSWORD: e2e
+      POSTGRES_DB: e2e_target
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U e2e -d e2e_target"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "127.0.0.1:56479:6379"
+    tmpfs:
+      - /data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+      timeout: 3s
+      retries: 60

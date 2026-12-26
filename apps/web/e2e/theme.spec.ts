@@ -12,14 +12,13 @@ test.describe("Theme Toggle (Dark & Light Mode)", () => {
 
     // Locate the ThemeToggle button
     const themeBtn = page.locator(".theme-toggle, button[aria-label*='theme' i]").first();
-    if (await themeBtn.isVisible()) {
-      const initialTheme = await html.getAttribute("data-theme");
+    await expect(themeBtn).toBeVisible();
+    const initialTheme = await html.getAttribute("data-theme");
 
-      // Click to toggle
-      await themeBtn.click();
+    // Click to toggle
+    await themeBtn.click();
 
-      const newTheme = await html.getAttribute("data-theme");
-      expect(newTheme).not.toBe(initialTheme);
-    }
+    const newTheme = await html.getAttribute("data-theme");
+    expect(newTheme).not.toBe(initialTheme);
   });
 });
