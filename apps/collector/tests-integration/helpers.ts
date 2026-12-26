@@ -10,8 +10,14 @@ export const as = (sub: string, claims: Record<string, string> = {}) => ({
   authorization: `Bearer ${JSON.stringify({ sub, ...claims })}`,
 });
 
+/** Every route added by `buildApp`, as "GET /path". */
+export const registeredRoutes = new Set<string>();
+
 export async function buildApp(...routes: FastifyPluginAsync[]): Promise<FastifyInstance> {
   const app = Fastify();
+  app.addHook("onRoute", ({ method, url }) => {
+    for (const m of [method].flat()) if (m !== "HEAD" && m !== "OPTIONS") registeredRoutes.add(`${m} ${url}`);
+  });
   for (const route of routes) await app.register(route);
   return app;
 }

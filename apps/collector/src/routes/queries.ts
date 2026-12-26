@@ -471,6 +471,10 @@ export default async function queryRoutes(app: FastifyInstance): Promise<void> {
     async (request, reply) => {
       const { id } = request.params;
       try {
+        if (!(await verifyDbOwnership(id, request.auth.orgId))) {
+          return reply.status(404).send({ error: "Database not found" });
+        }
+
         const tracked = await db
           .selectDistinct({ queryid: queryPlanSnapshots.queryid })
           .from(queryPlanSnapshots)
@@ -497,6 +501,10 @@ export default async function queryRoutes(app: FastifyInstance): Promise<void> {
       const queryidNum = parseInt(queryid, 10);
 
       try {
+        if (!(await verifyDbOwnership(id, request.auth.orgId))) {
+          return reply.status(404).send({ error: "Database not found" });
+        }
+
         const plans = await db
           .select()
           .from(queryPlanSnapshots)

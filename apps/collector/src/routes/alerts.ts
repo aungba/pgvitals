@@ -253,7 +253,7 @@ export default async function alertRoutes(app: FastifyInstance): Promise<void> {
         const [updated] = await db
           .update(alertRules)
           .set(updateData)
-          .where(eq(alertRules.id, ruleId))
+          .where(and(eq(alertRules.id, ruleId), eq(alertRules.monitoredDbId, id)))
           .returning();
 
         if (!updated) {
@@ -285,7 +285,7 @@ export default async function alertRoutes(app: FastifyInstance): Promise<void> {
 
         const [deleted] = await db
           .delete(alertRules)
-          .where(eq(alertRules.id, ruleId))
+          .where(and(eq(alertRules.id, ruleId), eq(alertRules.monitoredDbId, id)))
           .returning({ id: alertRules.id });
 
         if (!deleted) {

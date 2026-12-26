@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { db, poolerSnapshots } from "@pgvitals/db";
 import { eq, desc, gte, and } from "drizzle-orm";
+import { verifyDbOwnership } from "../lib/db-ownership.js";
 import { authMiddleware } from "../middleware/auth.js";
 
 /* ===================================================================
@@ -19,6 +20,10 @@ export default async function poolerRoutes(app: FastifyInstance): Promise<void> 
       const { id } = request.params;
 
       try {
+        if (!(await verifyDbOwnership(id, request.auth.orgId))) {
+          return reply.status(404).send({ error: "Database not found" });
+        }
+
         const latest = await db
           .select()
           .from(poolerSnapshots)
@@ -65,6 +70,10 @@ export default async function poolerRoutes(app: FastifyInstance): Promise<void> 
       const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
 
       try {
+        if (!(await verifyDbOwnership(id, request.auth.orgId))) {
+          return reply.status(404).send({ error: "Database not found" });
+        }
+
         const rows = await db
           .select()
           .from(poolerSnapshots)

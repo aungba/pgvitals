@@ -184,7 +184,7 @@ pgvitals/
 │   │   │       ├── redact-query.ts   # Query text literal & comment redaction (PII)
 │   │   │       ├── explain-executor.ts # EXPLAIN with parameter handling
 │   │   │       └── slack-blocks.ts   # Terminate-button Slack payload (unused, see §13)
-│   │   ├── tests-integration/        # Vitest tests on a real Postgres (51 tests, 5 files)
+│   │   ├── tests-integration/        # Vitest tests on a real Postgres (56 tests, 5 files)
 │   │   ├── tests/                    # Vitest unit tests (216 tests, 21 files)
 │   │   │   ├── encryption.test.ts
 │   │   │   ├── redact-query.test.ts
@@ -1534,13 +1534,12 @@ pnpm dev                          # Start collector (3001) + web (3000)
 
 ## 13. Known Gaps & Technical Debt
 
-Found by comparing this spec with commit `5683a7c`. The Slack endpoint, Stripe billing and onboarding wizard (failed after creating the database, and sent no login token), connection history over 1 hour, table growth forecasts, collection failing on long queries, unmasked cut-off values, writes through the read-only path, the public encryption key fallback, cross-organization alert feedback, unusable invites, early-resolving 5-minute alerts, PagerDuty resolution, query stats from other databases, automatic plan captures and raw query text in hints and alerts are fixed. Paths are relative to `apps/collector/src/` unless noted.
+Found by comparing this spec with commit `5683a7c`. The Slack endpoint, Stripe billing and onboarding wizard (failed after creating the database, and sent no login token), connection history over 1 hour, table growth forecasts, collection failing on long queries, unmasked cut-off values, writes through the read-only path, the public encryption key fallback, cross-organization access to alert feedback, alert rules, index recommendations, query plans, schema events and pooler stats, unusable invites, early-resolving 5-minute alerts, PagerDuty resolution, query stats from other databases, automatic plan captures and raw query text in hints and alerts are fixed. Paths are relative to `apps/collector/src/` unless noted.
 
 ### Security
 
 | Gap | Location | Impact |
 |-----|----------|--------|
-| Alert rules can be changed across organizations | `routes/alerts.ts` | `PUT` and `DELETE` on a rule check the database in the URL but not that the rule belongs to it. Needs the rule's UUID |
 | Log insights include other databases | `collector/log-insights-collector.ts` | Aborted and blocked sessions are not filtered by database |
 | No rate limiting or schema validation | All routes | Validation is manual |
 

@@ -1,18 +1,17 @@
 import { and, eq, isNotNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
-import { alerts, db, monitoredDatabases, organizations, users } from "@pgvitals/db";
+import { alertRules, alerts, db, indexRecommendations, monitoredDatabases, organizations, users } from "@pgvitals/db";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import alertRoutes from "../src/routes/alerts.js";
-import orgRoutes from "../src/routes/org.js";
+import routes from "../src/routes/index.js";
 import { clerkEmails, unverified, verified } from "./clerk-fake.js";
-import { as, buildApp, createOrg, createUser, orgIds, removeCreatedOrgs } from "./helpers.js";
+import { as, buildApp, createOrg, createUser, orgIds, registeredRoutes, removeCreatedOrgs } from "./helpers.js";
 
 let app: FastifyInstance;
 let before: Set<string>;
 
 beforeAll(async () => {
   before = await orgIds();
-  app = await buildApp(alertRoutes, orgRoutes);
+  app = await buildApp(routes);
 });
 afterEach(() => removeCreatedOrgs(before));
 afterAll(() => app.close());
@@ -63,6 +62,83 @@ describe("alert feedback", () => {
     expect(await stored(theirs)).toBeNull();
   });
 });
+
+describe("records of another organization's database", () => {
+  async function setUp() {
+    const mine = await createOrg("Mine");
+    await createUser({ orgId: mine.id, email: "me@example.com", clerkUserId: "user_me", role: "owner" });
+    const theirs = await createOrg("Theirs");
+    const create = async (orgId: string) => {
+      const dbId = (await addDatabase(orgId)).id;
+      const [rule] = await db
+        .insert(alertRules)
+        .values({ monitoredDbId: dbId, alertType: "connection_spike", thresholdValue: 50 })
+        .returning();
+      const [rec] = await db
+        .insert(indexRecommendations)
+        .values({ monitoredDbId: dbId, recommendationType: "unused", tableName: "t", reason: "r" })
+        .returning();
+      return { dbId, ruleId: rule.id, recId: rec.id };
+    };
+    return { mine: await create(mine.id), theirs: await create(theirs.id) };
+  }
+  const requests = [
+    ["PUT", "alert-rules", "ruleId", ""],
+    ["DELETE", "alert-rules", "ruleId", ""],
+    ["POST", "index-recommendations", "recId", "/dismiss"],
+    ["POST", "index-recommendations", "recId", "/restore"],
+  ] as const;
+  const stored = async (dbId: string) => [
+    await db.select().from(alertRules).where(eq(alertRules.monitoredDbId, dbId)),
+    await db.select().from(indexRecommendations).where(eq(indexRecommendations.monitoredDbId, dbId)),
+  ];
+
+  it.each(requests)("%s %s/:%s%s only works through the record's own database", async (method, path, key, action) => {
+    const { mine, theirs } = await setUp();
+    const send = (recordId: string) =>
+      app.inject({
+        method,
+        url: `/api/databases/${mine.dbId}/${path}/${recordId}${action}`,
+        headers: as("user_me"),
+        payload: method === "DELETE" ? undefined : { enabled: false },
+      });
+
+    const untouched = await stored(theirs.dbId);
+    expect((await send(theirs[key])).statusCode).toBe(404);
+    expect(await stored(theirs.dbId)).toEqual(untouched);
+
+    expect((await send(mine[key])).statusCode).toBe(200);
+  });
+});
+
+it("no database route answers for another organization's database", async () => {
+  const mine = await createOrg("Mine");
+  await createUser({ orgId: mine.id, email: "me@example.com", clerkUserId: "user_me", role: "owner" });
+  const theirs = await addDatabase((await createOrg("Theirs")).id);
+
+  const databaseRoutes = [...registeredRoutes].filter((r) => r.includes(" /api/databases/:id"));
+  expect(databaseRoutes.length).toBeGreaterThan(40);
+
+  // Enough of a body to get past each route's own validation
+  const payload = {
+    alertType: "connection_spike", thresholdValue: 1, webhookUrl: "http://127.0.0.1:1", queryText: "SELECT 1",
+    ddl: "CREATE INDEX ON t (id)", indexDdl: "CREATE INDEX ON t (id)", testQuery: "SELECT 1", query: "SELECT 1", sql: "SELECT 1",
+  };
+  const answered: string[] = [];
+  for (const route of databaseRoutes) {
+    const [method, path] = route.split(" ");
+    const url = path.replace(":id", theirs.id).replace(/:(queryid|pid)/, "1").replace(/:\w+/, theirs.id);
+    const res = await app.inject({
+      method: method as "GET",
+      url,
+      headers: as("user_me"),
+      ...(method === "GET" || method === "DELETE" ? {} : { payload }),
+    });
+    if (res.statusCode !== 404) answered.push(`${route} -> ${res.statusCode} ${res.body.slice(0, 80)}`);
+  }
+  expect(answered).toEqual([]);
+  expect((await db.select().from(monitoredDatabases).where(eq(monitoredDatabases.id, theirs.id))).length).toBe(1);
+}, 30_000);
 
 describe("invitations", () => {
   async function setUp(role: "admin" | "member" = "member") {

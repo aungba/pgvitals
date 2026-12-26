@@ -113,7 +113,7 @@ export default async function indexRoutes(app: FastifyInstance): Promise<void> {
         const [updated] = await db
           .update(indexRecommendations)
           .set({ dismissed: true, dismissedAt: new Date() })
-          .where(eq(indexRecommendations.id, recId))
+          .where(and(eq(indexRecommendations.id, recId), eq(indexRecommendations.monitoredDbId, id)))
           .returning();
 
         if (!updated) {
@@ -147,7 +147,7 @@ export default async function indexRoutes(app: FastifyInstance): Promise<void> {
         const [updated] = await db
           .update(indexRecommendations)
           .set({ dismissed: false, dismissedAt: null })
-          .where(eq(indexRecommendations.id, recId))
+          .where(and(eq(indexRecommendations.id, recId), eq(indexRecommendations.monitoredDbId, id)))
           .returning();
 
         if (!updated) {
