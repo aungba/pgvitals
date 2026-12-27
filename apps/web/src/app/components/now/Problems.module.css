@@ -1,0 +1,68 @@
+.calm,
+.foot p,
+.foot span {
+  color: var(--c-muted);
+}
+
+.foot p {
+  flex: 1 1 320px;
+}
+
+.foot strong {
+  color: var(--c-warning-text);
+}
+
+.foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 12px;
+}
+
+.foot:empty {
+  display: none;
+}
+
+.foot a {
+  color: var(--c-link);
+  font-weight: 600;
+}
+
+.foot a:hover {
+  text-decoration: underline;
+}
+
+.list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 9px;
+  border-top: 1px solid var(--c-line-soft);
+}
+
+.list button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 3px 9px 3px 4px;
+  border: 1px solid var(--c-line);
+  border-radius: var(--c-radius-small);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+}
+
+.list button:hover {
+  background: var(--c-hover);
+}
+
+.list button[aria-pressed="true"] {
+  background: var(--c-selected);
+  border-color: var(--c-link);
+}
+
+.list button:focus-visible {
+  outline: 2px solid var(--c-focus);
+  outline-offset: 1px;
+}

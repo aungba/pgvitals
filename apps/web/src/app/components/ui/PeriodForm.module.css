@@ -1,0 +1,31 @@
+.form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.form label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.form input {
+  height: 32px;
+  padding: 0 8px;
+  background: var(--c-panel);
+  border: 1px solid var(--c-control);
+  border-radius: var(--c-radius-small);
+}
+
+.form input:focus-visible {
+  outline: 2px solid var(--c-focus);
+}
+
+@media (max-width: 700px) {
+  .form {
+    justify-content: flex-start;
+  }
+}

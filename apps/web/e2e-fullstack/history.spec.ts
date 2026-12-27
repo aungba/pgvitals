@@ -16,8 +16,11 @@ test.describe("Historical data", () => {
 
     await page.goto(`/databases/${id}`);
     const [response] = await Promise.all([
-      page.waitForResponse((r) => r.url().includes("/snapshots") && r.url().includes("timeframe=6h")),
-      page.getByRole("button", { name: "6H", exact: true }).click(),
+      page.waitForResponse((r) => {
+        const from = r.url().includes("/snapshots?") && new URL(r.url()).searchParams.get("from");
+        return !!from && Math.abs(Date.now() - Date.parse(from) - 6 * HOUR_MS) < 60_000;
+      }),
+      page.getByRole("button", { name: "6h", exact: true }).click(),
     ]);
     const { snapshots } = (await response.json()) as {
       snapshots: { timestamp: string; connectionCount: number }[];

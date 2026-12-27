@@ -47,6 +47,7 @@ const BLOCKER: BlockedSession = {
   pid: 48213,
   service: "checkout-api",
   time: "6m 12s",
+  state: "idle in transaction",
   blocks: [
     { pid: 48377, service: "orders-worker", time: "48s", blocks: [{ pid: 48391, service: "web-bff", time: "41s" }] },
     { pid: 48380, service: "orders-worker", time: "47s" },
@@ -69,19 +70,19 @@ const SERVICES = [
   { label: "psql", parts: [1, 0, 0, 1] },
 ];
 
-/** One day in steps of 15 minutes, until 09:18. Open transactions climb for the last 40 minutes. */
-const CONNECTIONS = Array.from({ length: 97 }, (_, i) => {
-  const ago = (96 - i) * 15;
-  const minute = (24 * 60 + 9 * 60 + 18 - ago) % (24 * 60);
-  const climb = ago < 60 ? (60 - ago) / 60 : 0;
-  return {
-    time: `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`,
-    active: Math.round(26 + 6 * Math.sin(ago / 180) + 5 * climb),
-    open: Math.round(3 + 2 * Math.sin(ago / 90) + 44 * climb ** 1.5),
-    waiting: Math.round(1 + 3 * climb),
-    idle: Math.round(66 + 9 * Math.sin(ago / 230 + 1) + 26 * climb),
-  };
-});
+/** One day in steps of 15 minutes. Open transactions climb for the last hour. */
+const sampleConnections = (now: number) =>
+  Array.from({ length: 97 }, (_, i) => {
+    const ago = (96 - i) * 15;
+    const climb = ago < 60 ? (60 - ago) / 60 : 0;
+    return {
+      at: now - ago * MINUTE,
+      active: Math.round(26 + 6 * Math.sin(ago / 180) + 5 * climb),
+      open: Math.round(3 + 2 * Math.sin(ago / 90) + 44 * climb ** 1.5),
+      waiting: Math.round(1 + 3 * climb),
+      idle: Math.round(66 + 9 * Math.sin(ago / 230 + 1) + 26 * climb),
+    };
+  });
 
 const wave = (size: number, speed: number) => Array.from({ length: 24 }, (_, i) => 50 + size * Math.sin(i / speed) + (size / 3) * Math.sin(i * 1.7));
 
@@ -191,13 +192,14 @@ export default function Preview() {
         </Panel>
       </Row>
 
-      <WideChart
+      {now !== null && <WideChart
         title="checkout-api is using up your connections"
         text="47 of its sessions opened a transaction and never closed it. New requests fail when the last 18 slots are gone."
         figure={{ value: "182", label: "of 200 connections" }}
         actions={<Button variant="primary">Show the fix</Button>}
-        data={CONNECTIONS}
-        xKey="time"
+        data={sampleConnections(now)}
+        period={{ from: now - 24 * 60 * MINUTE, to: now }}
+        marks={[{ at: now - 193 * MINUTE, label: "idx_orders_customer_created was dropped" }]}
         layers={[
           { key: "idle", label: "Idle", color: wideSeries[3] },
           { key: "active", label: "Active", color: wideSeries[0] },
@@ -205,7 +207,7 @@ export default function Preview() {
           { key: "open", label: "Open transaction", color: wideSeries[1] },
         ]}
         limit={200}
-      />
+      />}
 
       <Row>
         <Panel

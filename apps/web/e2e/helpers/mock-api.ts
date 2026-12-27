@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { alertsBetween, overviewAt, sessionsOf, snapshotsBetween, summary, trendsBetween } from "./sample-data";
 
 export const MOCK_DB_ID = "00000000-0000-0000-0000-000000000001";
 export const OTHER_DB_ID = "00000000-0000-0000-0000-000000000002";
@@ -67,42 +68,17 @@ export async function setupApiMocks(page: Page) {
       });
     }
 
-    // 2. GET /api/databases/:id/overview
+    const json = (body: unknown) =>
+      route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+
+    if (path === "/api/databases/summary") return json(summary(MOCK_DB_ID, OTHER_DB_ID));
+
+    // 2. The state of a database, now or at a moment
     if (path === `/api/databases/${MOCK_DB_ID}/overview`) {
-      return route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-          database: { id: MOCK_DB_ID, name: "production-primary" },
-          snapshot: {
-            id: "snap-1",
-            databaseId: MOCK_DB_ID,
-            connectionCount: 42,
-            activeCount: 8,
-            idleCount: 30,
-            idleInTxnCount: 2,
-            idleInTxnAbortedCount: 0,
-            maxConnections: 100,
-            timestamp: new Date().toISOString(),
-          },
-          utilization: {
-            percent: 42,
-            connectionCount: 42,
-            maxConnections: 100,
-          },
-          health: {
-            cacheHitRatio: 99.4,
-            dbSizeBytes: 10737418240,
-            tempFileBytes: 0,
-            numBackends: 42,
-            xactCommit: 154200,
-            xactRollback: 12,
-            deadlocksCount: 0,
-            capturedAt: new Date().toISOString(),
-          },
-        }),
-      });
+      return json(overviewAt(MOCK_DB_ID, url.searchParams.get("at")));
     }
+    if (path === `/api/databases/${MOCK_DB_ID}/trends`) return json(trendsBetween(url.searchParams));
+    if (path === `/api/databases/${MOCK_DB_ID}/alerts` && url.searchParams.has("from")) return json(alertsBetween(url.searchParams));
 
     // 3. GET /api/databases/:id/query-stats/status
     if (path === `/api/databases/${MOCK_DB_ID}/query-stats/status`) {
@@ -398,7 +374,7 @@ export async function setupApiMocks(page: Page) {
       return route.fulfill({
         status: 200,
         contentType: "application/json",
-        body: JSON.stringify({ snapshotId: null, snapshotTimestamp: null, sessions: [] }),
+        body: JSON.stringify(sessionsOf(url.searchParams.get("snapshotId"))),
       });
     }
 
@@ -407,7 +383,7 @@ export async function setupApiMocks(page: Page) {
       return route.fulfill({
         status: 200,
         contentType: "application/json",
-        body: JSON.stringify({ snapshots: [] }),
+        body: JSON.stringify({ snapshots: snapshotsBetween(MOCK_DB_ID, url.searchParams) }),
       });
     }
 

@@ -72,3 +72,7 @@
   width: 2px;
   background: var(--line);
 }
+
+.tree + .tree {
+  margin-top: 10px;
+}

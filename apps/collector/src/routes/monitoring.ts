@@ -261,7 +261,10 @@ export default async function monitoringRoutes(app: FastifyInstance): Promise<vo
           }
         }
 
-        const durationMs = startDate ? endDate.getTime() - startDate.getTime() : Infinity;
+        // "The last hour" is a few seconds longer by the time it gets here. It must not get the
+        // bigger steps of a longer range.
+        const TOLERANCE_MS = 60 * 1000;
+        const durationMs = startDate ? endDate.getTime() - startDate.getTime() - TOLERANCE_MS : Infinity;
         const isMultiHour = durationMs > 60 * 60 * 1000 || timeframe === "all";
 
         // For longer time ranges (> 1 hour or 'all'), bucket snapshots to prevent browser lag and cover the full range

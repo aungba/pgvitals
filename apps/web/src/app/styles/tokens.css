@@ -38,11 +38,12 @@
   --c-critical-on: #FFFFFF;
   --c-critical-text: #B02015;
 
-  /* Sessions: active, open transaction, waiting, idle */
+  /* Sessions: active, open transaction, waiting, idle, in another database */
   --c-series-1: #2F5BFF;
   --c-series-2: #F2592A;
   --c-series-3: #E5A800;
   --c-series-4: #BECAF4;
+  --c-series-5: #A9A6B8;
   /* The time bar: "after" is the part past the viewed moment */
   --c-bar: #7089EE;
   --c-bar-after: #D3DBF8;
@@ -95,6 +96,7 @@
   --c-series-2: #FF7D4F;
   --c-series-3: #F0BC2E;
   --c-series-4: #434C7C;
+  --c-series-5: #6B6880;
   --c-bar: #6C82DC;
   --c-bar-after: #30375C;
   --c-bar-hot: #FF7D4F;

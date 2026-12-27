@@ -44,6 +44,13 @@
   color: var(--c-critical-text);
 }
 
+.strip a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
 /* In the corner, where it costs no height */
 .trend {
   position: absolute;

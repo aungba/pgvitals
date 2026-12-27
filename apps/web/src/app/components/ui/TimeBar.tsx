@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { RANGES, toLocalInput } from "../../lib/queryPeriod";
+import { useEffect, useState, type ReactNode } from "react";
+import { RANGES } from "../../lib/queryPeriod";
 import {
   isLive,
   slotToTime,
@@ -12,6 +12,7 @@ import {
   type TimeView,
 } from "../../lib/timeView";
 import { Button } from "./Button";
+import PeriodForm from "./PeriodForm";
 import SegmentedControl from "./SegmentedControl";
 import styles from "./TimeBar.module.css";
 
@@ -34,12 +35,18 @@ export default function TimeBar({
   now,
   points,
   marks = [],
+  paused = false,
+  aside,
   onChange,
 }: {
   view: TimeView;
   now: number;
   points: TimePoint[];
   marks?: TimeMark[];
+  /** Live, but not updating. */
+  paused?: boolean;
+  /** Shown after the ranges: a menu. */
+  aside?: ReactNode;
   onChange: (view: TimeView) => void;
 }) {
   const window = windowOf(view, now);
@@ -63,12 +70,11 @@ export default function TimeBar({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dragged]);
 
-  const [draft, setDraft] = useState<{ from: string; to: string } | null>(null);
-  const draftValid = draft !== null && draft.from !== "" && draft.to !== "" && draft.from < draft.to;
+  const [editing, setEditing] = useState(false);
 
   const showsNow = live && (dragged === null || dragged >= last);
   const moment = dragged !== null ? slotToTime(dragged, window) : view.at ? Date.parse(view.at) : window.to;
-  const title = showsNow ? `Live, ${time(now)}` : `Viewing ${time(moment)}`;
+  const title = showsNow ? `${paused ? "Paused" : "Live"}, ${time(now)}` : `Viewing ${time(moment)}`;
   const left = (at: number) => `${((at - window.from) / (window.to - window.from)) * 100}%`;
   const ticks = [0, 1, 2, 3, 4].map((i) => window.from + (i / 4) * (window.to - window.from));
   const wide = window.to - window.from > DAY;
@@ -79,7 +85,7 @@ export default function TimeBar({
         <div className={styles.moment}>
           <div>
             <strong>{title}</strong>
-            <span>{showsNow ? "Updates by itself" : `${day(moment)}, not live`}</span>
+            <span>{showsNow ? (paused ? "Not updating" : "Updates by itself") : `${day(moment)}, not live`}</span>
           </div>
           {!showsNow && (
             <Button
@@ -142,51 +148,31 @@ export default function TimeBar({
           </div>
         </div>
 
-        <SegmentedControl
-          label="Time range"
-          options={RANGE_OPTIONS}
-          value={draft ? "custom" : (view.range as (typeof RANGE_OPTIONS)[number]["key"])}
-          onChange={(range) => {
-            setDragged(null);
-            if (range === "custom") {
-              setDraft({ from: toLocalInput(new Date(window.from)), to: toLocalInput(new Date(window.to)) });
-              return;
-            }
-            setDraft(null);
-            onChange({ range, compare: view.compare });
-          }}
-        />
+        <div className={styles.controls}>
+          <SegmentedControl
+            label="Time range"
+            options={RANGE_OPTIONS}
+            value={editing ? "custom" : (view.range as (typeof RANGE_OPTIONS)[number]["key"])}
+            onChange={(range) => {
+              setDragged(null);
+              setEditing(range === "custom");
+              if (range !== "custom") onChange({ range, compare: view.compare });
+            }}
+          />
+          {aside}
+        </div>
       </div>
 
-      {draft && (
-        <form
-          className={styles.custom}
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!draftValid) return;
-            setDraft(null);
-            onChange({
-              range: "custom",
-              from: new Date(draft.from).toISOString(),
-              to: new Date(draft.to).toISOString(),
-              compare: view.compare,
-            });
+      {editing && (
+        <PeriodForm
+          from={new Date(window.from)}
+          to={new Date(window.to)}
+          onApply={(period) => {
+            setEditing(false);
+            onChange({ range: "custom", ...period, compare: view.compare });
           }}
-        >
-          <label>
-            From
-            <input type="datetime-local" value={draft.from} onChange={(e) => setDraft({ ...draft, from: e.target.value })} />
-          </label>
-          <label>
-            To
-            <input type="datetime-local" value={draft.to} onChange={(e) => setDraft({ ...draft, to: e.target.value })} />
-          </label>
-          <Button type="submit" variant="primary" disabled={!draftValid}>
-            Apply
-          </Button>
-          <Button onClick={() => setDraft(null)}>Cancel</Button>
-          {!draftValid && <span role="status">From must be earlier than To</span>}
-        </form>
+          onCancel={() => setEditing(false)}
+        />
       )}
     </section>
   );

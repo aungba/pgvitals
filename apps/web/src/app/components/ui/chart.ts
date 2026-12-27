@@ -1,7 +1,7 @@
 /* Shared look of the Recharts charts: <XAxis {...chartAxis} />, and so on. */
 
-/** Sessions: active, open transaction, waiting, idle. */
-export const chartSeries = ["var(--c-series-1)", "var(--c-series-2)", "var(--c-series-3)", "var(--c-series-4)"];
+/** Sessions: active, open transaction, waiting, idle, and those counted elsewhere. */
+export const chartSeries = ["var(--c-series-1)", "var(--c-series-2)", "var(--c-series-3)", "var(--c-series-4)", "var(--c-series-5)"];
 
 export const chartAxis = {
   stroke: "var(--c-line)",

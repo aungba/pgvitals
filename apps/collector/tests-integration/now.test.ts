@@ -149,6 +149,22 @@ describe("snapshots over time", () => {
     expect(short.snapshots).toMatchObject([{ serverConnectionCount: 20, peakConnectionCount: 20 }]);
   });
 
+  it("keep the fine steps of a range that got a few seconds longer on the way", async () => {
+    const stepOf = async (hours: number) => {
+      const { snapshots: points } = await get("snapshots", { from: ago(hours * 60 * MINUTE + 5000) });
+      return (Date.parse(points[0].timestamp) - Date.parse(points[1].timestamp)) / MINUTE;
+    };
+    await db.insert(snapshots).values(
+      Array.from({ length: 180 }, (_, i) => ({
+        monitoredDbId: dbId, timestamp: ago((i + 1) * MINUTE / 2), connectionCount: 1, activeCount: 1, idleCount: 0,
+        idleInTxnCount: 0, maxConnections: 100,
+      }))
+    );
+    expect(await stepOf(1)).toBeCloseTo(0.5, 2);
+    expect(await stepOf(6)).toBe(1);
+    expect(await stepOf(24)).toBe(5);
+  });
+
   it("reach back to the start of 90 days", async () => {
     await db.insert(snapshots).values(
       Array.from({ length: 90 * 12 }, (_, i) => ({

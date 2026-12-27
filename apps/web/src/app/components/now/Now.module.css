@@ -1,0 +1,24 @@
+.moment {
+  display: flex;
+  flex-direction: column;
+  gap: var(--c-gap);
+  transition: opacity 150ms;
+}
+
+/* The numbers of the last moment, until those of the new one arrive */
+.moment[aria-busy] {
+  opacity: 0.55;
+}
+
+.stale {
+  padding: 8px 12px;
+  background: var(--c-warning-bg);
+  border-radius: var(--c-radius);
+  color: var(--c-warning-text);
+}
+
+.note {
+  margin-top: 6px;
+  color: var(--c-muted);
+  font-size: 12px;
+}

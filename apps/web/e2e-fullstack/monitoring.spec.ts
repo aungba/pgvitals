@@ -15,7 +15,7 @@ test.describe("Monitoring a real database", () => {
 
     // Back on the dashboard, with the new database listed
     await page.waitForURL("/");
-    await expect(page.locator(".db-card", { hasText: "orders-db" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "All databases" }).getByRole("link", { name: "orders-db" })).toBeVisible();
 
     // The header lists it too
     await page.getByRole("button", { name: "Switch database, current: All databases" }).click();
@@ -38,10 +38,10 @@ test.describe("Monitoring a real database", () => {
       const id = await stack.addDatabase("connections-db");
       await page.goto(`/databases/${id}`);
 
-      // The gauge reads "<current> / <max>"; the test server allows 37
-      const gauge = page.getByText(/^\d+ \/ 37$/);
+      // The ring reads "<current> of 37 connections", which is what the test server allows
+      const ring = page.getByRole("img", { name: /^\d+ of 37 connections/ });
       await expect
-        .poll(async () => Number.parseInt((await gauge.textContent({ timeout: 1_000 }).catch(() => "")) ?? "", 10), {
+        .poll(async () => Number.parseInt((await ring.getAttribute("aria-label", { timeout: 1_000 }).catch(() => "")) ?? "", 10), {
           timeout: 30_000,
         })
         .toBeGreaterThanOrEqual(6);
@@ -65,7 +65,8 @@ test.describe("Monitoring a real database", () => {
       await expect.poll(storedQuery, { timeout: 15_000 }).toMatch(/^SELECT \$1,\$2,/);
 
       await page.goto(`/databases/${id}`);
-      await expect(page.getByText("e2e_long_query").first()).toBeVisible();
+      await page.getByRole("button", { name: /^All \d+$/ }).click();
+      await expect(page.getByRole("region", { name: "Sessions" }).getByText("e2e_long_query").first()).toBeVisible();
     } finally {
       await client.end();
     }
@@ -79,15 +80,52 @@ test.describe("Monitoring a real database", () => {
 
     await page.goto(`/databases/${id}`);
     page.on("dialog", (dialog) => dialog.accept());
-    await page.getByTitle("Delete database").click();
+    await page.getByRole("button", { name: "Database options" }).click();
+    await page.getByRole("button", { name: "Delete database" }).click();
 
     await page.waitForURL("/");
-    await expect(page.getByText("No databases monitored yet")).toBeVisible();
+    await expect(page.getByText("No databases yet")).toBeVisible();
     expect(await stack.listDatabases()).toEqual([]);
     expect(await snapshotCount()).toBe(0);
 
     // Still nothing after two more 2s polling cycles
     await page.waitForTimeout(5_000);
     expect(await snapshotCount()).toBe(0);
+  });
+
+  test("a really blocked session shows what blocks it and how to end that", async ({ page, stack }) => {
+    // It counts as a problem after 30 seconds
+    test.setTimeout(120_000);
+    const connect = (name: string) => postgres(TARGET_DB_URL, { max: 1, connection: { application_name: name } });
+    const [holder, waiter] = [connect("e2e_holder"), connect("e2e_waiter")];
+    await stack.targetDb`CREATE TABLE IF NOT EXISTS e2e_lock (id int PRIMARY KEY, n int)`;
+    await stack.targetDb`INSERT INTO e2e_lock VALUES (1, 0) ON CONFLICT DO NOTHING`;
+    let blocked: Promise<unknown> | undefined;
+    try {
+      const [{ pid }] = await holder`SELECT pg_backend_pid() AS pid`;
+      await holder.unsafe("BEGIN");
+      await holder.unsafe("UPDATE e2e_lock SET n = 1 WHERE id = 1");
+      blocked = waiter.unsafe("UPDATE e2e_lock SET n = 2 WHERE id = 1").execute().catch(() => {});
+      const id = await stack.addDatabase("locked-db");
+
+      await page.goto(`/databases/${id}?filter=blocked`);
+      await expect(page.getByRole("heading", { name: "A short wait, not a problem yet" })).toBeVisible({ timeout: 20_000 });
+      await expect(page.getByRole("heading", { name: `Session ${pid} is blocking 1 other` })).toBeVisible({ timeout: 60_000 });
+      await expect(page.getByText(`SELECT pg_terminate_backend(${pid});`)).toBeVisible();
+      await expect(page.getByRole("heading", { name: "1 session waits for another" })).toBeVisible();
+      const row = (name: string) => page.getByRole("region", { name: "Sessions" }).getByRole("row", { name: new RegExp(name) });
+      await expect(row("e2e_holder")).toContainText("Blocks 1");
+      await expect(row("e2e_waiter")).toContainText(`Waits for ${pid}`);
+
+      // Once it is over, the page says so by itself
+      await holder.unsafe("ROLLBACK");
+      await blocked;
+      await expect(page.getByRole("heading", { name: /wait.* for another/ })).toHaveCount(0, { timeout: 40_000 });
+    } finally {
+      await holder.end();
+      await blocked;
+      await waiter.end();
+      await stack.targetDb`DROP TABLE e2e_lock`;
+    }
   });
 });

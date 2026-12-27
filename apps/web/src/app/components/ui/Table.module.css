@@ -57,3 +57,46 @@
 .table th[data-code] {
   font-weight: 500;
 }
+
+.sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 4px;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+}
+
+/* So the label lines up with the numbers below it */
+.table [data-num] .sort {
+  flex-direction: row-reverse;
+}
+
+.sort svg {
+  opacity: 0;
+}
+
+.sort:hover {
+  color: var(--c-text);
+}
+
+.sort:hover svg {
+  opacity: 0.5;
+}
+
+.table [aria-sort="ascending"] .sort,
+.table [aria-sort="descending"] .sort {
+  color: var(--c-text);
+  font-weight: 600;
+}
+
+.table [aria-sort="ascending"] svg,
+.table [aria-sort="descending"] svg {
+  opacity: 1;
+}
+
+.sort:focus-visible {
+  outline: 2px solid var(--c-focus);
+  outline-offset: 2px;
+}

@@ -4,6 +4,9 @@
   padding: 2px;
   background: var(--c-track);
   border-radius: 9px;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
 .bar button {

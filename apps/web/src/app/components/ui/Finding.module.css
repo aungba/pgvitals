@@ -12,6 +12,10 @@
   box-shadow: var(--c-shadow);
 }
 
+.finding:not(:has(ul)) {
+  justify-content: flex-start;
+}
+
 .finding h2 {
   font-size: 21px;
   font-weight: 800;

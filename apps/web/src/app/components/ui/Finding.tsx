@@ -13,7 +13,7 @@ export default function Finding({ title, steps, children }: { title: string; ste
   return (
     <section className={styles.finding}>
       <h2>{title}</h2>
-      <ul>
+      {steps.length > 0 && <ul>
         {steps.map(({ label, value, note }) => (
           <li key={label}>
             <span>{label}</span>
@@ -21,7 +21,7 @@ export default function Finding({ title, steps, children }: { title: string; ste
             {note && <span>{note}</span>}
           </li>
         ))}
-      </ul>
+      </ul>}
       {children}
     </section>
   );

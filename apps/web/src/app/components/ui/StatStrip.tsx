@@ -1,3 +1,4 @@
+import Link from "next/link";
 import Sparkline from "./Sparkline";
 import styles from "./StatStrip.module.css";
 
@@ -8,6 +9,8 @@ export interface Stat {
   tone?: "warning" | "critical";
   /** Its recent values, oldest first. Null where nothing was measured. */
   trend?: (number | null)[];
+  /** Where to read more. */
+  href?: string;
 }
 
 const LINE = { warning: "var(--c-warning)", critical: "var(--c-critical)", normal: "var(--c-series-1)" };
@@ -16,11 +19,11 @@ const LINE = { warning: "var(--c-warning)", critical: "var(--c-critical)", norma
 export default function StatStrip({ stats }: { stats: Stat[] }) {
   return (
     <dl className={styles.strip}>
-      {stats.map(({ label, value, note, tone, trend }) => (
+      {stats.map(({ label, value, note, tone, trend, href }) => (
         <div key={label}>
           <dt>{label}</dt>
           <dd>
-            <strong className={tone && styles[tone]}>{value}</strong>
+            <strong className={tone && styles[tone]}>{href ? <Link href={href}>{value}</Link> : value}</strong>
             {note && <span>{note}</span>}
             {trend && <Sparkline values={trend} color={LINE[tone ?? "normal"]} className={styles.trend} />}
           </dd>

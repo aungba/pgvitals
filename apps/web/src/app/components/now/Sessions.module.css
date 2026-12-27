@@ -1,0 +1,67 @@
+.search {
+  width: 150px;
+  height: 30px;
+  padding: 0 9px;
+  background: var(--c-panel);
+  border: 1px solid var(--c-control);
+  border-radius: var(--c-radius-small);
+  color: var(--c-text);
+  font-size: 13px;
+}
+
+.search:focus-visible {
+  outline: 2px solid var(--c-focus);
+}
+
+.pid {
+  color: var(--c-link);
+  font: inherit;
+}
+
+.pid:hover {
+  text-decoration: underline;
+}
+
+.pid:focus-visible {
+  outline: 2px solid var(--c-focus);
+  outline-offset: 2px;
+}
+
+.name {
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sql {
+  width: 45%;
+  max-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.more > * + * {
+  margin-top: 6px;
+}
+
+.more p {
+  color: var(--c-muted);
+}
+
+.rest {
+  padding: 8px 12px;
+}
+
+@media (max-width: 700px) {
+  .search {
+    width: 100%;
+  }
+
+  .sql {
+    width: auto;
+    max-width: 280px;
+  }
+}

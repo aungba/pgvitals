@@ -28,6 +28,10 @@ export interface Snapshot {
   idleInTxnAbortedCount: number;
   maxConnections: number;
   timestamp: string;
+  /** Connections to every database on the server. */
+  serverConnectionCount: number;
+  /** The highest of those, when the snapshot stands for several. */
+  peakConnectionCount: number;
 }
 
 export interface UtilizationData {
@@ -53,6 +57,47 @@ export interface OverviewResponse {
   snapshot: Snapshot | null;
   utilization: UtilizationData | null;
   health: HealthOverview | null;
+  /** Collection has stopped, so these are the last known numbers. */
+  stale: boolean;
+  problems: Problem[];
+}
+
+/** Something that was wrong at a moment: an open alert, or a hint without one. */
+export interface Problem {
+  id: string;
+  type: string;
+  severity: "warning" | "critical";
+  title: string | null;
+  description: string | null;
+  details: Record<string, unknown>;
+  since: string | null;
+}
+
+export interface DatabaseSummary {
+  id: string;
+  name: string;
+  environment: Database["environment"];
+  /** Null until the first check. */
+  updatedAt: string | null;
+  stale: boolean;
+  connections: { used: number; max: number; percent: number } | null;
+  /** The highest use in each half hour of the last day, in percent. */
+  history: (number | null)[];
+  cacheHitRatio: number | null;
+  dbSizeBytes: number | null;
+  replicaLagSeconds: number | null;
+  problems: Problem[];
+}
+
+export interface Trends {
+  points: {
+    at: string;
+    cacheHitRatio: number | null;
+    commitsPerSecond: number | null;
+    dbSizeBytes: number | null;
+    replicaLagSeconds: number | null;
+  }[];
+  totals: { deadlocks: number | null; tempFileBytes: number | null; sizeChangeBytes: number | null };
 }
 
 export interface Session {
@@ -243,8 +288,23 @@ export async function deleteDatabase(id: string, token?: string): Promise<void> 
   });
 }
 
-export async function getOverview(id: string, token?: string): Promise<OverviewResponse> {
-  return request<OverviewResponse>(`/api/databases/${id}/overview`, { token });
+/** The state now, or at a past moment (ISO date). */
+export async function getOverview(id: string, at?: string): Promise<OverviewResponse> {
+  return request<OverviewResponse>(`/api/databases/${id}/overview?${new URLSearchParams(at ? { at } : {})}`);
+}
+
+export async function getSummary(): Promise<DatabaseSummary[]> {
+  return (await request<{ databases: DatabaseSummary[] }>("/api/databases/summary")).databases;
+}
+
+export async function getTrends(id: string, period: { from: string; to?: string }): Promise<Trends> {
+  return request<Trends>(`/api/databases/${id}/trends?${new URLSearchParams(period)}`);
+}
+
+/** Alerts that fired in a period. */
+export async function getAlertsBetween(id: string, period: { from: string; to?: string }): Promise<Alert[]> {
+  const params = new URLSearchParams({ limit: "200", ...period });
+  return (await request<{ alerts: Alert[] }>(`/api/databases/${id}/alerts?${params}`)).alerts;
 }
 
 export interface SessionsResponse {
@@ -565,6 +625,8 @@ export interface QueryStat {
   lastSeen?: string | null;
   /** Only for a period. Null when there is nothing to compare with. */
   change?: QueryChange | null;
+  /** Only for a period: its average time in equal steps, null where it didn't run. */
+  trend?: (number | null)[];
 }
 
 export interface QueryChange {

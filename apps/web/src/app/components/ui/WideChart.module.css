@@ -107,3 +107,11 @@
     height: 170px;
   }
 }
+
+.legend i[data-line] {
+  width: 0;
+  border-width: 0 0 0 2px;
+  border-style: dotted;
+  border-color: var(--c-wide-text);
+  border-radius: 0;
+}

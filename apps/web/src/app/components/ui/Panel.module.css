@@ -52,6 +52,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 12px;
+  min-width: 0;
   margin-left: auto;
   color: var(--c-muted);
   font-size: 12px;

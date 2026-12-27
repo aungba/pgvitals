@@ -1,0 +1,33 @@
+.trigger {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--c-radius-small);
+  color: var(--c-muted);
+}
+
+.trigger:hover {
+  background: var(--c-track);
+  color: var(--c-text);
+}
+
+.trigger:focus-visible {
+  outline: 2px solid var(--c-focus);
+}
+
+.panel {
+  right: 0;
+  left: auto;
+}
+
+.note {
+  max-width: 240px;
+  padding: 5px 10px;
+  color: var(--c-muted);
+  font-size: 12px;
+}
+
+.danger {
+  color: var(--c-critical-text);
+}
