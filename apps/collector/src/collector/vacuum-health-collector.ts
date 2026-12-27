@@ -7,655 +7,294 @@ import {
   autovacuumStarvationEvents,
   monitoredDatabases,
 } from "@pgvitals/db";
-import { eq, and, gte, desc, sql } from "drizzle-orm";
+import { eq, desc, sql } from "drizzle-orm";
+import type postgres from "postgres";
 import { decrypt } from "../lib/encryption.js";
 import { safeQuery } from "../lib/safe-query.js";
 import { config } from "../config.js";
+import { readAutovacuum, USER_TABLES } from "./autovacuum.js";
+import { readCheckpoints } from "./checkpoints.js";
 
 /* ===================================================================
-   VACUUM & Health Collector — Phase 3 & 4 (HOT Updates, WAL, Checkpoints, Archiving)
+   Vacuum & Health Collector — tables, sizes, and the numbers of the
+   whole database. Runs every 5 minutes.
    =================================================================== */
 
-/** Row from pg_stat_user_tables */
-interface TableStatsRow {
-  schemaname: string;
-  relname: string;
-  n_live_tup: string;
-  n_dead_tup: string;
-  table_size: string;
-  total_size: string;
-  last_vacuum: string | null;
-  last_autovacuum: string | null;
-  last_analyze: string | null;
-  last_autoanalyze: string | null;
-  vacuum_count: string;
-  autovacuum_count: string;
-  seq_scan: string;
-  idx_scan: string;
-  n_tup_upd: string | null;
-  n_tup_hot_upd: string | null;
+const HOUR_MS = 60 * 60_000;
+const DAY_MS = 24 * HOUR_MS;
+
+/** PostgreSQL stops accepting writes shortly before a transaction ID gets this old. */
+export const XID_LIMIT = 2 ** 31;
+
+interface TableRow {
+  schema: string;
+  name: string;
+  live: number;
+  dead: number;
+  tableSize: number;
+  indexSize: number;
+  totalSize: number;
+  lastVacuum: string | null;
+  lastAutovacuum: string | null;
+  lastAnalyze: string | null;
+  lastAutoanalyze: string | null;
+  vacuumCount: number;
+  autovacuumCount: number;
+  seqScan: number;
+  idxScan: number;
+  updates: number;
+  hotUpdates: number;
+  cacheHit: number | null;
+  idxCacheHit: number | null;
+  /** Average size of a row's data. Null before the table's first ANALYZE. */
+  rowWidth: number | null;
+  bySize: number;
 }
 
-/** Row from pg_stat_database */
-interface DbStatsRow {
-  numbackends: string;
-  xact_commit: string;
-  xact_rollback: string;
-  conflicts: string;
-  deadlocks: string;
-  temp_bytes: string;
-  db_size: string;
+/** The 100 tables with the most dead rows and the 100 largest. */
+const TABLES_QUERY = `
+WITH sized AS (
+  SELECT s.*, pg_relation_size(relid) AS table_size, pg_indexes_size(relid) AS index_size, pg_total_relation_size(relid) AS total_size
+  FROM pg_stat_user_tables s
+  WHERE ${USER_TABLES}
+), ranked AS (
+  SELECT sized.*,
+    row_number() OVER (ORDER BY n_dead_tup DESC, relid) AS by_dead,
+    row_number() OVER (ORDER BY total_size DESC, relid) AS by_size
+  FROM sized
+  WHERE total_size IS NOT NULL
+)
+SELECT
+  t.schemaname AS schema, t.relname AS name,
+  t.n_live_tup::float8 AS live, t.n_dead_tup::float8 AS dead,
+  t.table_size::float8 AS "tableSize", t.index_size::float8 AS "indexSize", t.total_size::float8 AS "totalSize",
+  t.last_vacuum::text AS "lastVacuum", t.last_autovacuum::text AS "lastAutovacuum",
+  t.last_analyze::text AS "lastAnalyze", t.last_autoanalyze::text AS "lastAutoanalyze",
+  t.vacuum_count::float8 AS "vacuumCount", t.autovacuum_count::float8 AS "autovacuumCount",
+  t.seq_scan::float8 AS "seqScan", COALESCE(t.idx_scan, 0)::float8 AS "idxScan",
+  t.n_tup_upd::float8 AS updates, t.n_tup_hot_upd::float8 AS "hotUpdates",
+  round(io.heap_blks_hit * 100.0 / NULLIF(io.heap_blks_hit + io.heap_blks_read, 0), 2)::float8 AS "cacheHit",
+  round(io.idx_blks_hit * 100.0 / NULLIF(io.idx_blks_hit + io.idx_blks_read, 0), 2)::float8 AS "idxCacheHit",
+  (SELECT sum(avg_width) FROM pg_stats w WHERE w.schemaname = t.schemaname AND w.tablename = t.relname AND NOT w.inherited)::float8 AS "rowWidth",
+  t.by_size::int AS "bySize"
+FROM ranked t
+LEFT JOIN pg_statio_user_tables io ON io.relid = t.relid
+WHERE t.by_dead <= 100 OR t.by_size <= 100`;
+
+/**
+ * How much of the table's file its live rows don't need. An estimate from the average row
+ * size: each row also has a 4-byte pointer and a 24-byte header, and is aligned to 8 bytes.
+ */
+export function estimateBloat({ tableSize, live, rowWidth }: Pick<TableRow, "tableSize" | "live" | "rowWidth">) {
+  if (rowWidth === null || live <= 0 || tableSize <= 0) return { bytes: null, percent: null };
+  const needed = live * (4 + Math.ceil((24 + rowWidth) / 8) * 8);
+  const bytes = Math.max(0, Math.round(tableSize - needed));
+  return { bytes, percent: Math.round((bytes / tableSize) * 10000) / 100 };
 }
 
-/** Row from pg_stat_bgwriter */
-interface BgWriterRow {
-  checkpoints_req: string;
-  checkpoints_timed: string;
-  checkpoint_write_time: string | null;
-  checkpoint_sync_time: string | null;
-  buffers_checkpoint: string;
-  buffers_backend: string;
+const percentOf = (part: number, whole: number) => (whole > 0 ? Math.round((part / whole) * 10000) / 100 : null);
+const date = (text: string | null) => (text ? new Date(text) : null);
+
+function saveTables(monitoredDbId: string, now: Date, tables: TableRow[]) {
+  return db.insert(tableBloatStats).values(
+    tables.map((t) => {
+      const bloat = estimateBloat(t);
+      return {
+        monitoredDbId, capturedAt: now, tableName: t.name, schemaName: t.schema,
+        nLiveTup: t.live, nDeadTup: t.dead, deadTupRatio: percentOf(t.dead, t.live + t.dead) ?? 0,
+        tableSizeBytes: t.tableSize, totalSizeBytes: t.totalSize,
+        lastVacuum: date(t.lastVacuum), lastAutovacuum: date(t.lastAutovacuum),
+        lastAnalyze: date(t.lastAnalyze), lastAutoanalyze: date(t.lastAutoanalyze),
+        vacuumCount: t.vacuumCount, autovacuumCount: t.autovacuumCount,
+        seqScan: t.seqScan, idxScan: t.idxScan,
+        cacheHitRatio: t.cacheHit, idxCacheHitRatio: t.idxCacheHit,
+        estimatedBloatBytes: bloat.bytes, estimatedBloatPct: bloat.percent,
+        nHotUpd: t.hotUpdates, nUpd: t.updates, hotUpdateRatio: percentOf(t.hotUpdates, t.updates),
+      };
+    })
+  );
 }
 
-/** Row from pg_stat_archiver */
-interface ArchiverRow {
-  archived_count: string;
-  last_archived_wal: string | null;
-  failed_count: string;
-  last_failed_wal: string | null;
+/** At most once an hour. Growth is measured against the oldest size of the last 7 days. */
+async function saveSizes(monitoredDbId: string, now: Date, tables: TableRow[]) {
+  const [latest] = await db
+    .select({ at: tableSizeHistory.capturedAt })
+    .from(tableSizeHistory)
+    .where(eq(tableSizeHistory.monitoredDbId, monitoredDbId))
+    .orderBy(desc(tableSizeHistory.capturedAt))
+    .limit(1);
+  if (latest && now.getTime() - latest.at.getTime() < HOUR_MS) return;
+
+  // Raw SQL skips Drizzle's column mapping, so dates must be passed as strings
+  const oldest = (await db.execute(sql`
+    SELECT DISTINCT ON (schema_name, table_name) schema_name, table_name, total_size_bytes, captured_at
+    FROM table_size_history
+    WHERE monitored_db_id = ${monitoredDbId}
+      AND captured_at >= ${new Date(now.getTime() - 7 * DAY_MS).toISOString()}::timestamptz
+    ORDER BY schema_name, table_name, captured_at ASC
+  `)) as unknown as Array<{ schema_name: string; table_name: string; total_size_bytes: string; captured_at: string | Date }>;
+  const key = (schema: string, table: string) => JSON.stringify([schema, table]);
+  const before = new Map(oldest.map((r) => [key(r.schema_name, r.table_name), r]));
+
+  await db.insert(tableSizeHistory).values(
+    tables.map((t) => {
+      const then = before.get(key(t.schema, t.name));
+      const days = then ? (now.getTime() - new Date(then.captured_at).getTime()) / DAY_MS : 0;
+      return {
+        monitoredDbId, capturedAt: now, tableName: t.name, schemaName: t.schema,
+        tableSizeBytes: t.tableSize, indexSizeBytes: t.indexSize, totalSizeBytes: t.totalSize,
+        // Less than half a day says little about a day
+        growthRateBytesPerDay: then && days > 0.5 ? (t.totalSize - Number(then.total_size_bytes)) / days : null,
+      };
+    })
+  );
 }
 
-/* ---- SQL Queries ---- */
+/** Position in the write-ahead log, in bytes. PostgreSQL writes it as two hexadecimal halves: "16/B374D848". */
+export function walPosition(lsn: string): number {
+  const [high, low] = lsn.split("/").map((half) => parseInt(half, 16));
+  return high * 2 ** 32 + low;
+}
 
-const TABLE_STATS_QUERY = `
+const DATABASE_QUERY = `
 SELECT
-  schemaname,
-  relname,
-  n_live_tup::text,
-  n_dead_tup::text,
-  pg_relation_size(relid)::text AS table_size,
-  pg_total_relation_size(relid)::text AS total_size,
-  last_vacuum::text,
-  last_autovacuum::text,
-  last_analyze::text,
-  last_autoanalyze::text,
-  vacuum_count::text,
-  autovacuum_count::text,
-  seq_scan::text,
-  COALESCE(idx_scan, 0)::text AS idx_scan,
-  n_tup_upd::text,
-  n_tup_hot_upd::text
-FROM pg_stat_user_tables
-WHERE schemaname = 'public'
-  AND relname NOT LIKE '_hyper_%'
-  AND relname NOT LIKE '_timescaledb_%'
-ORDER BY n_dead_tup DESC
-LIMIT 100
-`;
-
-const TABLE_CACHE_HIT_QUERY = `
-SELECT
-  schemaname,
-  relname,
-  CASE WHEN (heap_blks_hit + heap_blks_read) > 0
-    THEN round(heap_blks_hit::numeric / (heap_blks_hit + heap_blks_read)::numeric * 100, 2)
-    ELSE NULL
-  END AS cache_hit_ratio,
-  CASE WHEN (COALESCE(idx_blks_hit, 0) + COALESCE(idx_blks_read, 0)) > 0
-    THEN round(COALESCE(idx_blks_hit, 0)::numeric / (COALESCE(idx_blks_hit, 0) + COALESCE(idx_blks_read, 0))::numeric * 100, 2)
-    ELSE NULL
-  END AS idx_cache_hit_ratio
-FROM pg_statio_user_tables
-WHERE schemaname = 'public'
-`;
-
-const TABLE_SIZE_QUERY = `
-SELECT
-  schemaname,
-  relname,
-  pg_relation_size(relid)::text AS table_size,
-  pg_indexes_size(relid)::text AS index_size,
-  pg_total_relation_size(relid)::text AS total_size
-FROM pg_stat_user_tables
-WHERE schemaname = 'public'
-  AND relname NOT LIKE '_hyper_%'
-  AND relname NOT LIKE '_timescaledb_%'
-ORDER BY pg_total_relation_size(relid) DESC
-LIMIT 100
-`;
-
-const CACHE_HIT_RATIO_QUERY = `
-SELECT
-  CASE WHEN (blks_hit + blks_read) > 0
-    THEN round(blks_hit::numeric / (blks_hit + blks_read)::numeric * 100, 2)
-    ELSE 100
-  END AS cache_hit_ratio
+  round(blks_hit * 100.0 / NULLIF(blks_hit + blks_read, 0), 2)::float8 AS "cacheHitRatio",
+  numbackends AS "numBackends",
+  xact_commit::float8 AS "xactCommit",
+  xact_rollback::float8 AS "xactRollback",
+  conflicts::float8 AS "conflictsCount",
+  deadlocks::float8 AS "deadlocksCount",
+  temp_bytes::float8 AS "tempFileBytes",
+  pg_database_size(datid)::float8 AS "dbSizeBytes",
+  (SELECT age(datfrozenxid)::float8 FROM pg_database p WHERE p.oid = datid) AS "xidAge",
+  current_setting('autovacuum_freeze_max_age')::float8 AS "autovacuumFreezeMaxAge"
 FROM pg_stat_database
-WHERE datname = current_database()
-`;
-
-const DB_STATS_QUERY = `
-SELECT
-  numbackends::text,
-  xact_commit::text,
-  xact_rollback::text,
-  conflicts::text,
-  deadlocks::text,
-  temp_bytes::text,
-  pg_database_size(current_database())::text AS db_size
-FROM pg_stat_database
-WHERE datname = current_database()
-`;
-
-const BGWRITER_QUERY = `
-SELECT
-  checkpoints_req::text,
-  checkpoints_timed::text,
-  checkpoint_write_time::text,
-  checkpoint_sync_time::text,
-  buffers_checkpoint::text,
-  buffers_backend::text
-FROM pg_stat_bgwriter
-`;
+WHERE datname = current_database()`;
 
 const ARCHIVER_QUERY = `
 SELECT
-  archived_count::text,
-  last_archived_wal,
-  failed_count::text,
-  last_failed_wal
-FROM pg_stat_archiver
-`;
+  archived_count::float8 AS "archivedWalCount",
+  failed_count::float8 AS "failedWalCount",
+  last_archived_wal AS "lastArchivedWal",
+  last_failed_wal AS "lastFailedWal",
+  COALESCE(last_failed_time > COALESCE(last_archived_time, '-infinity'), false) AS failing,
+  current_setting('archive_mode') <> 'off' AS enabled
+FROM pg_stat_archiver`;
 
-const WAL_LSN_QUERY = `
-SELECT
-  CASE WHEN pg_is_in_recovery() THEN pg_last_wal_replay_lsn()::text ELSE pg_current_wal_lsn()::text END AS current_lsn
-`;
+const WAL_QUERY = `
+SELECT CASE WHEN pg_is_in_recovery() THEN pg_last_wal_replay_lsn() ELSE pg_current_wal_lsn() END::text AS lsn`;
 
-const XID_AGE_QUERY = `
-SELECT
-  age(datfrozenxid)::text AS xid_age
-FROM pg_database
-WHERE datname = current_database()
-`;
+/** The parts that only make up the health snapshot. One that can't be read stays empty. */
+async function saveHealth(monitoredDbId: string, connectionString: string, now: Date, log: FastifyBaseLogger) {
+  const optional = <T>(name: string, read: Promise<T>) =>
+    read.catch((err: unknown) => {
+      log.warn({ err, monitoredDbId }, `Failed to read ${name}`);
+      return null;
+    });
+  const read = <T extends postgres.Row>(query: string) => safeQuery<T[]>(connectionString, query, { timeoutMs: 5000 }).then((rows) => rows[0]);
 
-const FREEZE_MAX_AGE_QUERY = `
-SHOW autovacuum_freeze_max_age
-`;
+  const [database, checkpoints, archiver, wal, [previous]] = await Promise.all([
+    read<Record<
+      | "cacheHitRatio" | "numBackends" | "xactCommit" | "xactRollback" | "conflictsCount" | "deadlocksCount"
+      | "tempFileBytes" | "dbSizeBytes" | "xidAge" | "autovacuumFreezeMaxAge",
+      number
+    >>(DATABASE_QUERY),
+    optional("checkpoints", readCheckpoints(connectionString)),
+    optional("WAL archiving", read<{
+      archivedWalCount: number; failedWalCount: number; lastArchivedWal: string | null; lastFailedWal: string | null;
+      failing: boolean; enabled: boolean;
+    }>(ARCHIVER_QUERY)),
+    optional("the WAL position", read<{ lsn: string | null }>(WAL_QUERY)),
+    db
+      .select({ at: dbHealthSnapshots.capturedAt, metrics: dbHealthSnapshots.metrics })
+      .from(dbHealthSnapshots)
+      .where(eq(dbHealthSnapshots.monitoredDbId, monitoredDbId))
+      .orderBy(desc(dbHealthSnapshots.capturedAt))
+      .limit(1),
+  ]);
 
-/** Per-table cache hit ratio row */
-interface TableCacheRow {
-  schemaname: string;
-  relname: string;
-  cache_hit_ratio: string | null;
-  idx_cache_hit_ratio: string | null;
+  let walVelocityMbPerMin: number | null = null;
+  const lsnBefore = (previous?.metrics as { last_wal_lsn?: string } | undefined)?.last_wal_lsn;
+  if (wal?.lsn && lsnBefore) {
+    const bytes = walPosition(wal.lsn) - walPosition(lsnBefore);
+    const minutes = (now.getTime() - previous.at.getTime()) / 60_000;
+    // A lower position means it is another server now, for example after a failover
+    if (bytes >= 0 && minutes > 0) walVelocityMbPerMin = Math.round((bytes / 1024 ** 2 / minutes) * 100) / 100;
+  }
+
+  const { failing, enabled, ...archived } = archiver ?? {};
+  await db.insert(dbHealthSnapshots).values({
+    monitoredDbId,
+    capturedAt: now,
+    ...database,
+    xidPercentUsed: percentOf(database.xidAge, XID_LIMIT),
+    checkpointsRequested: checkpoints?.requested,
+    checkpointsTimed: checkpoints?.timed,
+    checkpointWriteTime: checkpoints?.writeMs,
+    checkpointSyncTime: checkpoints?.syncMs,
+    buffersCheckpoint: checkpoints?.buffers,
+    ...archived,
+    walVelocityMbPerMin,
+    metrics: {
+      last_wal_lsn: wal?.lsn ?? undefined,
+      archive_failing: failing,
+      archive_enabled: enabled,
+    },
+  });
 }
 
-/** Table size row */
-interface TableSizeRow {
-  schemaname: string;
-  relname: string;
-  table_size: string;
-  index_size: string;
-  total_size: string;
+/** Records tables that autovacuum clearly doesn't keep up with. */
+async function saveStarvation(monitoredDbId: string, connectionString: string, now: Date) {
+  const { running, maxWorkers, waiting } = await readAutovacuum(connectionString);
+  const starved = waiting.filter((t) => t.deadTuples > 10_000 && t.deadTupleRatio > 20).slice(0, 20);
+  if (!starved.length) return;
+  const activeWorkers = running?.length ?? 0;
+  const isWorkerSaturated = activeWorkers >= maxWorkers;
+  await db.insert(autovacuumStarvationEvents).values(
+    starved.map((t) => ({
+      monitoredDbId,
+      tableName: `${t.schemaName}.${t.tableName}`,
+      deadTuples: t.deadTuples,
+      deadTupleRatio: t.deadTupleRatio,
+      activeWorkers,
+      maxWorkers,
+      isWorkerSaturated,
+      suggestedAction: isWorkerSaturated
+        ? `All ${maxWorkers} autovacuum workers are busy. Raise autovacuum_max_workers or autovacuum_vacuum_cost_limit.`
+        : `Run VACUUM ANALYZE, or lower autovacuum_vacuum_scale_factor for this table.`,
+      capturedAt: now,
+    }))
+  );
 }
 
-/**
- * Collects vacuum and database health metrics for a monitored database.
- */
-export async function collectVacuumHealth(
-  monitoredDbId: string,
-  log: FastifyBaseLogger
-): Promise<void> {
+export async function collectVacuumHealth(monitoredDbId: string, log: FastifyBaseLogger): Promise<void> {
   const [monitoredDb] = await db
     .select()
     .from(monitoredDatabases)
     .where(eq(monitoredDatabases.id, monitoredDbId))
     .limit(1);
-
   if (!monitoredDb) {
     log.warn({ monitoredDbId }, "Monitored database not found for vacuum health");
     return;
   }
 
-  const connectionString = decrypt(
-    monitoredDb.connectionStringEncrypted,
-    config.encryptionKey
-  );
-
+  const connectionString = decrypt(monitoredDb.connectionStringEncrypted, config.encryptionKey);
   const now = new Date();
-
-  // 1. Collect table bloat & HOT update stats
-  try {
-    const tableRows = await safeQuery<TableStatsRow[]>(
-      connectionString,
-      TABLE_STATS_QUERY,
-      { timeoutMs: 15000 }
-    );
-
-    if (tableRows.length > 0) {
-      let cacheHitMap: Map<string, { cacheHitRatio: number | null; idxCacheHitRatio: number | null }> = new Map();
-      try {
-        const cacheRows = await safeQuery<TableCacheRow[]>(
-          connectionString,
-          TABLE_CACHE_HIT_QUERY,
-          { timeoutMs: 10000 }
-        );
-        for (const cr of cacheRows) {
-          cacheHitMap.set(cr.relname, {
-            cacheHitRatio: cr.cache_hit_ratio ? parseFloat(cr.cache_hit_ratio) : null,
-            idxCacheHitRatio: cr.idx_cache_hit_ratio ? parseFloat(cr.idx_cache_hit_ratio) : null,
-          });
-        }
-      } catch (err) {
-        log.debug({ err, monitoredDbId }, "Failed to collect per-table cache hit ratios");
-      }
-
-      let bloatEstMap: Map<string, { bloatBytes: number; bloatPct: number }> = new Map();
-      try {
-        const bloatEstRows = await safeQuery<Array<{ relname: string; table_bytes: string; bloat_bytes: string }>>(
-          connectionString,
-          `SELECT
-            s.relname,
-            pg_relation_size(s.relid)::text AS table_bytes,
-            CASE WHEN s.n_live_tup > 0 THEN
-              GREATEST(0,
-                pg_relation_size(s.relid) -
-                (s.n_live_tup * COALESCE(
-                  (SELECT sum(avg_width) FROM pg_stats WHERE schemaname = s.schemaname AND tablename = s.relname),
-                  100
-                ))::bigint
-              )
-            ELSE 0 END::text AS bloat_bytes
-          FROM pg_stat_user_tables s
-          WHERE s.schemaname NOT IN ('pg_catalog', 'information_schema')
-            AND s.relname NOT LIKE '_hyper_%'`,
-          { timeoutMs: 15000 }
-        );
-        for (const br of bloatEstRows) {
-          const tableBytes = parseInt(br.table_bytes, 10) || 0;
-          const bloatBytes = parseInt(br.bloat_bytes, 10) || 0;
-          const bloatPct = tableBytes > 0 ? Math.round((bloatBytes / tableBytes) * 10000) / 100 : 0;
-          bloatEstMap.set(br.relname, { bloatBytes, bloatPct });
-        }
-      } catch (err) {
-        log.debug({ err, monitoredDbId }, "Failed to estimate table bloat");
-      }
-
-      const bloatRows = tableRows.map((r) => {
-        const nLive = parseInt(r.n_live_tup, 10) || 0;
-        const nDead = parseInt(r.n_dead_tup, 10) || 0;
-        const deadRatio = nLive + nDead > 0
-          ? Math.round((nDead / (nLive + nDead)) * 10000) / 100
-          : 0;
-        const cacheData = cacheHitMap.get(r.relname);
-        const bloatEst = bloatEstMap.get(r.relname);
-
-        const nUpd = r.n_tup_upd ? parseInt(r.n_tup_upd, 10) : 0;
-        const nHotUpd = r.n_tup_hot_upd ? parseInt(r.n_tup_hot_upd, 10) : 0;
-        const hotRatio = nUpd > 0 ? Math.round((nHotUpd / nUpd) * 10000) / 100 : 100;
-
-        return {
-          monitoredDbId,
-          capturedAt: now,
-          tableName: r.relname,
-          schemaName: r.schemaname,
-          nLiveTup: nLive,
-          nDeadTup: nDead,
-          deadTupRatio: deadRatio,
-          tableSizeBytes: parseInt(r.table_size, 10) || 0,
-          totalSizeBytes: parseInt(r.total_size, 10) || 0,
-          lastVacuum: r.last_vacuum ? new Date(r.last_vacuum) : null,
-          lastAutovacuum: r.last_autovacuum ? new Date(r.last_autovacuum) : null,
-          lastAnalyze: r.last_analyze ? new Date(r.last_analyze) : null,
-          lastAutoanalyze: r.last_autoanalyze ? new Date(r.last_autoanalyze) : null,
-          vacuumCount: parseInt(r.vacuum_count, 10) || 0,
-          autovacuumCount: parseInt(r.autovacuum_count, 10) || 0,
-          seqScan: parseInt(r.seq_scan, 10) || 0,
-          idxScan: parseInt(r.idx_scan, 10) || 0,
-          cacheHitRatio: cacheData?.cacheHitRatio ?? null,
-          idxCacheHitRatio: cacheData?.idxCacheHitRatio ?? null,
-          estimatedBloatBytes: bloatEst?.bloatBytes ?? null,
-          estimatedBloatPct: bloatEst?.bloatPct ?? null,
-          nHotUpd: nHotUpd,
-          nUpd: nUpd,
-          hotUpdateRatio: hotRatio,
-        };
-      });
-
-      await db.insert(tableBloatStats).values(bloatRows);
-      log.info({ monitoredDbId, tableCount: bloatRows.length }, "Table bloat stats collected");
-    }
-  } catch (err) {
-    log.warn({ err, monitoredDbId }, "Failed to collect table bloat stats");
-  }
-
-  // 1b. Collect table size history for growth forecasting
-  // Throttled to at most once every 1 hour per monitored database to avoid storage bloat
-  try {
-    const [latestSnapshot] = await db
-      .select({ capturedAt: tableSizeHistory.capturedAt })
-      .from(tableSizeHistory)
-      .where(eq(tableSizeHistory.monitoredDbId, monitoredDbId))
-      .orderBy(desc(tableSizeHistory.capturedAt))
-      .limit(1);
-
-    const ONE_HOUR_MS = 60 * 60 * 1000;
-    const shouldCapture = !latestSnapshot || (now.getTime() - latestSnapshot.capturedAt.getTime() >= ONE_HOUR_MS);
-
-    if (shouldCapture) {
-      const sizeRows = await safeQuery<TableSizeRow[]>(
-        connectionString,
-        TABLE_SIZE_QUERY,
-        { timeoutMs: 15000 }
-      );
-
-      if (sizeRows.length > 0) {
-        const DISK_LIMIT_BYTES = parseInt(process.env.DISK_LIMIT_BYTES ?? "107374182400", 10);
-        const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-
-        // Raw SQL skips Drizzle's column mapping, so dates must be passed as strings
-        // Fetch baseline oldest entry for all tables in a single query instead of N+1 queries in a loop
-        const oldestEntriesResult = await db.execute<{
-          table_name: string;
-          total_size_bytes: string | number;
-          captured_at: string | Date;
-        }>(sql`
-          SELECT DISTINCT ON (table_name)
-            table_name,
-            total_size_bytes,
-            captured_at
-          FROM table_size_history
-          WHERE monitored_db_id = ${monitoredDbId}
-            AND captured_at >= ${sevenDaysAgo.toISOString()}::timestamptz
-          ORDER BY table_name, captured_at ASC
-        `);
-
-        const oldestMap = new Map<string, { totalSizeBytes: number; capturedAt: Date }>();
-        const oldestList = (oldestEntriesResult as unknown as Array<{
-          table_name: string;
-          total_size_bytes: string | number;
-          captured_at: string | Date;
-        }>) ?? [];
-
-        for (const row of oldestList) {
-          oldestMap.set(row.table_name, {
-            totalSizeBytes: Number(row.total_size_bytes),
-            capturedAt: new Date(row.captured_at),
-          });
-        }
-
-        const sizeHistoryRows = [];
-        for (const r of sizeRows) {
-          const currentTotalSize = parseInt(r.total_size, 10) || 0;
-          let growthRateBytesPerDay: number | null = null;
-          let projectedDaysToDiskLimit: number | null = null;
-
-          const oldestEntry = oldestMap.get(r.relname);
-          if (oldestEntry) {
-            const daysDiff = (now.getTime() - oldestEntry.capturedAt.getTime()) / (1000 * 60 * 60 * 24);
-            if (daysDiff > 0.5) {
-              growthRateBytesPerDay = (currentTotalSize - oldestEntry.totalSizeBytes) / daysDiff;
-              if (growthRateBytesPerDay > 0) {
-                const remainingBytes = DISK_LIMIT_BYTES - currentTotalSize;
-                projectedDaysToDiskLimit = Math.max(0, Math.floor(remainingBytes / growthRateBytesPerDay));
-              }
-            }
-          }
-
-          sizeHistoryRows.push({
-            monitoredDbId,
-            capturedAt: now,
-            tableName: r.relname,
-            schemaName: r.schemaname,
-            tableSizeBytes: parseInt(r.table_size, 10) || 0,
-            indexSizeBytes: parseInt(r.index_size, 10) || 0,
-            totalSizeBytes: currentTotalSize,
-            growthRateBytesPerDay,
-            projectedDaysToDiskLimit,
-          });
-        }
-
-        await db.insert(tableSizeHistory).values(sizeHistoryRows);
-        log.info({ monitoredDbId, tableCount: sizeHistoryRows.length }, "Table size history collected");
-      }
-    }
-  } catch (err) {
-    log.warn({ err, monitoredDbId }, "Failed to collect table size history");
-  }
-
-  // 2. Collect database-level health metrics (WAL, checkpoints, archiver)
-  try {
-    const [cacheRow] = await safeQuery<Array<{ cache_hit_ratio: string }>>(
-      connectionString,
-      CACHE_HIT_RATIO_QUERY,
-      { timeoutMs: 5000 }
-    );
-    const cacheHitRatio = parseFloat(cacheRow?.cache_hit_ratio ?? "0");
-
-    const [dbStats] = await safeQuery<DbStatsRow[]>(
-      connectionString,
-      DB_STATS_QUERY,
-      { timeoutMs: 5000 }
-    );
-
-    let bgWriter: BgWriterRow | undefined;
+  /** One part that fails must not stop the others. */
+  const attempt = async (name: string, work: () => Promise<unknown>) => {
     try {
-      const [row] = await safeQuery<BgWriterRow[]>(
-        connectionString,
-        BGWRITER_QUERY,
-        { timeoutMs: 5000 }
-      );
-      bgWriter = row;
-    } catch {
-      // Skip
-    }
-
-    let archiver: ArchiverRow | undefined;
-    try {
-      const [row] = await safeQuery<ArchiverRow[]>(
-        connectionString,
-        ARCHIVER_QUERY,
-        { timeoutMs: 5000 }
-      );
-      archiver = row;
-    } catch {
-      // Skip
-    }
-
-    // Compute WAL velocity (MB/min) from delta
-    let walVelocityMbPerMin: number | null = null;
-    try {
-      const [currentLsnRow] = await safeQuery<Array<{ current_lsn: string }>>(
-        connectionString,
-        WAL_LSN_QUERY,
-        { timeoutMs: 5000 }
-      );
-
-      if (currentLsnRow?.current_lsn) {
-        const [prevSnapshot] = await db
-          .select({
-            capturedAt: dbHealthSnapshots.capturedAt,
-            metrics: dbHealthSnapshots.metrics,
-          })
-          .from(dbHealthSnapshots)
-          .where(eq(dbHealthSnapshots.monitoredDbId, monitoredDbId))
-          .orderBy(desc(dbHealthSnapshots.capturedAt))
-          .limit(1);
-
-        const prevLsn = (prevSnapshot?.metrics as Record<string, unknown>)?.last_wal_lsn as string | undefined;
-        if (prevSnapshot && prevLsn) {
-          const [diffRow] = await safeQuery<Array<{ bytes_diff: string }>>(
-            connectionString,
-            `SELECT COALESCE(pg_wal_lsn_diff('${currentLsnRow.current_lsn}', '${prevLsn}'), 0)::text AS bytes_diff`,
-            { timeoutMs: 5000 }
-          );
-          const bytesDiff = parseInt(diffRow?.bytes_diff || "0", 10);
-          const minutesDiff = (now.getTime() - prevSnapshot.capturedAt.getTime()) / (1000 * 60);
-          if (minutesDiff > 0.1 && bytesDiff >= 0) {
-            walVelocityMbPerMin = Math.round((bytesDiff / (1024 * 1024 * minutesDiff)) * 100) / 100;
-          }
-        }
-      }
-    } catch {
-      // Skip WAL diff
-    }
-
-    await db.insert(dbHealthSnapshots).values({
-      monitoredDbId,
-      capturedAt: now,
-      cacheHitRatio,
-      checkpointsRequested: bgWriter ? parseInt(bgWriter.checkpoints_req, 10) || 0 : null,
-      checkpointsTimed: bgWriter ? parseInt(bgWriter.checkpoints_timed, 10) || 0 : null,
-      checkpointWriteTime: bgWriter?.checkpoint_write_time ? parseFloat(bgWriter.checkpoint_write_time) : null,
-      checkpointSyncTime: bgWriter?.checkpoint_sync_time ? parseFloat(bgWriter.checkpoint_sync_time) : null,
-      walVelocityMbPerMin,
-      archivedWalCount: archiver?.archived_count ? parseInt(archiver.archived_count, 10) || 0 : null,
-      failedWalCount: archiver?.failed_count ? parseInt(archiver.failed_count, 10) || 0 : null,
-      lastArchivedWal: archiver?.last_archived_wal ?? null,
-      lastFailedWal: archiver?.last_failed_wal ?? null,
-      buffersCheckpoint: bgWriter ? parseInt(bgWriter.buffers_checkpoint, 10) || 0 : null,
-      buffersBackend: bgWriter ? parseInt(bgWriter.buffers_backend, 10) || 0 : null,
-      dbSizeBytes: dbStats ? parseInt(dbStats.db_size, 10) || 0 : null,
-      numBackends: dbStats ? parseInt(dbStats.numbackends, 10) || 0 : null,
-      xactCommit: dbStats ? parseInt(dbStats.xact_commit, 10) || 0 : null,
-      xactRollback: dbStats ? parseInt(dbStats.xact_rollback, 10) || 0 : null,
-      conflictsCount: dbStats ? parseInt(dbStats.conflicts, 10) || 0 : null,
-      deadlocksCount: dbStats ? parseInt(dbStats.deadlocks, 10) || 0 : null,
-      tempFileBytes: dbStats ? parseInt(dbStats.temp_bytes, 10) || 0 : null,
-      xidAge: null,
-      autovacuumFreezeMaxAge: null,
-      xidPercentUsed: null,
-      metrics: {},
-    });
-
-    // 2b. Collect XID wraparound data
-    try {
-      const [xidRow] = await safeQuery<Array<{ xid_age: string }>>(
-        connectionString,
-        XID_AGE_QUERY,
-        { timeoutMs: 5000 }
-      );
-      const [freezeRow] = await safeQuery<Array<{ autovacuum_freeze_max_age: string }>>(
-        connectionString,
-        FREEZE_MAX_AGE_QUERY,
-        { timeoutMs: 5000 }
-      );
-
-      if (xidRow && freezeRow) {
-        const xidAge = parseInt(xidRow.xid_age, 10) || 0;
-        const freezeMaxAge = parseInt(freezeRow.autovacuum_freeze_max_age, 10) || 200000000;
-        const xidPercentUsed = freezeMaxAge > 0
-          ? Math.round((xidAge / freezeMaxAge) * 10000) / 100
-          : 0;
-
-        await db
-          .update(dbHealthSnapshots)
-          .set({
-            xidAge,
-            autovacuumFreezeMaxAge: freezeMaxAge,
-            xidPercentUsed,
-          })
-          .where(
-            and(
-              eq(dbHealthSnapshots.monitoredDbId, monitoredDbId),
-              eq(dbHealthSnapshots.capturedAt, now)
-            )
-          );
-
-        log.info({ monitoredDbId, xidAge, freezeMaxAge, xidPercentUsed }, "XID wraparound data collected");
-      }
+      await work();
     } catch (err) {
-      log.debug({ err, monitoredDbId }, "Failed to collect XID wraparound data");
+      log.warn({ err, monitoredDbId }, `Failed to collect ${name}`);
     }
+  };
 
-    log.info({ monitoredDbId, cacheHitRatio, walVelocityMbPerMin }, "DB health snapshot collected");
-  } catch (err) {
-    log.warn({ err, monitoredDbId }, "Failed to collect db health stats");
-  }
-
-  // 3. Autovacuum Starvation & Worker Contention Sentinel (Spec §5) + Table Tuning Advisor
-  try {
-    const STARVATION_QUERY = `
-    WITH worker_stats AS (
-      SELECT 
-        count(*)::int AS active_workers,
-        current_setting('autovacuum_max_workers')::int AS max_workers
-      FROM pg_stat_activity 
-      WHERE query ~* '^autovacuum:'
-    ),
-    starved_candidates AS (
-      SELECT 
-        schemaname,
-        relname,
-        n_live_tup,
-        n_dead_tup,
-        ROUND((n_dead_tup::numeric / NULLIF(n_live_tup + n_dead_tup, 0)) * 100, 2) AS dead_tuple_pct
-      FROM pg_stat_user_tables
-      WHERE schemaname = 'public'
-        AND relname NOT LIKE '_hyper_%'
-        AND relname NOT LIKE '_timescaledb_%'
-        AND n_dead_tup > 10000 
-        AND (n_dead_tup::numeric / NULLIF(n_live_tup + n_dead_tup, 0)) > 0.20
-    )
-    SELECT 
-      sc.schemaname,
-      sc.relname,
-      sc.n_dead_tup::text AS dead_tuples,
-      sc.dead_tuple_pct::text AS dead_tuple_pct,
-      ws.active_workers,
-      ws.max_workers,
-      (ws.active_workers >= ws.max_workers) AS is_worker_saturated
-    FROM starved_candidates sc, worker_stats ws
-    ORDER BY sc.n_dead_tup DESC
-    LIMIT 20;
-    `;
-
-    interface StarvationRow {
-      schemaname: string;
-      relname: string;
-      dead_tuples: string;
-      dead_tuple_pct: string;
-      active_workers: number;
-      max_workers: number;
-      is_worker_saturated: boolean;
-    }
-
-    const starvationRows = await safeQuery<StarvationRow[]>(
-      connectionString,
-      STARVATION_QUERY,
-      { timeoutMs: 10000 }
-    );
-
-    if (starvationRows.length > 0) {
-      const eventRows = starvationRows.map((r) => {
-        const deadTuples = parseInt(r.dead_tuples, 10) || 0;
-        const deadRatio = parseFloat(r.dead_tuple_pct || "0");
-        const isSaturated = Boolean(r.is_worker_saturated);
-        const action = isSaturated
-          ? `All ${r.max_workers} autovacuum workers are busy. Consider increasing autovacuum_max_workers or raising autovacuum_vacuum_cost_limit.`
-          : `Table "${r.schemaname}.${r.relname}" has ${deadTuples.toLocaleString()} dead tuples (${deadRatio}%). Tune storage parameters via: ALTER TABLE "${r.schemaname}"."${r.relname}" SET (autovacuum_vacuum_scale_factor = 0.02, autovacuum_vacuum_threshold = 1000); or run manual VACUUM ANALYZE.`;
-
-        return {
-          monitoredDbId,
-          tableName: `${r.schemaname}.${r.relname}`,
-          deadTuples,
-          deadTupleRatio: deadRatio,
-          activeWorkers: r.active_workers,
-          maxWorkers: r.max_workers,
-          isWorkerSaturated: isSaturated,
-          suggestedAction: action,
-          capturedAt: now,
-        };
-      });
-
-      await db.insert(autovacuumStarvationEvents).values(eventRows);
-      log.warn(
-        { monitoredDbId, starvedTableCount: eventRows.length },
-        "Autovacuum starvation events detected and recorded"
-      );
-    }
-  } catch (err) {
-    log.debug({ err, monitoredDbId }, "Failed to collect autovacuum starvation events");
-  }
+  await attempt("table stats", async () => {
+    const tables = await safeQuery<TableRow[]>(connectionString, TABLES_QUERY, { timeoutMs: 15_000 });
+    if (!tables.length) return;
+    await saveTables(monitoredDbId, now, tables);
+    await attempt("table size history", () => saveSizes(monitoredDbId, now, tables.filter((t) => t.bySize <= 100)));
+  });
+  await attempt("database health", () => saveHealth(monitoredDbId, connectionString, now, log));
+  await attempt("autovacuum starvation", () => saveStarvation(monitoredDbId, connectionString, now));
 }

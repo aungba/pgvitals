@@ -1,127 +1,121 @@
 import type { FastifyBaseLogger } from "fastify";
 import { db, poolerSnapshots, monitoredDatabases } from "@pgvitals/db";
 import { eq } from "drizzle-orm";
+import postgres from "postgres";
 import { decrypt } from "../lib/encryption.js";
 import { config } from "../config.js";
+import { recordCheck } from "../lib/check-status.js";
+import { describeError } from "../lib/describe-error.js";
 import type { GeneratedHint } from "./rules-engine.js";
-import postgres from "postgres";
 
 /* ===================================================================
-   PgBouncer Collector — spec §2.12, Phase 9
-   
-   Connects to PgBouncer admin console and collects pool metrics.
-   Only active when pgbouncerConnectionStringEncrypted is configured.
+   PgBouncer Collector — reads SHOW POOLS from PgBouncer's admin console.
+   Only for databases with a PgBouncer address.
    =================================================================== */
 
-interface PoolRow {
-  database: string;
-  cl_active: string;
-  cl_waiting: string;
-  sv_active: string;
-  sv_idle: string;
-  avg_wait_time: string;
-  total_wait_time: string;
+const TIMEOUT_MS = 10_000;
+/** More clients than this waiting on one pool is critical. */
+const CRITICAL_WAITING = 5;
+
+/** PgBouncer has one pool for each pair of database and user. */
+export interface Pool {
+  poolName: string;
+  userName: string;
+  clActive: number;
+  clWaiting: number;
+  svActive: number;
+  svIdle: number;
+  maxWaitMs: number;
 }
 
-/**
- * Collects PgBouncer pool metrics for a monitored database.
- * Silently skips if no PgBouncer connection is configured.
- * Returns null if the check couldn't run, which must not count as "no problems".
- */
-export async function collectPoolerStats(
-  monitoredDbId: string,
-  log: FastifyBaseLogger
-): Promise<GeneratedHint[] | null> {
-  const hints: GeneratedHint[] = [];
+/** Returns what is wrong with a PgBouncer address, or null if it can be tried. */
+export function poolerAddressError(address: unknown): string | null {
+  if (typeof address !== "string" || !address.trim()) return "Enter the address of PgBouncer";
+  address = address.trim();
+  if (!/^postgres(ql)?:\/\//.test(address as string)) return "The address must start with postgresql://";
+  // Not `new URL`: passwords often have characters it refuses
+  const [, name] = (address as string).split(/[?#]/)[0].match(/\/([^/@]*)$/) ?? [];
+  if (name !== "pgbouncer") return "The address must end in /pgbouncer, the name of PgBouncer's admin console";
+  return null;
+}
 
+/** Reads all pools. Throws when PgBouncer can't be reached or refuses. */
+export async function readPools(address: string): Promise<Pool[]> {
+  // The console understands neither prepared statements nor the driver's own first query
+  const client = postgres(address, { max: 1, connect_timeout: 10, prepare: false, fetch_types: false, onnotice: () => {} });
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const rows = await Promise.race([
+      client.unsafe("SHOW POOLS"),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`PgBouncer didn't answer within ${TIMEOUT_MS / 1000} seconds`)), TIMEOUT_MS);
+      }),
+    ]);
+    return rows
+      // The console itself, which is us
+      .filter((r) => r.database !== "pgbouncer")
+      .map((r) => ({
+        poolName: r.database,
+        userName: r.user,
+        clActive: Number(r.cl_active),
+        clWaiting: Number(r.cl_waiting),
+        svActive: Number(r.sv_active),
+        // "used" connections are idle too, only for longer
+        svIdle: Number(r.sv_idle) + Number(r.sv_used ?? 0),
+        maxWaitMs: Number(r.maxwait) * 1000 + Number(r.maxwait_us ?? 0) / 1000,
+      }));
+  } finally {
+    clearTimeout(timer);
+    await client.end({ timeout: 2 }).catch(() => {});
+  }
+}
+
+function poolHint(p: Pool): GeneratedHint {
+  return {
+    ruleType: "pool_exhaustion",
+    severity: p.clWaiting > CRITICAL_WAITING ? "critical" : "warning",
+    title: `PgBouncer pool is full: ${p.poolName}`,
+    description: `${p.clWaiting} client(s) of "${p.poolName}" (user ${p.userName}) are waiting for a server connection, the first one for ${(p.maxWaitMs / 1000).toFixed(1)}s. Look for long transactions that hold server connections, or raise pool_size.`,
+    metadata: {
+      pool_name: p.poolName,
+      user_name: p.userName,
+      cl_active: p.clActive,
+      cl_waiting: p.clWaiting,
+      sv_active: p.svActive,
+      sv_idle: p.svIdle,
+      max_wait_ms: p.maxWaitMs,
+    },
+    value: p.clWaiting,
+  };
+}
+
+/** Returns null if the check couldn't run, which must not count as "no problems". */
+export async function collectPoolerStats(monitoredDbId: string, log: FastifyBaseLogger): Promise<GeneratedHint[] | null> {
   const [monitoredDb] = await db
-    .select()
+    .select({ address: monitoredDatabases.pgbouncerConnectionStringEncrypted })
     .from(monitoredDatabases)
     .where(eq(monitoredDatabases.id, monitoredDbId))
     .limit(1);
-
   if (!monitoredDb) {
     log.warn({ monitoredDbId }, "DB not found for pooler collection");
     return null;
   }
+  if (!monitoredDb.address) return [];
 
-  // Skip if no PgBouncer connection configured
-  if (!monitoredDb.pgbouncerConnectionStringEncrypted) {
-    return hints;
-  }
-
-  const pgbouncerConnStr = decrypt(
-    monitoredDb.pgbouncerConnectionStringEncrypted,
-    config.encryptionKey
-  );
-
+  let pools: Pool[];
   try {
-    // Connect to PgBouncer admin interface
-    // PgBouncer admin commands run on the 'pgbouncer' virtual database
-    const client = postgres(pgbouncerConnStr, {
-      max: 1,
-      idle_timeout: 5,
-      connect_timeout: 10,
-      // PgBouncer doesn't support prepared statements in admin mode
-      prepare: false,
-    });
-
-    try {
-      // SHOW POOLS returns pool-level stats
-      const pools = await client.unsafe("SHOW POOLS") as unknown as PoolRow[];
-
-      const now = new Date();
-
-      if (pools.length > 0) {
-        const snapshotRows = pools.map((p) => ({
-          monitoredDbId,
-          capturedAt: now,
-          poolName: p.database || "unknown",
-          clActive: parseInt(p.cl_active, 10) || 0,
-          clWaiting: parseInt(p.cl_waiting, 10) || 0,
-          svActive: parseInt(p.sv_active, 10) || 0,
-          svIdle: parseInt(p.sv_idle, 10) || 0,
-          avgWaitTimeMs: p.avg_wait_time ? parseFloat(p.avg_wait_time) / 1000 : null, // PgBouncer reports in µs
-          totalWaitTimeMs: p.total_wait_time ? parseFloat(p.total_wait_time) / 1000 : null,
-        }));
-
-        await db.insert(poolerSnapshots).values(snapshotRows);
-
-        log.info(
-          { monitoredDbId, poolCount: snapshotRows.length },
-          "PgBouncer pool stats collected"
-        );
-
-        // Check for pool exhaustion: cl_waiting > 0 on any pool
-        for (const p of pools) {
-          const clWaiting = parseInt(p.cl_waiting, 10) || 0;
-          if (clWaiting > 0) {
-            hints.push({
-              ruleType: "pool_exhaustion",
-              severity: clWaiting > 5 ? "critical" : "warning",
-              title: `PgBouncer pool exhaustion: ${p.database}`,
-              description: `Pool "${p.database}" has ${clWaiting} client(s) waiting for a server connection. This indicates the pool is at capacity — clients are queuing. Consider increasing pool_size, reducing client connections, or investigating long-running transactions that hold server connections.`,
-              metadata: {
-                pool_name: p.database,
-                cl_active: parseInt(p.cl_active, 10) || 0,
-                cl_waiting: clWaiting,
-                sv_active: parseInt(p.sv_active, 10) || 0,
-                sv_idle: parseInt(p.sv_idle, 10) || 0,
-              },
-            });
-          }
-        }
-      }
-    } finally {
-      await client.end({ timeout: 5 });
-    }
+    pools = await readPools(decrypt(monitoredDb.address, config.encryptionKey));
   } catch (err) {
-    log.debug(
-      { err, monitoredDbId },
-      "Failed to collect PgBouncer stats (may not be configured or accessible)"
-    );
+    log.warn({ err, monitoredDbId }, "Failed to read PgBouncer's pools");
+    await recordCheck(monitoredDbId, "pooler", { error: describeError(err) });
     return null;
   }
+  await savePools(monitoredDbId, pools);
+  return pools.filter((p) => p.clWaiting > 0).map(poolHint);
+}
 
-  return hints;
+export async function savePools(monitoredDbId: string, pools: Pool[]) {
+  const at = new Date();
+  if (pools.length) await db.insert(poolerSnapshots).values(pools.map((p) => ({ monitoredDbId, capturedAt: at, ...p })));
+  await recordCheck(monitoredDbId, "pooler", { at });
 }

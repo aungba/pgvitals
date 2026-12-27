@@ -93,7 +93,7 @@ export function generateFingerprint(
       return `monitor_fail:${monitoredDbId}`;
 
     case "pool_exhaustion":
-      return `pool_exhaust:${monitoredDbId}:${meta.pool_name ?? "unknown"}`;
+      return `pool_exhaust:${monitoredDbId}:${meta.pool_name ?? "unknown"}:${meta.user_name ?? "unknown"}`;
 
     case "plan_regression":
       return `plan_regress:${monitoredDbId}:${meta.queryid ?? "unknown"}`;

@@ -1,5 +1,5 @@
 import type { FastifyBaseLogger } from "fastify";
-import { db, snapshots, sessionsSnapshot, rootCauseHints, alerts, queryStats, explainCaptures, indexRecommendations, tableBloatStats, dbHealthSnapshots, querySuggestions, tableSizeHistory, replicationSnapshots, logInsights, dbErrorStats, monitoredDatabases, organizations, queryPlanSnapshots, poolerSnapshots, schemaEvents, schemaSnapshots } from "@pgvitals/db";
+import { db, snapshots, sessionsSnapshot, rootCauseHints, alerts, queryStats, explainCaptures, indexRecommendations, tableBloatStats, dbHealthSnapshots, querySuggestions, tableSizeHistory, replicationSnapshots, replicationSlotSnapshots, autovacuumStarvationEvents, logInsights, dbErrorStats, monitoredDatabases, organizations, queryPlanSnapshots, poolerSnapshots, schemaEvents, schemaSnapshots } from "@pgvitals/db";
 import { lt, and, isNotNull, eq, inArray } from "drizzle-orm";
 
 /* ===================================================================
@@ -73,7 +73,7 @@ function groupCutoffs(cutoffByDb: Map<string, Date>): Map<number, { cutoff: Date
 export async function purgeOldData(
   log: FastifyBaseLogger,
   retentionDaysOverride?: number
-): Promise<{ deletedSnapshots: number; deletedSessions: number; deletedHints: number; deletedAlerts: number; deletedQueryStats: number; deletedExplains: number; deletedIndexRecs: number; deletedBloatStats: number; deletedHealthSnapshots: number; deletedSuggestions: number; deletedSizeHistory: number; deletedReplicationSnapshots: number; deletedLogInsights: number; deletedErrorStats: number; deletedPlanSnapshots: number; deletedPoolerSnapshots: number; deletedSchemaEvents: number; deletedSchemaSnaps: number }> {
+): Promise<{ deletedSnapshots: number; deletedSessions: number; deletedHints: number; deletedAlerts: number; deletedQueryStats: number; deletedExplains: number; deletedIndexRecs: number; deletedBloatStats: number; deletedHealthSnapshots: number; deletedSuggestions: number; deletedSizeHistory: number; deletedReplicationSnapshots: number; deletedLogInsights: number; deletedErrorStats: number; deletedPlanSnapshots: number; deletedPoolerSnapshots: number; deletedSchemaEvents: number; deletedSchemaSnaps: number; deletedSlotSnapshots: number; deletedStarvation: number }> {
   // Build per-database retention map from plan tiers
   const retentionMap = retentionDaysOverride != null
     ? new Map<string, number>() // unused when override is set
@@ -287,10 +287,22 @@ export async function purgeOldData(
     schemaSnapshots.id as never, schemaSnapshots.monitoredDbId as never
   );
 
+  // 19. Delete old replication_slot_snapshots
+  const deletedSlotSnapshots = await purgeMonitoredTable(
+    replicationSlotSnapshots as never, replicationSlotSnapshots.capturedAt as never,
+    replicationSlotSnapshots.id as never, replicationSlotSnapshots.monitoredDbId as never
+  );
+
+  // 20. Delete old autovacuum_starvation_events
+  const deletedStarvation = await purgeMonitoredTable(
+    autovacuumStarvationEvents as never, autovacuumStarvationEvents.capturedAt as never,
+    autovacuumStarvationEvents.id as never, autovacuumStarvationEvents.monitoredDbId as never
+  );
+
   log.info(
-    { deletedSnapshots, deletedSessions, deletedHints, deletedAlerts, deletedQueryStats, deletedExplains, deletedIndexRecs, deletedBloatStats, deletedHealthSnapshots, deletedSuggestions, deletedSizeHistory, deletedReplicationSnapshots, deletedLogInsights, deletedErrorStats, deletedPlanSnapshots, deletedPoolerSnapshots, deletedSchemaEvents, deletedSchemaSnaps },
+    { deletedSnapshots, deletedSessions, deletedHints, deletedAlerts, deletedQueryStats, deletedExplains, deletedIndexRecs, deletedBloatStats, deletedHealthSnapshots, deletedSuggestions, deletedSizeHistory, deletedReplicationSnapshots, deletedLogInsights, deletedErrorStats, deletedPlanSnapshots, deletedPoolerSnapshots, deletedSchemaEvents, deletedSchemaSnaps, deletedSlotSnapshots, deletedStarvation },
     "Data retention purge complete"
   );
 
-  return { deletedSnapshots, deletedSessions, deletedHints, deletedAlerts, deletedQueryStats, deletedExplains, deletedIndexRecs, deletedBloatStats, deletedHealthSnapshots, deletedSuggestions, deletedSizeHistory, deletedReplicationSnapshots, deletedLogInsights, deletedErrorStats, deletedPlanSnapshots, deletedPoolerSnapshots, deletedSchemaEvents, deletedSchemaSnaps };
+  return { deletedSnapshots, deletedSessions, deletedHints, deletedAlerts, deletedQueryStats, deletedExplains, deletedIndexRecs, deletedBloatStats, deletedHealthSnapshots, deletedSuggestions, deletedSizeHistory, deletedReplicationSnapshots, deletedLogInsights, deletedErrorStats, deletedPlanSnapshots, deletedPoolerSnapshots, deletedSchemaEvents, deletedSchemaSnaps, deletedSlotSnapshots, deletedStarvation };
 }

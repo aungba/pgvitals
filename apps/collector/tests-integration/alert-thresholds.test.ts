@@ -28,7 +28,7 @@ beforeEach(async () => void (dbId = await addMonitoredDb(orgId, TARGET_DB_URL)))
 afterAll(() => removeCreatedOrgs(before));
 
 const lag = async (seconds: number, state = "streaming") => {
-  rows = [{ application_name: "r1", client_addr: null, state, byte_lag: "0", replay_lag_ms: String(seconds * 1000) }];
+  rows = [{ application_name: "r1", client_addr: null, state, byte_lag: "0", replay_lag_ms: String(seconds * 1000), lag_ms: String(seconds * 1000) }];
   return (await collectReplicationLag(dbId, log))!;
 };
 const wal = async (mb: number, wal_status = "extended") => {

@@ -6,6 +6,7 @@ import {
   timestamp,
   pgEnum,
   boolean,
+  jsonb,
 } from "drizzle-orm/pg-core";
 
 export const planTierEnum = pgEnum("plan_tier", ["free", "pro", "team"]);
@@ -62,6 +63,8 @@ export const monitoredDatabases = pgTable("monitored_databases", {
   isActive: varchar("is_active", { length: 5 }).default("true").notNull(),
   /** CPU cores of the database server, entered by the user. Needed for the CPU pressure check. */
   cpuCores: integer("cpu_cores"),
+  /** How the last run of a check went, for checks that can find nothing. See lib/check-status.ts in the collector. */
+  checkStatus: jsonb("check_status").default({}).notNull(),
   createdAt: timestamp("created_at", { withTimezone: true })
     .defaultNow()
     .notNull(),

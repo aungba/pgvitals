@@ -4,10 +4,14 @@
  *
  * Values are set explicitly, including empty ones, so they win over the .env files.
  */
-export const PORTS = { appDb: 55442, targetDb: 55443, redis: 56479, web: 3100, collector: 3101 };
+export const PORTS = { appDb: 55442, targetDb: 55443, pgbouncer: 55444, redis: 56479, web: 3100, collector: 3101 };
 
 export const APP_DB_URL = `postgresql://e2e:e2e@127.0.0.1:${PORTS.appDb}/pgvitals_e2e`;
 export const TARGET_DB_URL = `postgresql://e2e:e2e@127.0.0.1:${PORTS.targetDb}/e2e_target`;
+/** Reaches the target database through PgBouncer, with one server connection per pool. */
+export const POOLED_DB_URL = `postgresql://e2e:e2e@127.0.0.1:${PORTS.pgbouncer}/e2e_target`;
+/** PgBouncer's admin console. */
+export const PGBOUNCER_URL = `postgresql://e2e:e2e@127.0.0.1:${PORTS.pgbouncer}/pgbouncer`;
 export const WEB_URL = `http://127.0.0.1:${PORTS.web}`;
 export const API_URL = `http://127.0.0.1:${PORTS.collector}`;
 

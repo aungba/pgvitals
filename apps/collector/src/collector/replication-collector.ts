@@ -4,6 +4,8 @@ import { eq } from "drizzle-orm";
 import { decrypt } from "../lib/encryption.js";
 import { safeQuery } from "../lib/safe-query.js";
 import { config } from "../config.js";
+import { recordCheck } from "../lib/check-status.js";
+import { describeError } from "../lib/describe-error.js";
 import { loadThresholds, type GeneratedHint } from "./rules-engine.js";
 
 /* ===================================================================
@@ -26,6 +28,8 @@ interface ReplicationRow {
   write_lag_ms: string | null;
   flush_lag_ms: string | null;
   replay_lag_ms: string | null;
+  /** How far behind it is, by the last step this receiver does */
+  lag_ms: string | null;
 }
 
 /**
@@ -36,6 +40,8 @@ interface ReplicationRow {
  * - Returns empty rows if the server has no replicas (gracefully skipped).
  * - `pg_wal_lsn_diff()` computes byte difference between two LSN positions.
  * - `write_lag`, `flush_lag`, `replay_lag` are interval types (PG10+).
+ * - Backup receivers (pg_receivewal, Barman) never replay, and may not report a flush.
+ *   Those positions are NULL and their lag only grows, so a healthy one would look far behind.
  */
 const REPLICATION_QUERY = `
 SELECT
@@ -46,21 +52,26 @@ SELECT
   write_lsn::text,
   flush_lsn::text,
   replay_lsn::text,
-  COALESCE(pg_wal_lsn_diff(sent_lsn, replay_lsn), 0)::text AS byte_lag,
+  COALESCE(pg_wal_lsn_diff(sent_lsn, COALESCE(replay_lsn, flush_lsn, write_lsn)), 0)::text AS byte_lag,
   CASE WHEN write_lag IS NOT NULL
     THEN (EXTRACT(EPOCH FROM write_lag) * 1000)::text
     ELSE NULL
   END AS write_lag_ms,
-  CASE WHEN flush_lag IS NOT NULL
+  CASE WHEN flush_lsn IS NOT NULL
     THEN (EXTRACT(EPOCH FROM flush_lag) * 1000)::text
     ELSE NULL
   END AS flush_lag_ms,
-  CASE WHEN replay_lag IS NOT NULL
+  CASE WHEN replay_lsn IS NOT NULL
     THEN (EXTRACT(EPOCH FROM replay_lag) * 1000)::text
     ELSE NULL
-  END AS replay_lag_ms
+  END AS replay_lag_ms,
+  (EXTRACT(EPOCH FROM CASE
+    WHEN replay_lsn IS NOT NULL THEN replay_lag
+    WHEN flush_lsn IS NOT NULL THEN flush_lag
+    ELSE write_lag
+  END) * 1000)::text AS lag_ms
 FROM pg_stat_replication
-ORDER BY byte_lag DESC
+ORDER BY pg_wal_lsn_diff(sent_lsn, COALESCE(replay_lsn, flush_lsn, write_lsn)) DESC NULLS LAST
 `;
 
 const REPLICATION_LAG_CRITICAL_SECONDS = 120;
@@ -100,18 +111,15 @@ export async function collectReplicationLag(
       { timeoutMs: 10000 }
     );
 
-    // No replicas — silently skip
+    const now = new Date();
     if (rows.length === 0) {
-      log.debug({ monitoredDbId }, "No replicas detected, skipping replication lag collection");
+      await recordCheck(monitoredDbId, "replication", { at: now });
       return hints;
     }
 
-    const now = new Date();
-
     const snapshotRows = rows.map((r) => {
       const byteLag = parseInt(r.byte_lag, 10) || 0;
-      const replayLagMs = r.replay_lag_ms ? parseFloat(r.replay_lag_ms) : null;
-      const timeLagSeconds = replayLagMs != null ? replayLagMs / 1000 : null;
+      const timeLagSeconds = r.lag_ms ? parseFloat(r.lag_ms) / 1000 : null;
 
       return {
         monitoredDbId,
@@ -127,11 +135,12 @@ export async function collectReplicationLag(
         timeLagSeconds,
         writeLagMs: r.write_lag_ms ? parseFloat(r.write_lag_ms) : null,
         flushLagMs: r.flush_lag_ms ? parseFloat(r.flush_lag_ms) : null,
-        replayLagMs: replayLagMs,
+        replayLagMs: r.replay_lag_ms ? parseFloat(r.replay_lag_ms) : null,
       };
     });
 
     await db.insert(replicationSnapshots).values(snapshotRows);
+    await recordCheck(monitoredDbId, "replication", { at: now });
 
     log.info(
       { monitoredDbId, replicaCount: snapshotRows.length },
@@ -144,8 +153,7 @@ export async function collectReplicationLag(
     for (const r of rows) {
       const replicaName = r.application_name || "unknown";
       const byteLag = parseInt(r.byte_lag, 10) || 0;
-      const replayLagMs = r.replay_lag_ms ? parseFloat(r.replay_lag_ms) : null;
-      const timeLagSeconds = replayLagMs != null ? replayLagMs / 1000 : null;
+      const timeLagSeconds = r.lag_ms ? parseFloat(r.lag_ms) / 1000 : null;
       const state = r.state || "unknown";
 
       // Rule: Replica not in streaming state
@@ -204,10 +212,8 @@ export async function collectReplicationLag(
     }
   } catch (err) {
     // pg_stat_replication may not be accessible without superuser/replication role
-    log.debug(
-      { err, monitoredDbId },
-      "Failed to collect replication lag (may require pg_read_all_stats or superuser)"
-    );
+    log.warn({ err, monitoredDbId }, "Failed to collect replication lag");
+    await recordCheck(monitoredDbId, "replication", { error: describeError(err) });
     return null;
   }
 

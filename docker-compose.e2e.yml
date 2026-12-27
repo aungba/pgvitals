@@ -39,6 +39,30 @@ services:
       timeout: 3s
       retries: 60
 
+  pgbouncer:
+    image: edoburu/pgbouncer:v1.23.1-p3
+    ports:
+      - "127.0.0.1:55444:5432"
+    environment:
+      DB_HOST: target-db
+      DB_USER: e2e
+      DB_PASSWORD: e2e
+      # Every database, so tests can use names of their own
+      DB_NAME: "*"
+      AUTH_TYPE: scram-sha-256
+      ADMIN_USERS: e2e
+      # One server connection, so a second client has to wait
+      POOL_MODE: transaction
+      DEFAULT_POOL_SIZE: 1
+    depends_on:
+      target-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 -U e2e -d pgbouncer"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+
   redis:
     image: redis:7-alpine
     command: ["redis-server", "--save", "", "--appendonly", "no"]

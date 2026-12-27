@@ -75,9 +75,12 @@ PG Vitals exposes a fully documented REST and Server-Sent Events (SSE) API built
 
 | Method | Route | Description |
 | :--- | :--- | :--- |
-| `GET` | `/api/databases/:id/health` | Retrieve dead tuple ratios, table bloat, XID age, and autovacuum saturation |
-| `GET` | `/api/databases/:id/replication` | Track streaming replica lag (bytes and seconds) and slot health |
-| `GET` | `/api/databases/:id/pooler` | Retrieve PgBouncer pool and client wait queue metrics |
+| `GET` | `/api/databases/:id/health` | Latest health numbers, 24 hours of them, and what was counted in those 24 hours |
+| `GET` | `/api/databases/:id/replication` | Replicas of the last check and how far they are behind. Slots are at `/replication/slots` |
+| `GET` | `/api/databases/:id/pooler` | PgBouncer's pools, whether it is set up, and how the last check went |
+| `POST` | `/api/databases/:id/pooler/test` | Try a PgBouncer `address` without saving it (owners and admins) |
+| `PUT` | `/api/databases/:id/pooler` | Save a PgBouncer `address` that works (owners and admins). It is never sent back |
+| `DELETE` | `/api/databases/:id/pooler` | Remove the PgBouncer address and its numbers (owners and admins) |
 
 ---
 

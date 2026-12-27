@@ -148,6 +148,13 @@
       "when": 1785427200014,
       "tag": "0019_query_periods",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1785427200015,
+      "tag": "0020_pooler_and_checks",
+      "breakpoints": true
     }
   ]
 }

@@ -127,7 +127,7 @@ describe("turning on the recommended alerts", () => {
     const recommended = defaults.filter((d: any) => d.recommended).map((d: any) => [d.alertType, d.thresholdValue]);
     expect(Object.fromEntries(recommended)).toEqual(RECOMMENDED);
     expect(defaults.filter((d: any) => !d.recommended).map((d: any) => d.alertType).sort()).toEqual([
-      "connection_spike", "cpu_pressure", "replication_slot_stalled",
+      "connection_spike", "cpu_pressure", "pool_exhaustion", "replication_slot_stalled",
     ]);
   });
 });

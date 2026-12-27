@@ -4,6 +4,8 @@ import { eq } from "drizzle-orm";
 import { decrypt } from "../lib/encryption.js";
 import { safeQuery } from "../lib/safe-query.js";
 import { config } from "../config.js";
+import { recordCheck } from "../lib/check-status.js";
+import { describeError } from "../lib/describe-error.js";
 import { loadThresholds, type GeneratedHint } from "./rules-engine.js";
 
 /* ===================================================================
@@ -99,12 +101,11 @@ export async function collectReplicationSlots(
       { timeoutMs: 10000 }
     );
 
+    const now = new Date();
     if (rows.length === 0) {
-      log.debug({ monitoredDbId }, "No replication slots found");
+      await recordCheck(monitoredDbId, "slots", { at: now });
       return hints;
     }
-
-    const now = new Date();
 
     const snapshotRows = rows.map((r) => {
       const retainedBytes = typeof r.retained_bytes === "number"
@@ -132,6 +133,7 @@ export async function collectReplicationSlots(
     });
 
     await db.insert(replicationSlotSnapshots).values(snapshotRows);
+    await recordCheck(monitoredDbId, "slots", { at: now });
 
     log.info(
       { monitoredDbId, slotCount: snapshotRows.length },
@@ -202,10 +204,8 @@ export async function collectReplicationSlots(
       }
     }
   } catch (err) {
-    log.debug(
-      { err, monitoredDbId },
-      "Failed to query pg_replication_slots (database might be a replica without slot permissions)"
-    );
+    log.warn({ err, monitoredDbId }, "Failed to collect replication slots");
+    await recordCheck(monitoredDbId, "slots", { error: describeError(err) });
     return null;
   }
 

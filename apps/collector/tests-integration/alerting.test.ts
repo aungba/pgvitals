@@ -6,7 +6,7 @@ import { TARGET_DB_URL } from "../../web/e2e-fullstack/env.mjs";
 import { evaluateAlerts, evaluateHintsForDb } from "../src/alerting/engine.js";
 import type { AlertSource } from "../src/alerting/fingerprint.js";
 import type { GeneratedHint } from "../src/collector/rules-engine.js";
-import { describeError } from "../src/collector/scheduler.js";
+import { describeError } from "../src/lib/describe-error.js";
 import { addMonitoredDb, createOrg, log, orgIds, removeCreatedOrgs } from "./helpers.js";
 
 let before: Set<string>;

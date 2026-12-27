@@ -126,8 +126,8 @@ describe("generateFingerprint", () => {
   });
 
   it("should generate pool_exhaustion fingerprint with pool name", () => {
-    const hint = makeHint("pool_exhaustion", { pool_name: "myapp" });
-    expect(generateFingerprint(dbId, hint)).toBe("pool_exhaust:db-123:myapp");
+    const hint = makeHint("pool_exhaustion", { pool_name: "myapp", user_name: "web" });
+    expect(generateFingerprint(dbId, hint)).toBe("pool_exhaust:db-123:myapp:web");
   });
 
   it("should generate plan_regression fingerprint with queryid", () => {

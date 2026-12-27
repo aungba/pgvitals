@@ -1,216 +1,75 @@
-import type { FastifyInstance } from "fastify";
-import { db, replicationSnapshots, replicationSlotSnapshots, monitoredDatabases } from "@pgvitals/db";
-import { eq, desc, and, gte } from "drizzle-orm";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { and, desc, eq, gte, sql } from "drizzle-orm";
+import { db, replicationSlotSnapshots, replicationSnapshots } from "@pgvitals/db";
+import { lastCheck } from "../lib/check-status.js";
+import { verifyDbOwnership } from "../lib/db-ownership.js";
+import { hideErrors } from "../lib/route-errors.js";
 import { authMiddleware } from "../middleware/auth.js";
 
 /* ===================================================================
-   Replication Lag & Slots Routes — Phase 1 & Phase 7
+   Replication Routes — replicas and slots found by the last check.
+   Ones that are gone since then aren't listed.
    =================================================================== */
 
-/**
- * Verifies that the given database belongs to the given organization.
- */
-async function verifyDbOwnership(dbId: string, orgId: string): Promise<boolean> {
-  const [mdb] = await db
-    .select({ id: monitoredDatabases.id })
-    .from(monitoredDatabases)
-    .where(and(eq(monitoredDatabases.id, dbId), eq(monitoredDatabases.orgId, orgId)))
-    .limit(1);
-  return !!mdb;
-}
+const HOUR_MS = 60 * 60_000;
+const MAX_HOURS = 168;
+const POINTS = 144;
+
+type Request = FastifyRequest<{ Params: { id: string }; Querystring: { hours?: string; replica?: string } }>;
 
 export default async function replicationRoutes(app: FastifyInstance): Promise<void> {
-  /**
-   * GET /api/databases/:id/replication
-   * Latest replication lag stats per replica.
-   */
-  app.get<{ Params: { id: string } }>(
-    "/api/databases/:id/replication",
-    { preHandler: [authMiddleware] },
-    async (request, reply) => {
-      try {
-        const { id } = request.params;
-
-        if (!await verifyDbOwnership(id, request.auth.orgId)) {
-          return reply.status(404).send({ error: "Database not found" });
-        }
-
-        const [latest] = await db
-          .select({ capturedAt: replicationSnapshots.capturedAt })
-          .from(replicationSnapshots)
-          .where(eq(replicationSnapshots.monitoredDbId, id))
-          .orderBy(desc(replicationSnapshots.capturedAt))
-          .limit(1);
-
-        if (!latest) {
-          return reply.send({ replicas: [], capturedAt: null });
-        }
-
-        const replicas = await db
-          .select()
-          .from(replicationSnapshots)
-          .where(
-            and(
-              eq(replicationSnapshots.monitoredDbId, id),
-              eq(replicationSnapshots.capturedAt, latest.capturedAt)
-            )
-          )
-          .orderBy(desc(replicationSnapshots.byteLag));
-
-        return reply.send({
-          replicas: replicas.map(serializeReplicationSnapshot),
-          capturedAt: latest.capturedAt.toISOString(),
-        });
-      } catch (err) {
-        request.log.error({ err }, "Failed to get replication stats");
-        return reply.status(500).send({ error: "Failed to get replication stats" });
-      }
+  hideErrors(app, "Failed to load replication");
+  const owned = async (request: Request, reply: FastifyReply) => {
+    if (!(await verifyDbOwnership(request.params.id, request.auth.orgId))) {
+      return reply.status(404).send({ error: "Database not found" });
     }
-  );
-
-  /**
-   * GET /api/databases/:id/replication/history
-   * Replication lag history for charting (last 24h by default).
-   */
-  app.get<{
-    Params: { id: string };
-    Querystring: { hours?: string; replica?: string };
-  }>(
-    "/api/databases/:id/replication/history",
-    { preHandler: [authMiddleware] },
-    async (request, reply) => {
-      try {
-        const { id } = request.params;
-        const hours = Math.min(parseInt(request.query.hours ?? "24", 10), 168);
-        const replicaFilter = request.query.replica;
-
-        if (!await verifyDbOwnership(id, request.auth.orgId)) {
-          return reply.status(404).send({ error: "Database not found" });
-        }
-
-        const since = new Date(Date.now() - hours * 60 * 60 * 1000);
-
-        const history = await db
-          .select({
-            capturedAt: replicationSnapshots.capturedAt,
-            replicaName: replicationSnapshots.replicaName,
-            byteLag: replicationSnapshots.byteLag,
-            timeLagSeconds: replicationSnapshots.timeLagSeconds,
-            replicationState: replicationSnapshots.replicationState,
-          })
-          .from(replicationSnapshots)
-          .where(
-            and(
-              eq(replicationSnapshots.monitoredDbId, id),
-              gte(replicationSnapshots.capturedAt, since),
-              ...(replicaFilter
-                ? [eq(replicationSnapshots.replicaName, replicaFilter)]
-                : [])
-            )
-          )
-          .orderBy(replicationSnapshots.capturedAt)
-          .limit(2000);
-
-        return reply.send({
-          history: history.map((h) => ({
-            capturedAt: h.capturedAt.toISOString(),
-            replicaName: h.replicaName,
-            byteLag: h.byteLag,
-            timeLagSeconds: h.timeLagSeconds,
-            replicationState: h.replicationState,
-          })),
-        });
-      } catch (err) {
-        request.log.error({ err }, "Failed to get replication history");
-        return reply.status(500).send({ error: "Failed to get replication history" });
-      }
-    }
-  );
-
-  /**
-   * GET /api/databases/:id/replication/slots
-   * Latest replication slots and WAL retention metrics.
-   */
-  app.get<{ Params: { id: string } }>(
-    "/api/databases/:id/replication/slots",
-    { preHandler: [authMiddleware] },
-    async (request, reply) => {
-      try {
-        const { id } = request.params;
-
-        if (!await verifyDbOwnership(id, request.auth.orgId)) {
-          return reply.status(404).send({ error: "Database not found" });
-        }
-
-        const [latest] = await db
-          .select({ capturedAt: replicationSlotSnapshots.capturedAt })
-          .from(replicationSlotSnapshots)
-          .where(eq(replicationSlotSnapshots.monitoredDbId, id))
-          .orderBy(desc(replicationSlotSnapshots.capturedAt))
-          .limit(1);
-
-        if (!latest) {
-          return reply.send({ slots: [], capturedAt: null });
-        }
-
-        const slots = await db
-          .select()
-          .from(replicationSlotSnapshots)
-          .where(
-            and(
-              eq(replicationSlotSnapshots.monitoredDbId, id),
-              eq(replicationSlotSnapshots.capturedAt, latest.capturedAt)
-            )
-          )
-          .orderBy(desc(replicationSlotSnapshots.retainedBytes));
-
-        return reply.send({
-          slots: slots.map(serializeReplicationSlotSnapshot),
-          capturedAt: latest.capturedAt.toISOString(),
-        });
-      } catch (err) {
-        request.log.error({ err }, "Failed to get replication slots");
-        return reply.status(500).send({ error: "Failed to get replication slots" });
-      }
-    }
-  );
-}
-
-/** Serializes a replication snapshot row for API response. */
-function serializeReplicationSnapshot(row: typeof replicationSnapshots.$inferSelect) {
-  return {
-    id: row.id,
-    capturedAt: row.capturedAt.toISOString(),
-    replicaName: row.replicaName,
-    clientAddr: row.clientAddr,
-    replicationState: row.replicationState,
-    sentLsn: row.sentLsn,
-    writeLsn: row.writeLsn,
-    flushLsn: row.flushLsn,
-    replayLsn: row.replayLsn,
-    byteLag: row.byteLag,
-    timeLagSeconds: row.timeLagSeconds,
-    writeLagMs: row.writeLagMs,
-    flushLagMs: row.flushLagMs,
-    replayLagMs: row.replayLagMs,
   };
-}
+  const read = { preHandler: [authMiddleware, owned] as never };
 
-/** Serializes a replication slot snapshot row for API response. */
-function serializeReplicationSlotSnapshot(row: typeof replicationSlotSnapshots.$inferSelect) {
-  return {
-    id: row.id,
-    capturedAt: row.capturedAt.toISOString(),
-    slotName: row.slotName,
-    plugin: row.plugin,
-    slotType: row.slotType,
-    active: row.active,
-    walStatus: row.walStatus,
-    retainedBytes: row.retainedBytes,
-    restartLsn: row.restartLsn,
-    confirmedFlushLsn: row.confirmedFlushLsn,
-    temporary: row.temporary,
-    conflicting: row.conflicting,
-    inactiveDurationSeconds: row.inactiveDurationSeconds,
-  };
+  /** GET — `capturedAt` is when the check last worked, `error` why the latest one didn't. */
+  app.get("/api/databases/:id/replication", read, async (request: Request, reply) => {
+    const { id } = request.params;
+    const r = replicationSnapshots;
+    const { at, error } = await lastCheck(id, "replication");
+    const rows = at
+      ? await db.select().from(r).where(and(eq(r.monitoredDbId, id), eq(r.capturedAt, new Date(at)))).orderBy(desc(r.byteLag))
+      : [];
+    return reply.send({ replicas: rows.map(({ monitoredDbId: _, ...row }) => row), capturedAt: at, error });
+  });
+
+  /** GET — how far each replica was behind. Each point is the worst of its part of the period. */
+  app.get("/api/databases/:id/replication/history", read, async (request: Request, reply) => {
+    const r = replicationSnapshots;
+    const hours = Math.min(Math.max(parseInt(request.query.hours ?? "24", 10) || 24, 1), MAX_HOURS);
+    const step = `${Math.max(300, Math.round((hours * 3600) / POINTS))} seconds`;
+    const history = await db
+      .select({
+        at: sql<string>`date_bin(${step}::interval, ${r.capturedAt}, 'epoch')`.as("slot"),
+        replicaName: r.replicaName,
+        byteLag: sql<number>`MAX(${r.byteLag})::float8`,
+        timeLagSeconds: sql<number | null>`MAX(${r.timeLagSeconds})::float8`,
+      })
+      .from(r)
+      .where(
+        and(
+          eq(r.monitoredDbId, request.params.id),
+          gte(r.capturedAt, new Date(Date.now() - hours * HOUR_MS)),
+          request.query.replica ? eq(r.replicaName, request.query.replica) : undefined
+        )
+      )
+      .groupBy(sql`slot`, r.replicaName)
+      .orderBy(sql`slot`);
+    return reply.send({ history: history.map(({ at, ...h }) => ({ capturedAt: new Date(at).toISOString(), ...h })) });
+  });
+
+  /** GET — replication slots and the WAL they hold. */
+  app.get("/api/databases/:id/replication/slots", read, async (request: Request, reply) => {
+    const { id } = request.params;
+    const s = replicationSlotSnapshots;
+    const { at, error } = await lastCheck(id, "slots");
+    const rows = at
+      ? await db.select().from(s).where(and(eq(s.monitoredDbId, id), eq(s.capturedAt, new Date(at)))).orderBy(desc(s.retainedBytes))
+      : [];
+    return reply.send({ slots: rows.map(({ monitoredDbId: _, inactiveDurationSeconds: __, ...row }) => row), capturedAt: at, error });
+  });
 }

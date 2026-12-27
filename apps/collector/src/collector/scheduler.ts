@@ -1,7 +1,7 @@
 import { Queue, Worker } from "bullmq";
 import type { FastifyBaseLogger } from "fastify";
 import { db, monitoredDatabases } from "@pgvitals/db";
-import { DrizzleQueryError, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { config } from "../config.js";
 import { collectSnapshot } from "./connection-collector.js";
 import { evaluateRules } from "./rules-engine.js";
@@ -17,6 +17,7 @@ import { collectLogInsights } from "./log-insights-collector.js";
 import { collectPlanSnapshots } from "./plan-regression-collector.js";
 import { collectPoolerStats } from "./pooler-collector.js";
 import { collectSchemaDiff } from "./schema-diff-collector.js";
+import { describeError } from "../lib/describe-error.js";
 import { globalClientPool } from "../lib/client-pool.js";
 import { closeRedis, getRedis } from "../lib/redis.js";
 import type { GeneratedHint } from "./rules-engine.js";
@@ -37,14 +38,6 @@ const failureCountMap = new Map<string, number>();
 interface CollectJobData {
   monitoredDbId: string;
   dbName: string;
-}
-
-/** Error text that is safe to put in an alert. */
-export function describeError(err: unknown): string {
-  // Drizzle's own message contains the whole query and its values
-  const source = err instanceof DrizzleQueryError ? (err.cause ?? "Database query failed") : err;
-  const message = source instanceof Error ? source.message : String(source);
-  return message.slice(0, 500);
 }
 
 /**

@@ -30,6 +30,8 @@ export const ALERT_DEFAULTS: AlertDefault[] = [
   { alertType: "connection_spike", thresholdValue: 50, recommended: false },
   // Needs the number of CPU cores
   { alertType: "cpu_pressure", thresholdValue: 100, recommended: false },
+  // Needs the address of PgBouncer
+  { alertType: "pool_exhaustion", thresholdValue: 1, recommended: false },
 ];
 
 const ALERT_TYPE_NAMES: Record<AlertType, string> = {
