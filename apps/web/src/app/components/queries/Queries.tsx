@@ -17,6 +17,7 @@ import QueryBar from "./QueryBar";
 import QueryDetails from "./QueryDetails";
 import QueryTable from "./QueryTable";
 import Suggestions from "./Suggestions";
+import layout from "../ui/layout.module.css";
 import styles from "./Queries.module.css";
 
 const FEW = 20;
@@ -106,25 +107,25 @@ export default function Queries({ dbId }: { dbId: string }) {
 
       {list.error && <ErrorNote onRetry={() => list.refetch()}>Couldn&apos;t load the queries. {list.error.message}</ErrorNote>}
       {partial && (
-        <p role="status" className={styles.warning}>
+        <p role="status" className={layout.warning}>
           Data for {formatMinutes(shown.coveredMinutes)} of {formatMinutes(length)}.
         </p>
       )}
       {!nothing && comparison && !comparing && (
-        <p role="status" className={styles.warning}>Nothing to compare with: no data for {formatPeriod(comparison)}.</p>
+        <p role="status" className={layout.warning}>Nothing to compare with: no data for {formatPeriod(comparison)}.</p>
       )}
 
       {!list.data ? (
         !list.error && <Panel title="Queries" flush><Loading label="Loading the queries" lines={6} /></Panel>
       ) : nothing ? (
         <Panel title={choice.range === "custom" ? "No data in this period" : "Collecting the first numbers"}>
-          <p className={styles.note}>
+          <p className={layout.note}>
             {choice.range === "custom" ? "PG Vitals didn't record any queries then." : "They appear after two checks, about 10 minutes."}
           </p>
           <Button onClick={() => go({ range: "reset", compare: choice.compare }, selected)}>Show totals since the last reset</Button>
         </Panel>
       ) : (
-        <div className={styles.content} aria-busy={list.isPlaceholderData || undefined}>
+        <div className={layout.content} aria-busy={list.isPlaceholderData || undefined}>
           <StatStrip
             stats={[
               { label: "Calls", value: calls.toLocaleString(), note: span },
@@ -165,7 +166,7 @@ export default function Queries({ dbId }: { dbId: string }) {
             }}
           />
 
-          <div className={styles.split} data-open={selected !== null || undefined}>
+          <div className={layout.split} data-open={selected !== null || undefined}>
             <Panel
               title={rows.length === queries.length ? plural(rows.length, "query", "queries") : `${rows.length} of ${queries.length} queries`}
               flush
@@ -190,7 +191,7 @@ export default function Queries({ dbId }: { dbId: string }) {
                 />
               )}
               {!all && rows.length > FEW && (
-                <div className={styles.rest}><Button onClick={() => setAll(true)}>Show all {rows.length}</Button></div>
+                <div className={layout.rest}><Button onClick={() => setAll(true)}>Show all {rows.length}</Button></div>
               )}
             </Panel>
             {selected !== null && (
@@ -216,7 +217,7 @@ function Setup() {
   return (
     <Screen title="Queries">
       <Panel title="Turn on pg_stat_statements to see your queries">
-        <div className={styles.details}>
+        <div className={layout.details}>
           <p>This PostgreSQL extension counts every query and its time. First load it, then restart the server. On a managed database, set it in the parameters of the server.</p>
           <CodeBlock code={"shared_preload_libraries = 'pg_stat_statements'\npg_stat_statements.track = all"} copyLabel="Copy settings" />
           <p>Then run this in the database:</p>

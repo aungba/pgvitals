@@ -3,8 +3,8 @@ import { expect, postgres, test } from "./helpers/stack";
 import { API_URL, TARGET_DB_URL } from "./env.mjs";
 
 const SLOT = "e2e_idle_slot";
-const card = (page: Page, name: string) =>
-  page.locator(".alert-rule-card").filter({ has: page.getByLabel(`${name} alert`, { exact: true }) });
+const on = (page: Page) => page.getByRole("switch", { name: / alert$/, checked: true });
+const save = (page: Page) => page.getByRole("button", { name: "Save changes" });
 
 test("a new database has its recommended alerts on, and channels survive saving a rule", async ({ page, stack }) => {
   await stack.reset("pro");
@@ -13,26 +13,32 @@ test("a new database has its recommended alerts on, and channels survive saving 
 
   await expect(page.getByText("Alerts only show here.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Turn on recommended alerts" })).toHaveCount(0);
-  await expect(page.locator(".alert-rule-card input:checked")).toHaveCount(9);
+  await expect(on(page)).toHaveCount(9);
   for (const name of ["CPU Pressure", "Connection Spike", "Stalled Replication Slot"]) {
-    await expect(page.getByLabel(`${name} alert`)).not.toBeChecked();
+    await expect(page.getByRole("switch", { name: `${name} alert` })).not.toBeChecked();
   }
 
-  await page.getByLabel("Routing Key").fill("routing-key-1");
-  // Saving a rule must not lose what was typed above
-  await card(page, "Lock Queue").getByLabel("Threshold").fill("8");
-  await card(page, "Lock Queue").getByRole("button", { name: "Save Rule" }).click();
-  await expect(card(page, "Lock Queue").getByRole("button", { name: "Save Rule" })).toBeEnabled();
-  await page.getByRole("button", { name: "Save channels" }).click();
-  await expect(page.getByText("Channels saved")).toBeVisible();
+  await page.getByRole("button", { name: "Set up PagerDuty" }).click();
+  await page.getByLabel("Routing key").fill("routing-key-1");
+  // Saving a rule must not lose what was typed there
+  await page.getByLabel("Lock Queue: at least").fill("8");
+  await save(page).click();
+  await expect(page.getByText(/unsaved change/)).toHaveCount(0);
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Edit PagerDuty" })).toBeVisible();
   await expect(page.getByText("Alerts only show here.")).toHaveCount(0);
 
   await page.reload();
-  await expect(page.getByLabel("Routing Key")).toHaveValue("routing-key-1");
-  await expect(card(page, "Lock Queue").getByLabel("Threshold")).toHaveValue("8");
-  await card(page, "Connection Hog").locator(".toggle-slider").click();
-  await card(page, "Connection Hog").getByRole("button", { name: "Save Rule" }).click();
-  await expect(card(page, "Connection Hog")).not.toContainText("Save to turn this off");
+  await expect(page.getByLabel("Lock Queue: at least")).toHaveValue("8");
+  await page.getByRole("switch", { name: "Connection Hog alert" }).click();
+  await save(page).click();
+  await expect(page.getByText(/unsaved change/)).toHaveCount(0);
+
+  // The key never comes back, and saving without typing it again keeps it
+  await page.getByRole("button", { name: "Edit PagerDuty" }).click();
+  await expect(page.getByLabel("Routing key")).toHaveValue("");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Edit PagerDuty" })).toBeVisible();
   const rules = await stack.appDb`
     SELECT enabled, count(*)::int FROM alert_rules
     WHERE monitored_db_id = ${id} AND channels->'pagerduty'->>'routingKey' = 'routing-key-1'
@@ -47,10 +53,10 @@ test("recommended alerts can be turned on for an older database", async ({ page,
   await page.goto(`/databases/${id}/alerts`);
 
   await expect(page.getByText("8 recommended alerts are off")).toBeVisible();
-  await expect(page.getByLabel("Lock Queue alert")).not.toBeChecked();
+  await expect(page.getByRole("switch", { name: "Lock Queue alert" })).not.toBeChecked();
   await page.getByRole("button", { name: "Turn on recommended alerts" }).click();
   await expect(page.getByText("recommended alerts are off")).toHaveCount(0);
-  await expect(page.locator(".alert-rule-card input:checked")).toHaveCount(9);
+  await expect(on(page)).toHaveCount(9);
 });
 
 test("an alert from the slower checks stays open until the problem is gone", async ({ page, request, stack }) => {
@@ -87,15 +93,15 @@ test("CPU pressure can be turned on, and alerts while the server is busy", async
   const id = await stack.addDatabase("busy-db");
   await page.goto(`/databases/${id}/alerts`);
 
-  const cpu = card(page, "CPU Pressure");
-  await expect(cpu.getByRole("checkbox")).not.toBeChecked();
-  await cpu.locator(".toggle-slider").click();
-  await expect(cpu).toContainText("Save to turn this on");
-  await cpu.getByRole("button", { name: "Save Rule" }).click();
-  await expect(cpu.getByRole("alert")).toHaveText("Enter the number of CPU cores first");
-  await cpu.getByLabel("CPU cores on this server").fill("1");
-  await cpu.getByRole("button", { name: "Save Rule" }).click();
-  await expect(cpu).not.toContainText("Save to turn this on");
+  const cpu = page.getByRole("switch", { name: "CPU Pressure alert" });
+  await expect(cpu).not.toBeChecked();
+  await cpu.click();
+  await save(page).click();
+  await expect(page.getByText("Enter the number of CPU cores first")).toBeVisible();
+  await page.getByLabel("CPU cores on this server").fill("1");
+  await save(page).click();
+  await expect(page.getByText(/unsaved change/)).toHaveCount(0);
+  await expect(cpu).toBeChecked();
 
   const alert = () => stack.appDb`
     SELECT resolved_at IS NOT NULL AS resolved FROM alerts
@@ -109,6 +115,7 @@ test("CPU pressure can be turned on, and alerts while the server is busy", async
     // Six checks, 2s apart
     await expect.poll(alert, { timeout: 25_000 }).toEqual([{ resolved: false }]);
     await page.reload();
+    await page.getByRole("region", { name: "Alerts", exact: true }).getByRole("rowheader").getByRole("button").first().click();
     await expect(page.getByText(/queries at a time were using or waiting for 1 CPU cores/).first()).toBeVisible();
     await Promise.all(work);
     await expect.poll(alert, { timeout: 30_000 }).toEqual([{ resolved: true }]);

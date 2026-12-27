@@ -43,7 +43,7 @@ test.describe("Setup wizard", () => {
     await page.getByPlaceholder("https://hooks.slack.com/services/...").fill("https://hooks.slack.test/wizard");
     await page.getByRole("button", { name: /Save & View Alerts/ }).click();
     await page.waitForURL(/\/alerts$/);
-    await expect(page.getByLabel("Slack Webhook URL")).toHaveValue("https://hooks.slack.test/wizard");
+    await expect(page.getByRole("listitem", { name: "Slack" })).toContainText("On");
     const saved = await stack.appDb`SELECT DISTINCT channels->'slack'->>'webhookUrl' AS url FROM alert_rules`;
     expect(saved).toEqual([{ url: "https://hooks.slack.test/wizard" }]);
   });

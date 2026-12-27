@@ -63,6 +63,7 @@ test.describe("Queries in a period", () => {
       INSERT INTO alerts (monitored_db_id, alert_type, severity, fingerprint, fired_at, resolved_at)
       VALUES (${id}, 'connection_spike', 'warning', 'e2e', now() - interval '20 minutes', now())`;
     await page.goto(`/databases/${id}/alerts`);
+    await page.getByRole("region", { name: "Alerts", exact: true }).getByRole("rowheader").getByRole("button").click();
     await page.getByRole("link", { name: "Queries at this time" }).click();
     await page.waitForURL(/\/queries\?from=/);
     const row = slowed(page);

@@ -12,9 +12,9 @@ Welcome to the **PG Vitals User Manual**. This guide provides complete documenta
 4. [Index Advisor & HypoPG Simulation](#4-index-advisor--hypopg-simulation)
 5. [Plan Regression & EXPLAIN Visualizer](#5-plan-regression--explain-visualizer)
 6. [VACUUM Health, Bloat & Storage Management](#6-vacuum-health-bloat--storage-management)
-7. [Log Insights, Deadlocks & Replication](#7-log-insights-deadlocks--replication)
+7. [Server Events, Deadlocks & Replication](#7-server-events-deadlocks--replication)
 8. [Connection Pooler & PgBouncer Monitoring](#8-connection-pooler--pgbouncer-monitoring)
-9. [Schema Explorer & Table Inspector](#9-schema-explorer--table-inspector)
+9. [Schema Changes](#9-schema-changes)
 10. [Alerts & Multi-Channel Integrations](#10-alerts--multi-channel-integrations)
 11. [Tail Latencies (P95/P99) & Storage I/O Diagnostics](#11-tail-latencies-p95p99--storage-io-diagnostics)
 12. [Autovacuum Starvation & Worker Contention Sentinel](#12-autovacuum-starvation--worker-contention-sentinel)
@@ -201,15 +201,15 @@ Located at: `/databases/[id]/health`
 
 ---
 
-## 7. Log Insights, Deadlocks & Replication
+## 7. Server Events, Deadlocks & Replication
 
 Located at: `/databases/[id]/logs` and `/databases/[id]/health` (Replication tab)
 
-### 7.1 Deadlock & Rollback Diagnostics
-- **24-Hour Window Delta**: Displays true net-new deadlocks and rollbacks occurring within the selected time range, alongside the cumulative lifetime engine counter.
-- **Initial Baseline Calibration**: New monitored databases establish a clean baseline on first snapshot to avoid false alarms from years of historical lifetime counters.
-- **Lock Tree Diagnostics**: Identifies circular lock waits and provides direct links to concurrent DML write transactions.
-- **Engine Tracing**: Suggests configuring `log_lock_waits = on` and `deadlock_timeout = '1s'` in `postgresql.conf` to stream complete statement graphs to server logs.
+### 7.1 Server Events
+- Shows deadlocks, rollbacks, queries canceled on a replica and temp files of the chosen period, as totals, a chart and a list of events.
+- Read from PostgreSQL's counters every 5 minutes. PG Vitals doesn't read the server's log files. The first numbers need two checks.
+- Checks in a row that saw the same become one event. Its details say why it happens, what to do, and link to that moment and the queries around it.
+- The statements of a deadlock are only in PostgreSQL's own log.
 
 ### 7.2 Streaming Replication Lag
 - Queries `pg_stat_replication` in real-time.
@@ -252,14 +252,13 @@ Located at: `/databases/[id]/pooler`
 
 ---
 
-## 9. Schema Explorer & Table Inspector
+## 9. Schema Changes
 
 Located at: `/databases/[id]/schema`
 
-### 9.1 Schema Catalog & Physical Disk Breakdown
-- **Table vs. Index Footprint**: Visualizes exact on-disk byte distribution separating raw table heap data from secondary B-Tree and GIN indexes.
-- **Cache Hit Efficiency**: Calculates `heap_blks_hit / (heap_blks_hit + heap_blks_read)` per relation. Tables operating below $95\%$ cache hit ratio indicate heavy random disk reads.
-- **Foreign Key & Constraint Inspector**: Surfaces unindexed foreign key columns that cause table-wide lock escalation during parent row deletions and updates.
+- Lists tables, columns and indexes that were created, dropped or changed, by day, with search and a type filter.
+- For a changed column type or index definition, shows what it was before.
+- The schema is compared once a day, so a change can be up to a day older than the time shown.
 
 ---
 
@@ -268,23 +267,33 @@ Located at: `/databases/[id]/schema`
 Located at: `/databases/[id]/alerts`
 
 ### 10.1 Supported Notification Channels
-- **Slack**: Webhook alerts with formatted rich message blocks.
-- **Email (SMTP)**: HTML incident notifications with root cause context.
-- **PagerDuty**: Events API v2 integration for on-call paging.
-- **Microsoft Teams**: Office 365 / Adaptive Cards webhook payloads.
-- **Generic Webhook**: Custom JSON POST with HMAC-SHA256 request signing.
+- **Slack**, **Microsoft Teams**: messages with the cause and a link to the alert.
+- **Email (SMTP)**: the same as an HTML email.
+- **PagerDuty**: one incident per alert type (Events API v2), closed when the problem is gone.
+- **Webhook**: JSON POST, signed with HMAC-SHA256 when a secret is set.
+
+Each channel has its own test and can be switched off without losing its settings. Saved addresses, keys and passwords are never shown again; leave a field empty to keep what is saved. Only owners and admins can change rules and channels.
 
 ### 10.2 Built-In Alert Rules
-- `connection_spike`: Active connections $> 85\%$ of `max_connections`.
-- `pool_exhaustion`: PgBouncer clients waiting $> 0$.
-- `deadlock_storm`: Deadlock count increase $> 0$.
-- `xid_wraparound_risk`: Table XID age $> 1.5$ billion.
-- `replication_lag`: Replay lag $> 60$ seconds or $> 100$MB.
-- `wal_retention_risk`: Replication slot retaining $\ge 1\text{ GB}$ of WAL or in `lost`/`unreserved` state.
-- `replication_slot_stalled`: Replication slot inactive while retaining WAL.
-- `invalid_indexes`: Database contains one or more `indisvalid = false` indexes.
-- `lock_queue_storm`: Root blocker session or DDL blocking $\ge 2$ downstream transactions.
-- `checkpoint_sync_stall`: Checkpoint fsync duration exceeding safety limits.
+
+| Alert | Fires when |
+|---|---|
+| Connection Exhaustion | The server uses a share of `max_connections`, or refuses new connections |
+| Connection Hog | One application uses a share of `max_connections` |
+| Idle in Transaction | A session leaves a transaction open for too long |
+| Blocking Chain | A query waits for another transaction for too long |
+| Lock Queue | One session blocks several others |
+| Monitoring Failure | PG Vitals can't read the database several times in a row |
+| Plan Regression | A query switches to a plan that costs over 30% more, or loses an index |
+| Replication Lag | A replica is too far behind, or stops copying |
+| WAL Retention | A replication slot keeps too much WAL |
+| Stalled Replication Slot (off by default) | A replication slot has no reader |
+| Connection Spike (off by default) | Connections grow quickly between two checks |
+| CPU Pressure (off by default) | Queries need more CPU cores than there are |
+
+### 10.3 History
+- Open alerts are listed first, then those of the chosen period that are over, with how long they lasted.
+- An alert's details show the cause, what was measured, the fix, and links to that moment and the queries around it.
 
 ---
 

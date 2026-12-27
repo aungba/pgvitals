@@ -80,11 +80,81 @@ export function trendsBetween(params: URLSearchParams) {
   };
 }
 
-export const alertsBetween = (params: URLSearchParams) => ({
-  alerts: problems()
-    .filter((p) => Date.parse(p.since) >= between(params).from)
-    .map((p) => ({ id: p.id, alertType: p.type, severity: p.severity, rootCauseHint: null, details: p.details, firedAt: p.since, resolvedAt: null })),
+/** Three open alerts, and 60 that are over: one every 2 hours. */
+export function alertsBetween(params: URLSearchParams) {
+  const { from, to } = between(params);
+  const more = { monitoredDbId: "db", fingerprint: "f", lastNotifiedAt: null, feedback: null, feedbackAt: null };
+  const open = problems().map((p) => ({
+    ...more, id: p.id, alertType: p.type, severity: p.severity, rootCauseHint: null as string | null, details: p.details, firedAt: p.since, resolvedAt: null as string | null,
+  }));
+  const over = Array.from({ length: 60 }, (_, i) => {
+    const firedAt = Date.now() - (i + 1) * 120 * MINUTE;
+    return {
+      ...more, id: `over-${i}`, alertType: "connection_spike", severity: "warning", rootCauseHint: "Connection count jumped by 88%.",
+      details: { previous_count: 8, current_count: 15, increase_percent: 88 },
+      firedAt: new Date(firedAt).toISOString(), resolvedAt: new Date(firedAt + 6 * MINUTE).toISOString(),
+    };
+  });
+  const status = params.get("status");
+  const found = [...(status === "resolved" ? [] : open), ...(status === "active" ? [] : over)]
+    .filter((a) => !params.has("from") || (Date.parse(a.firedAt) >= from && Date.parse(a.firedAt) <= to));
+  const offset = Number(params.get("offset") ?? 0);
+  return { alerts: found.slice(offset, offset + Number(params.get("limit") ?? 50)), total: found.length };
+}
+
+/** Lock Queue is on, CPU Pressure isn't, and Slack is set up. */
+export const alertSettings = () => ({
+  rules: [{
+    id: "r1", monitoredDbId: "db", alertType: "lock_queue_storm", thresholdValue: 5, cooldownMinutes: 15, enabled: true, createdAt: new Date().toISOString(),
+  }],
+  defaults: [
+    { alertType: "lock_queue_storm", thresholdValue: 5, recommended: true },
+    { alertType: "connection_exhaustion", thresholdValue: 80, recommended: true },
+    { alertType: "cpu_pressure", thresholdValue: 90, recommended: false },
+  ],
+  channels: { slack: { enabled: true, saved: ["webhookUrl"] } },
+  channelsDiffer: false,
+  access: "edit",
 });
+
+const minutesAgo = (n: number) => new Date(Date.now() - n * MINUTE).toISOString();
+
+/** One deadlock, and a session waiting for a lock over three checks. */
+export function insightsBetween(params: URLSearchParams) {
+  const { from, to } = between(params);
+  const row = { sampleQuery: null, databaseName: "app", userName: null, errorCount: 1 };
+  const insights = [
+    { ...row, id: "e1", capturedAt: minutesAgo(120), severity: "error", errorType: "deadlock", errorMessage: "1 deadlock" },
+    ...[40, 35, 30].map((n) => ({
+      ...row, id: `w${n}`, capturedAt: minutesAgo(n), severity: "warning", errorType: "lock_contention", errorMessage: "Waits for locks",
+      errorCount: n === 35 ? 4 : 2, sampleQuery: "UPDATE orders SET status = $1", userName: "app",
+    })),
+  ].filter((i) => Date.parse(i.capturedAt) >= from && Date.parse(i.capturedAt) <= to);
+  return { insights, complete: true };
+}
+
+export function eventHistory(params: URLSearchParams) {
+  const { from, to } = between(params);
+  const none = { deadlocks: 0, rollbacks: 0, conflicts: 0, tempFiles: 0, tempBytes: 0 };
+  return {
+    points: Array.from({ length: 24 }, (_, i) => ({
+      at: new Date(from + ((i + 1) / 24) * (to - from)).toISOString(), counts: i === 5 ? null : { ...none, deadlocks: Number(i === 21), rollbacks: 3 },
+    })),
+    totals: { ...none, deadlocks: 1, rollbacks: 69, tempFiles: 2, tempBytes: 3 * 1024 ** 2 },
+    checkedAt: new Date().toISOString(),
+  };
+}
+
+export function schemaEventsBetween(params: URLSearchParams) {
+  const { from, to } = between(params);
+  const day = 24 * 60;
+  const events = [
+    { id: "s1", eventType: "alter_column", objectName: "public.orders.total", detectedAt: minutesAgo(day), details: { from: "integer", to: "bigint" } },
+    { id: "s2", eventType: "drop_index", objectName: "public.idx_orders_customer", detectedAt: minutesAgo(day), details: { definition: "CREATE INDEX idx_orders_customer ON public.orders USING btree (customer_id)" } },
+    { id: "s3", eventType: "create_table", objectName: "public.refunds", detectedAt: minutesAgo(3 * day), details: null },
+  ].filter((e) => Date.parse(e.detectedAt) >= from && Date.parse(e.detectedAt) <= to);
+  return { events, total: events.length, checkedAt: minutesAgo(day) };
+}
 
 export function summary(dbId: string, otherId: string) {
   const row = { updatedAt: new Date().toISOString(), stale: false, history: Array.from({ length: 48 }, (_, i) => 30 + (i % 9)), cacheHitRatio: 99.4, dbSizeBytes: 10 * 1024 ** 3, replicaLagSeconds: null };

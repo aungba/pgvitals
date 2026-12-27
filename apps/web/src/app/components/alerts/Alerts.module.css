@@ -1,0 +1,219 @@
+.notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+}
+
+.notice p {
+  flex: 1 1 280px;
+}
+
+/* One alert */
+
+.cause.cause {
+  color: var(--c-text);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+dd.small {
+  color: var(--c-muted);
+  font-size: 12px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.measured summary {
+  color: var(--c-link);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.measured summary:focus-visible {
+  outline: 2px solid var(--c-focus);
+}
+
+.measured dl {
+  margin-top: 4px;
+}
+
+.measured dl > div {
+  display: grid;
+  grid-template-columns: minmax(90px, 35%) minmax(0, 1fr);
+  gap: 8px;
+  padding: 3px 0;
+  border-top: 1px solid var(--c-line-soft);
+}
+
+.measured dt {
+  color: var(--c-muted);
+}
+
+.measured dd {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.feedback {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--c-line-soft);
+  color: var(--c-muted);
+}
+
+/* Rules */
+
+.rule th p {
+  color: var(--c-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.rule[data-changed] > * {
+  background: var(--c-selected);
+}
+
+.rule th p.error {
+  color: var(--c-critical-text);
+  font-weight: 600;
+}
+
+.field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--c-muted);
+  font-size: 12px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.field input {
+  width: 66px;
+}
+
+.rule th .field {
+  margin-top: 4px;
+}
+
+.field input,
+.form input:not([type="checkbox"]) {
+  height: 28px;
+  padding: 0 8px;
+  background: var(--c-panel);
+  border: 1px solid var(--c-control);
+  border-radius: var(--c-radius-small);
+  color: var(--c-text);
+  font-size: 13px;
+}
+
+.field input:disabled {
+  opacity: 0.6;
+}
+
+.field input:focus-visible,
+.form input:focus-visible {
+  outline: 2px solid var(--c-focus);
+}
+
+/* Stays in view while the table scrolls */
+.save {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--c-panel);
+  border-top: 1px solid var(--c-line);
+}
+
+.save span {
+  margin-right: auto;
+  font-weight: 600;
+}
+
+/* Channels */
+
+.channels {
+  list-style: none;
+}
+
+.channels li {
+  padding: 6px 12px;
+  border-top: 1px solid var(--c-line-soft);
+}
+
+.channel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-height: 30px;
+}
+
+.channel > span:last-of-type:not(:first-of-type) {
+  color: var(--c-muted);
+  font-size: 12px;
+}
+
+.channel button {
+  margin-left: auto;
+}
+
+.form {
+  display: grid;
+  gap: 8px;
+  margin: 6px 0 4px;
+  padding: 10px;
+  background: var(--c-hover);
+  border-radius: 9px;
+}
+
+.form label {
+  display: grid;
+  justify-items: start;
+  gap: 3px;
+  color: var(--c-muted);
+  font-size: 12px;
+}
+
+.form label > input:not([type="checkbox"]) {
+  width: 100%;
+}
+
+.form label.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--c-text);
+}
+
+.form p {
+  color: var(--c-muted);
+  font-size: 12px;
+}
+
+.form p.sent {
+  color: var(--c-link);
+  font-weight: 600;
+}
+
+.formActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+@media (pointer: coarse) {
+  .field input,
+  .form input:not([type="checkbox"]) {
+    height: 40px;
+  }
+}

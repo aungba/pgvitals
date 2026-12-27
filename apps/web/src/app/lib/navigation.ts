@@ -48,7 +48,7 @@ export const NAV_GROUPS: NavGroup[] = [
     icon: "M12 4v8l5 3M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18z",
     pages: [
       { label: "Alerts", segment: "/alerts" },
-      { label: "Logs", segment: "/logs" },
+      { label: "Server events", segment: "/logs" },
       { label: "Schema", segment: "/schema" },
     ],
   },

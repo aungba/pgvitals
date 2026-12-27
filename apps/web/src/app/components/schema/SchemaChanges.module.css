@@ -1,0 +1,27 @@
+tr.day th {
+  padding-top: 9px;
+  background: var(--c-hover);
+  font-weight: 700;
+}
+
+tr.day th span {
+  margin-left: 6px;
+  color: var(--c-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.object {
+  width: 30%;
+  min-width: 200px;
+  overflow-wrap: anywhere;
+}
+
+.what {
+  color: var(--c-muted);
+  overflow-wrap: anywhere;
+}
+
+.what del {
+  opacity: 0.75;
+}

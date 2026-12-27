@@ -611,11 +611,6 @@ h4 { font-size: 1.1rem; }
   to { transform: rotate(360deg); }
 }
 
-@keyframes alertPulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.85; }
-}
-
 /* ---------- Alert Table ---------- */
 .alert-table-th {
   position: sticky;
@@ -651,55 +646,6 @@ h4 { font-size: 1.1rem; }
   width: 8px;
   height: 8px;
   border-radius: 50%;
-}
-
-.alert-severity-critical {
-  background: var(--signal-critical);
-  box-shadow: 0 0 6px var(--signal-critical-dim);
-}
-
-.alert-severity-warning {
-  background: var(--signal-warning);
-  box-shadow: 0 0 6px var(--signal-warning-dim);
-}
-
-.alert-status-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 10px;
-  font-size: 0.7rem;
-  font-weight: 600;
-  border-radius: var(--radius-full);
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-}
-
-.alert-status-active {
-  background: var(--signal-critical-dim);
-  color: var(--signal-critical);
-}
-
-.alert-status-resolved {
-  background: var(--signal-healthy-dim);
-  color: var(--signal-healthy);
-}
-
-/* ---------- Alert Rule Card ---------- */
-.alert-rule-card {
-  overflow: hidden;
-}
-
-.alert-rule-card-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-md);
-  padding: var(--space-lg);
-  border-bottom: 1px solid var(--border);
-}
-
-.alert-rule-card-body {
-  padding: var(--space-lg);
 }
 
 /* ---------- Toggle Switch ---------- */

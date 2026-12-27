@@ -663,6 +663,8 @@ Steps 1–5 are in `evaluateHintsForDb()`. Step 6 runs only when the caller name
 | `plans` | 5min | Plan regressions |
 | `pooler` | 5min | `pool_exhaustion` |
 
+Channels (`alerting/channels.ts`) can be switched off and keep their settings. Alerts are not sent to one that is off, but its open PagerDuty incidents still close. The API never returns a secret (webhook addresses, routing key, SMTP password, signing secret), only the names of those that are set. Messages link to `/alerts?alert=<id>`.
+
 `alertSource()` maps a fingerprint to its check. A check that could not run returns `null` and resolves nothing. `info` hints never become alerts.
 
 #### Fingerprinting (`src/alerting/fingerprint.ts`)
@@ -735,13 +737,14 @@ Generates unique strings per alert type:
 **File:** `src/collector/query-stats-collector.ts`
 
 1. Checks if `pg_stat_statements` extension is installed
-2. Reads every statement's counters without its text, and subtracts the previous check's counters (`query-counters.ts`). Those are kept in Redis for an hour, so a collector restart loses nothing
+2. Leaves out PG Vitals' own statements: `queryReadOnly` marks them with the comment `/* pgvitals */`. Those counted before this existed stay until the statistics are reset
+3. Reads every statement's counters without its text, and subtracts the previous check's counters (`query-counters.ts`). Those are kept in Redis for an hour, so a collector restart loses nothing
    - A counter that is new or went down counts from zero: the statistics were reset or the entry was replaced
    - The first check, and one after a gap of more than 3 intervals, saves no period
-3. Reads the text and totals of the top 100 by all-time total and the top 100 by time since the previous check. Works with the I/O columns PostgreSQL 17 renamed
-4. Computes `pct_of_total_time` for each query
-5. Masks literals in utility statements, which Postgres keeps as written (e.g. `ALTER ROLE ... PASSWORD`)
-6. Inserts into `query_stats` table
+4. Reads the text and totals of the top 100 by all-time total and the top 100 by time since the previous check. Works with the I/O columns PostgreSQL 17 renamed
+5. Computes `pct_of_total_time` for each query
+6. Masks literals in utility statements, which Postgres keeps as written (e.g. `ALTER ROLE ... PASSWORD`)
+7. Inserts into `query_stats` table
 
 #### Comparing periods (`src/collector/query-windows.ts`)
 
@@ -902,30 +905,20 @@ Also records per-table HOT update ratio, cache hit ratios and estimated bloat, t
 - Inserts into `replication_snapshots` table
 - Emits `replication_lag` hints from the rule's threshold (30 s by default), or whenever a replica is not streaming
 
-### 6.13 Log Insights Collector & Event Diagnostics Inspector
+### 6.13 Log Insights Collector (Server Events)
 
-**Files:** `src/collector/log-insights-collector.ts`, `apps/web/src/app/databases/[id]/logs/page.tsx`
+**Files:** `src/collector/log-insights-collector.ts`, `event-counts.ts`, `checkpoints.ts`
 
-Collects error/warning signals from PostgreSQL system views and provides an interactive root cause diagnostics drawer:
+Every 5 minutes, reads counters and sessions of the monitored database. It does not read log files.
 
-| Source | What It Detects |
+| Source | What it detects |
 |--------|----------------|
-| `pg_stat_database` | Deadlocks, replication conflicts, rollback rate (delta tracking) |
-| `pg_stat_bgwriter` | Checkpoint pressure (high `checkpoints_req`) |
-| `pg_stat_activity` | Aborted transactions (`idle in transaction (aborted)` state) |
-| `pg_stat_activity` | Lock contention (sessions waiting on locks) |
+| `pg_stat_database` | Deadlocks, replication conflicts, rollbacks, temp files |
+| `pg_stat_checkpointer` (PostgreSQL 17) or `pg_stat_bgwriter` | Checkpoints that started early |
+| `pg_stat_activity` | Failed transactions left open, sessions waiting for locks |
 
-**Event Diagnostics Inspector:**
-- **Deadlock Analysis**: Explains circular lock dependencies, links to concurrent write queries (`?filter=dml`), and displays PostgreSQL engine logging parameters (`log_lock_waits = on`, `deadlock_timeout = '1s'`).
-- **High Rollback Rate**: Details transaction constraint failures and lock timeouts.
-- **Checkpoint Pressure**: Surfaces WAL sizing recommendations (`max_wal_size`, `checkpoint_completion_target`).
-- **Health Tab Integration**: Active Deadlock Alert Banner and clickable `🔒 Deadlocks` metric card linking to `/databases/[id]/logs?filter=deadlock`.
-
-Delta computation:
-- Stores cumulative counters in `db_error_stats`
-- Computes deltas between collection runs
-- Handles counter resets (PostgreSQL restart)
-- Only generates `log_insights` entries for significant changes
+- `db_error_stats` keeps the counters as PostgreSQL reports them, one row per check. `event-counts.ts` turns them into counts of a period: a counter that went down was reset and counts from zero, and the first check only sets the start.
+- `log_insights` gets a row for each thing noticed since the check before. The page joins checks in a row into one event (`lib/events.ts`).
 
 ### 6.14 Multi-Factor Plan Regression Engine
 
@@ -969,6 +962,7 @@ Detects DDL changes (CREATE/DROP table/column/index) via periodic schema diffing
    - Table additions/removals (`create_table`, `drop_table`)
    - Column additions/removals (`add_column`, `drop_column`)
    - Index additions/removals (`create_index`, `drop_index`)
+   - Changed column types or nullability (`alter_column`) and index definitions (`alter_index`), with the form before and after. The length of a `varchar` is not compared
 4. Generates `schema_events` records for each detected change
 5. Runs daily (not per-poll) to minimize overhead
 
@@ -1082,15 +1076,15 @@ Replication and log insights are meant to be Pro+, but their routes do not enfor
 | `/databases/new` | `databases/new/page.tsx` | Form to register a new database (name, connection string, environment) |
 | `/databases/[id]` | `databases/[id]/page.tsx`, `components/now/` | Now: the state of one database, live or at a moment chosen on the time bar. See §7.7 |
 | `/databases/[id]/hints` | `databases/[id]/hints/page.tsx` | Root Cause Hints & Incident Logs — chronological log of heuristic rules engine detections, lock contention storms, KPI metrics, search, time range filtering, deep diagnostic inspector drawer with culprit SQL copy, and CSV/JSON export |
-| `/databases/[id]/alerts` | `databases/[id]/alerts/page.tsx` | 12 alert rules, "Turn on recommended alerts", history + feedback (thumbs up/down), and one set of channels for the database (Slack, Email, PagerDuty, Teams, Webhook) |
+| `/databases/[id]/alerts` | `databases/[id]/alerts/page.tsx`, `components/alerts/` | Alert history of a period, open ones first, with details beside it; all rules in one table with one "Save changes"; one set of channels for the database. The filters and the open alert (`?alert=`) are kept in the address |
 | `/databases/[id]/queries` | `databases/[id]/queries/page.tsx`, `components/queries/` | Queries of a period (1h to 30d, custom, or since reset), compared with another one: "What got slower", suggestions, a table with search, filters and sorting, and the details of a query beside it. The period and the open query (`?query=`) are kept in the address. See §7.5 |
 | `/databases/[id]/indexes` | `databases/[id]/indexes/page.tsx` | Index advisor — default table view (toggleable to cards), reclaimable disk space & seq scan summary, search, sort, filter chips, CONCURRENTLY safe DDL, expandable indexdef, HypoPG simulation |
 | `/databases/[id]/health` | `databases/[id]/health/page.tsx` | Health score banner (0-100) + 4-tab layout (Overview/VACUUM & Bloat/Storage/Replication) with search, sort, filter, expandable rows, copy-to-clipboard VACUUM commands, disk growth sparklines |
-| `/databases/[id]/logs` | `databases/[id]/logs/page.tsx` | Log insights — errors, deadlocks, rollbacks |
+| `/databases/[id]/logs` | `databases/[id]/logs/page.tsx`, `components/events/` | Server events: deadlocks, rollbacks, conflicts and temp files of a period, a chart, and a list of events with causes and advice |
 | `/databases/[id]/config` | `databases/[id]/config/page.tsx` | GUC advisor — hardware profile form, per-setting status, copyable `ALTER SYSTEM` and `postgresql.conf` output |
 | `/databases/[id]/plans` | `databases/[id]/plans/page.tsx` | Plan regression timeline — multi-factor regression scoring, side-by-side diffing (`PlanDiffVisualizer`), SVG map tree (`PlanTreeVisualizer`), flat list (`PlanListView`), cost evolution chart, on-demand capture |
 | `/databases/[id]/pooler` | `databases/[id]/pooler/page.tsx` | PgBouncer pool stats — active/waiting clients, pool utilization |
-| `/databases/[id]/schema` | `databases/[id]/schema/page.tsx` | Schema change event log — DDL events with diffs |
+| `/databases/[id]/schema` | `databases/[id]/schema/page.tsx`, `components/schema/` | Schema changes of a period by day, with search, a type filter, and the form before and after |
 | `/onboarding` | `onboarding/page.tsx` | 7-step onboarding wizard (connection validation, capability detection, setup SQL, Slack config) |
 | `/settings/billing` | `settings/billing/page.tsx` | Billing/subscription management |
 | `/settings/team` | `settings/team/page.tsx` | Organization & team member management |
@@ -1116,7 +1110,9 @@ Replication and log insights are meant to be Pro+, but their routes do not enfor
 | `PlanDiffVisualizer` | Dual-column side-by-side execution plan diff view with node difference highlights and delta metrics |
 | `PlanTreeVisualizer` | SVG hierarchical execution plan tree map with interactive pan/zoom and collapsible nodes |
 | `PlanListView` | Indented flat tabular breakdown of EXPLAIN execution nodes |
-| `AlertHistory` | Timeline of past alerts with thumbs up/down feedback buttons and a link to the queries around each alert |
+| `alerts/Alerts` | The Alerts page. `AlertHistory`, `AlertDetails`, `Rules` and `Channels` are its parts |
+| `events/ServerEvents` | The Server events page, with `EventDetails` |
+| `schema/SchemaChanges` | The Schema page |
 | `ScrollToTop` | Floating pill button for smooth 1-click return to top on long dashboard views |
 | `ThemeToggle` | Theme switch of the public pages |
 | `QueryProvider` | Global `@tanstack/react-query` context provider |
@@ -1136,7 +1132,7 @@ The menu of a database is defined once, in `lib/navigation.ts`:
 | Queries | Queries, Plans |
 | Tune | Hints, Indexes, Config |
 | Health | Health, Pooler |
-| Events | Alerts, Logs, Schema |
+| Events | Alerts, Server events (`/logs`), Schema |
 
 - A group opens its first page, and shows its pages while one of them is open. That list goes away as the redesign merges the pages.
 - The sidebar can be minimized to icons. Hovering or focusing an icon then shows its name and pages. The choice is kept in `localStorage` key `pgvitals-sidebar`.
@@ -1228,15 +1224,16 @@ Rules:
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `GET` | `/api/databases/:id/alerts` | List alerts (`?status=active\|resolved\|all`, `?from=&to=`) |
+| `GET` | `/api/databases/:id/alerts` | List alerts (`?status=active\|resolved\|all`, `?from=&to=`, `?limit=&offset=`), with the `total` |
+| `GET` | `/api/databases/:id/alerts/:alertId` | One alert |
 | `GET` | `/api/databases/:id/alerts/active` | List unresolved alerts |
-| `GET` | `/api/databases/:id/alert-rules` | List alert rules, with the `defaults`, the shared `channels`, and `channelsDiffer` when older rules have different ones |
-| `POST` | `/api/databases/:id/alert-rules` | Create/update alert rule (upsert by type). `thresholdValue` is a whole number ≥1, ≤100 for shares of the connection limit, and ≥2 for `lock_queue_storm`. Without `channels`, a new rule takes the database's |
+| `GET` | `/api/databases/:id/alert-rules` | List alert rules, with the `defaults`, the shared `channels`, and `channelsDiffer` when older rules have different ones. Secrets are replaced by `saved`, the names of those that are set. `access` is `edit`, `view` (members) or `plan` (no alerts in the plan) |
+| `POST` | `/api/databases/:id/alert-rules` | Create/update alert rule (upsert by type). `thresholdValue` is a whole number ≥1, ≤100 for shares of the connection limit, and ≥2 for `lock_queue_storm`. `cooldownMinutes` is 1 to 10,080. A new rule takes the database's channels |
 | `POST` | `/api/databases/:id/alert-rules/recommended` | Add the recommended rules that are missing |
-| `PUT` | `/api/databases/:id/alert-channels` | Set the channels of every rule. `400` for an unknown channel, `409` if there are no rules |
+| `PUT` | `/api/databases/:id/alert-channels` | Set the channels of every rule. A secret that is missing or empty stays as saved, `null` removes it, and an SMTP password must be sent again when the host or user changes. `400` for an unknown channel, `409` if there are no rules |
 | `PUT` | `/api/databases/:id/alert-rules/:ruleId` | Update specific rule |
 | `DELETE` | `/api/databases/:id/alert-rules/:ruleId` | Delete rule |
-| `POST` | `/api/databases/:id/alert-rules/test` | Send test notification (Slack and/or Email) |
+| `POST` | `/api/databases/:id/alert-rules/test` | Send a test to one channel (`{channel, config}`), owners and admins only |
 | `PATCH` | `/api/alerts/:id/feedback` | Submit alert feedback (`useful` or `not_useful`) |
 
 ### Query Performance
@@ -1300,14 +1297,14 @@ Rules:
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `GET` | `/api/databases/:id/log-insights` | Error/warning events (`?hours=&severity=`) |
-| `GET` | `/api/databases/:id/error-stats` | Aggregate error counter history |
+| `GET` | `/api/databases/:id/log-insights` | Events of a period (`?from=&to=`): `{insights, complete}` |
+| `GET` | `/api/databases/:id/error-stats` | Counts of a period (`?from=&to=`): `{points, totals, checkedAt}` |
 
 ### Schema Events
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `GET` | `/api/databases/:id/schema-events` | DDL change event history (§2.13) |
+| `GET` | `/api/databases/:id/schema-events` | Schema changes of a period (`?from=&to=&limit=`, up to 1,000): `{events, total, checkedAt}` (§2.13) |
 
 ### PgBouncer Pooler
 
@@ -1552,7 +1549,7 @@ pnpm dev                          # Start collector (3001) + web (3000)
 | 2 | Alerting Engine | ⚠️ 5-minute-cycle alerts resolve too early | ✅ Rules UI + feedback | **Partial** |
 | 2 | Slack Integration | ✅ Block Kit + dashboard link | ✅ Test button | **Complete** |
 | 2 | PagerDuty / Teams / Webhook | ✅ All 3 channels + HMAC signing; PagerDuty incidents auto-resolve | ✅ Config UI | **Complete** |
-| 2 | Alert Feedback | ✅ Schema + PATCH endpoint | ✅ Thumbs up/down in AlertHistory | **Complete** |
+| 2 | Alert Feedback | ✅ Schema + PATCH endpoint | ✅ "Was this alert helpful?" in the details | **Complete** |
 | 3 | Auth (Clerk) | ✅ JWT verification, org/user sync, roles | ✅ Sign-in/up, route protection | **Complete** |
 | 3 | Billing (Stripe) | ✅ Checkout, portal, verified webhook | ✅ Billing + pricing pages | **Complete** (not yet tested against Stripe) |
 | 3 | 14-Day Trial | ⚠️ Works, but data is kept for 1 day | ✅ Trial status in UI | **Partial** |
@@ -1567,7 +1564,7 @@ pnpm dev                          # Start collector (3001) + web (3000)
 | 6 | TX ID Wraparound Risk | ✅ `age(datfrozenxid)` tracking | ✅ Warning/critical badge + alert banner | **Complete** |
 | 6 | Table & Disk Growth Forecast | ✅ Daily size sampling + 7-day projection | ✅ Growth rate + days-to-limit table | **Complete** |
 | 7 | Replication Lag Monitor | ✅ `pg_stat_replication` + root-cause hints | ✅ Per-replica state/lag table + warning banner | **Complete** |
-| 8 | Log Insights | ✅ `pg_stat_database` + `pg_stat_activity` + delta tracking | ✅ Error/warning table + summary cards + filters | **Complete** |
+| 8 | Log Insights | ✅ `pg_stat_database` + `pg_stat_activity` + delta tracking | ✅ Server events page | **Complete** |
 | 8 | Schema Change Markers | ✅ Schema diff collector + event tracking | ✅ Schema page + chart overlay markers | **Complete** |
 | 9 | Query Plan Regression Detection | ✅ EXPLAIN capture + plan shape hash diffing | ✅ Plans page with timeline + regression markers | **Complete** |
 | 9 | PgBouncer Awareness | ⚠️ Collector works, but no way to set the connection | ✅ Pooler page with pool utilization dashboard | **Partial** |
@@ -1600,13 +1597,14 @@ pnpm dev                          # Start collector (3001) + web (3000)
 
 ## 13. Known Gaps & Technical Debt
 
-Found by comparing this spec with commit `5683a7c`. The Slack endpoint, Stripe billing and onboarding wizard (failed after creating the database, and sent no login token), connection history over 1 hour, table growth forecasts, collection failing on long queries, unmasked cut-off values, writes through the read-only path, the public encryption key fallback, cross-organization access to alert feedback, alert rules, index recommendations, query plans, schema events and pooler stats, unusable invites, early-resolving 5-minute alerts, PagerDuty resolution, query stats from other databases, automatic plan captures, raw query text in hints and alerts, connection counts that missed other databases, silent alerts on a full server, unused alert thresholds, new databases without alerts, channels erased by saving a rule, one message per stuck session, query numbers that were all-time averages and failed query collection on PostgreSQL 17 are fixed. Paths are relative to `apps/collector/src/` unless noted.
+Found by comparing this spec with commit `5683a7c`. The Slack endpoint, Stripe billing and onboarding wizard (failed after creating the database, and sent no login token), connection history over 1 hour, table growth forecasts, collection failing on long queries, unmasked cut-off values, writes through the read-only path, the public encryption key fallback, cross-organization access to alert feedback, alert rules, index recommendations, query plans, schema events and pooler stats, unusable invites, early-resolving 5-minute alerts, PagerDuty resolution, query stats from other databases, automatic plan captures, raw query text in hints and alerts, connection counts that missed other databases, silent alerts on a full server, unused alert thresholds, new databases without alerts, channels erased by saving a rule, one message per stuck session, query numbers that were all-time averages failed query collection on PostgreSQL 17, channel secrets sent to every member, log insights from other databases, checkpoint counts on PostgreSQL 17 and PG Vitals' own queries on the Queries page are fixed. Paths are relative to `apps/collector/src/` unless noted.
 
 ### Security
 
 | Gap | Location | Impact |
 |-----|----------|--------|
-| Log insights include other databases | `collector/log-insights-collector.ts` | Aborted and blocked sessions are not filtered by database |
+| Channel secrets are stored unencrypted | `alert_rules.channels` | Whoever can read the app database can read them |
+| SMTP certificates are not checked | `alerting/email-notifier.ts` | `rejectUnauthorized: false` |
 | No rate limiting or schema validation | All routes | Validation is manual |
 
 ### Broken or Incomplete Features
@@ -1622,10 +1620,9 @@ Found by comparing this spec with commit `5683a7c`. The Slack endpoint, Stripe b
 | Trial data is purged after 1 day | `collector/retention.ts` | Retention ignores trial status |
 | Generic plans are never used | `lib/explain-executor.ts` | `safeQuery` rejects `PREPARE`, so plans rely on substituted values |
 | Deleting a database leaves its PagerDuty incidents open | `routes/databases.ts` | No `resolve` event is sent |
-| `pool_exhaustion` cannot be turned on in the UI | `apps/web/src/app/databases/[id]/alerts/page.tsx` | It needs an API call, and a PgBouncer connection, which cannot be configured either |
+| `pool_exhaustion` cannot be turned on in the UI | `alerting/default-rules.ts` | It needs an API call, and a PgBouncer connection, which cannot be configured either |
 | Alerts continue without a paid plan | `alerting/engine.ts` | Rules keep alerting after a trial ends or a plan is downgraded |
 | Summary may be slow with many databases | `routes/summary.ts` | `db_health_snapshots` and `replication_snapshots` have no index by database and time |
-| PG Vitals' own queries fill the Queries page | `collector/query-stats-collector.ts`, `routes/queries.ts` | The page lists the top 50 by total time. On a quiet database, monitoring queries can push the customer's own off the list |
 | Two alert types never fire | `alerting/fingerprint.ts` | `invalid_indexes` and `checkpoint_sync_stall` have no emitter |
 | Plan gates missing | Replication, logs, pooler, config and AI routes | Free orgs can use Pro features |
 

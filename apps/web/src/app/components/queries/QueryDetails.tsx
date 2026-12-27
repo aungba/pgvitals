@@ -17,6 +17,7 @@ import SegmentedControl from "../ui/SegmentedControl";
 import Tag from "../ui/Tag";
 import { chartAxis, chartGrid, chartTooltip } from "../ui/chart";
 import { ErrorNote, Loading } from "../ui/states";
+import layout from "../ui/layout.module.css";
 import styles from "./Queries.module.css";
 
 const DAY = 24 * 60 * 60_000;
@@ -122,11 +123,11 @@ export default function QueryDetails({
           </>
         }
       >
-        <div className={styles.details}>
+        <div className={layout.details}>
           {!listed && <p>This query isn&apos;t in the list for this period. These are its totals since the last reset.</p>}
           <CodeBlock code={raw ? query.queryText : formatSql(query.queryText)} />
 
-          <dl className={styles.numbers}>
+          <dl className={layout.numbers}>
             {numbers.map(([label, value, hot]) => (
               <div key={label}><dt>{label}</dt><dd data-hot={hot || undefined}>{value}</dd></div>
             ))}
@@ -161,7 +162,7 @@ export default function QueryDetails({
             </section>
           )}
 
-          <div className={styles.actions}>
+          <div className={layout.actions}>
             <Button variant="primary" disabled={explain.isPending} onClick={() => explain.mutate()}>{explain.isPending ? "Running EXPLAIN…" : "Run EXPLAIN"}</Button>
             <Button aria-expanded={ddl !== null} onClick={() => setDdl(ddl === null ? (advice ?? (table ? `CREATE INDEX ON ${table} ()` : "")) : null)}>Test an index</Button>
             <Button onClick={() => setAiOpen(true)}>Rewrite with AI</Button>

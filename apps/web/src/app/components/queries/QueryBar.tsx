@@ -6,7 +6,7 @@ import { FILTERS, SORTS, type QueryFilter, type QuerySort } from "../../lib/quer
 import { RANGES, comparisonsFor, type PeriodChoice } from "../../lib/queryPeriod";
 import PeriodForm from "../ui/PeriodForm";
 import SegmentedControl from "../ui/SegmentedControl";
-import styles from "./Queries.module.css";
+import layout from "../ui/layout.module.css";
 
 const COMPARISONS: Record<QueryComparison, string> = {
   previous: "Just before",
@@ -42,7 +42,7 @@ export default function QueryBar({
   const length = RANGES.find((r) => r.key === choice.range)?.ms ?? RANGES[0].ms;
 
   return (
-    <section className={styles.bar} aria-label="Period and filters">
+    <section className={layout.bar} aria-label="Period and filters">
       <SegmentedControl
         label="Period"
         options={PERIODS}
@@ -72,7 +72,7 @@ export default function QueryBar({
           </label>
         )
       )}
-      <div className={styles.find}>
+      <div className={layout.find}>
         <input
           type="search"
           placeholder="Search SQL, table or ID"

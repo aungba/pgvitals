@@ -685,40 +685,36 @@ SELECT pg_drop_replication_slot('debezium_orders_slot');`}
   {
     id: "logs-diagnostics",
     category: "Core Observability",
-    title: "Deadlocks & Log Insights",
+    title: "Server Events & Deadlocks",
     badge: "Diagnostics",
-    keywords: "deadlock logs rollbacks circular lock wait graph slow queries log insights log_lock_waits deadlock_timeout",
+    keywords: "deadlock logs rollbacks temp files lock wait checkpoint replication conflict server events log_lock_waits",
     content: (
       <div>
-        <h2>🪵 Deadlock & Slow Query Log Diagnostics</h2>
+        <h2>Server Events & Deadlocks</h2>
         <p>
-          Located at <code>/databases/[id]/logs</code>. Provides deep visibility into transactional deadlocks, rollback rates, and slow query executions.
+          Located at <code>/databases/[id]/logs</code>. Shows what PostgreSQL counted in a period: deadlocks, rollbacks, queries canceled on a replica, and temp files.
+        </p>
+        <p>
+          PG Vitals reads these from PostgreSQL&apos;s counters every 5 minutes. It doesn&apos;t read the log files of the server. The numbers cover only the chosen period, not everything since the server started, and the first ones need two checks.
         </p>
 
-        <h3>24-Hour Delta Baselining vs. Lifetime Engine Counters</h3>
-        <p>
-          In standard PostgreSQL catalog views (<code>pg_stat_database</code>), deadlock and rollback counts accumulate over the entire lifetime of the server (which may span months or years). This leads to false alarms on traditional monitoring tools that report hundreds of deadlocks from old incidents.
-        </p>
-        <p>
-          PG Vitals establishes a clean baseline snapshot upon database registration and calculates <strong>true 24-hour delta metrics</strong>. You only see deadlocks that occurred within the selected operational window.
-        </p>
+        <h3>Events it notices</h3>
+        <ul>
+          <li><strong>Deadlocks</strong>: any since the last check.</li>
+          <li><strong>Rollbacks</strong>: unusually many since the last check.</li>
+          <li><strong>Waits for locks</strong> and <strong>failed transactions left open</strong>: seen at the moment of a check.</li>
+          <li><strong>Early checkpoints</strong>: the WAL reached <code>max_wal_size</code> before the next planned checkpoint.</li>
+          <li><strong>Canceled on a replica</strong>: queries stopped so that the replica could keep up.</li>
+        </ul>
 
-        <h3>Step-by-Step Usage: Debugging Deadlocks</h3>
+        <h3>Finding the cause of a deadlock</h3>
         <ol>
-          <li>Open <code>/databases/[id]/logs</code> when your application reports <code>ERROR: deadlock detected (SQLSTATE 40P01)</code>.</li>
-          <li>Review the <strong>Deadlock Activity Graph</strong> to pinpoint the exact minute the deadlock occurred.</li>
-          <li>Inspect the <strong>Circular Wait Breakdown</strong>: PG Vitals isolates the two conflicting transactions (e.g. Transaction A updated Row 1 then requested Row 2, while Transaction B updated Row 2 then requested Row 1).</li>
+          <li>Choose the period, and show only deadlocks.</li>
+          <li>Open the event. <strong>Open this moment</strong> shows the sessions from that time, and <strong>Queries at this time</strong> shows what ran.</li>
           <li>
-            Enable statement-level lock tracing in your PostgreSQL configuration so your engine logs the complete statement text whenever transactions wait on locks:
+            For the exact statements, look in the log of your PostgreSQL server or in the console of your hosting provider. This setting also logs long waits for locks:
             <div style={{ marginTop: 8, marginBottom: 8 }}>
-              <CodeCard
-                code={`# postgresql.conf recommended deadlock diagnostics settings
-log_lock_waits = on
-deadlock_timeout = '1s'
-log_min_duration_statement = 500  # Log any query running > 500ms`}
-                language="ini"
-                title="Config · postgresql.conf"
-              />
+              <CodeCard code={`log_lock_waits = on`} language="ini" title="Config · postgresql.conf" />
             </div>
           </li>
         </ol>
@@ -782,29 +778,23 @@ reserve_pool_timeout = 5`}
   {
     id: "schema-explorer",
     category: "Core Observability",
-    title: "Schema Explorer & Tables",
-    badge: "Catalog",
-    keywords: "schema explorer tables relations columns foreign keys constraints row counts table size cache hit ratio",
+    title: "Schema Changes",
+    badge: "History",
+    keywords: "schema changes tables columns indexes created dropped changed migration history",
     content: (
       <div>
-        <h2>🗂️ Schema Explorer & Table Inspector</h2>
+        <h2>Schema Changes</h2>
         <p>
-          Located at <code>/databases/[id]/schema</code>. Provides an interactive catalog of your database schemas, tables, views, columns, foreign keys, row counts, and physical disk storage footprints.
+          Located at <code>/databases/[id]/schema</code>. Lists tables, columns and indexes that were created, dropped or changed, by day. For a changed column type or index, it shows what it was before.
+        </p>
+        <p>
+          PG Vitals compares the schema once a day. The time shown is when the change was found, so it can be up to a day older. Changes appear once the schema was seen twice.
         </p>
 
-        <h3>Key Features</h3>
-        <ul>
-          <li><strong>Disk Footprint Breakdown</strong>: Separates raw table heap storage from index storage (e.g. 12 GB Table Data vs. 28 GB Index Data).</li>
-          <li><strong>Cache Hit Ratio</strong>: Measures <code>heap_blks_hit / (heap_blks_hit + heap_blks_read)</code> per table. Tables with &lt; 95% cache hit ratio indicate high random disk reads and may need memory provisioning or indexing.</li>
-          <li><strong>Foreign Key &amp; Constraint Inspector</strong>: Inspects foreign keys and identifies unindexed foreign key columns that cause full-table locks during parent row updates or deletes.</li>
-        </ul>
-
-        <h3>Step-by-Step Usage</h3>
+        <h3>Did a change slow things down?</h3>
         <ol>
-          <li>Select a schema from the dropdown (e.g. <code>public</code>).</li>
-          <li>Sort the table list by <strong>Total Size</strong> to locate your largest database relations.</li>
-          <li>Click any table to expand its detailed column definitions, data types, nullability, and associated B-Tree / GIN indexes.</li>
-          <li>Verify whether secondary lookup columns used in application filters have corresponding indexes.</li>
+          <li>Search for the table or index, or choose one type of change, such as <strong>Index dropped</strong>.</li>
+          <li>Compare the days before and after it on the Queries page.</li>
         </ol>
       </div>
     ),
@@ -909,46 +899,38 @@ reserve_pool_timeout = 5`}
   {
     id: "alerts-chatops",
     category: "Integrations & Settings",
-    title: "Alerts & Slack ChatOps",
+    title: "Alerts & Channels",
     badge: "Integrations",
-    keywords: "alerts slack chatops pagerduty teams webhook email smtp terminate blocker notification rules threshold",
+    keywords: "alerts slack pagerduty teams webhook email smtp notification rules threshold",
     content: (
       <div>
-        <h2>📡 Multi-Channel Alerting & Slack ChatOps</h2>
+        <h2>Alerts & Channels</h2>
         <p>
           Located at <code>/databases/[id]/alerts</code>. Routes real-time alerts to your team's existing communication and on-call tools whenever performance thresholds are breached or anomalies are detected.
         </p>
 
         <h3>Supported Notification Channels</h3>
         <ul>
-          <li><strong>Slack</strong>: Rich Block Kit cards with query snippets, root blocker PIDs, and interactive remediation buttons.</li>
-          <li><strong>PagerDuty</strong>: High-urgency incident creation via Events API v2 with automatic deduplication.</li>
+          <li><strong>Slack</strong>: Messages with the cause and a link to the alert.</li>
+          <li><strong>PagerDuty</strong>: One incident per alert type, closed when the problem is gone.</li>
           <li><strong>Microsoft Teams</strong>: Adaptive Cards delivered to your engineering channels.</li>
           <li><strong>Email (SMTP)</strong>: HTML incident summaries with diagnostic root cause context.</li>
           <li><strong>Custom Webhooks</strong>: Raw JSON POST payloads with HMAC-SHA256 signature headers for automated infrastructure webhooks.</li>
         </ul>
 
-        <h3>Slack ChatOps: Remote Blocker Termination</h3>
-        <p>
-          When a lock queue storm or runaway query blocks your production database, every second of downtime matters. PG Vitals brings interactive resolution straight to Slack:
-        </p>
+        <h3>Looking into an alert</h3>
         <ol>
-          <li>When an incident occurs, PG Vitals posts a formatted alert card to your designated Slack channel.</li>
-          <li>The card displays the root blocker PID, the blocking query snippet, and how many downstream queries are waiting.</li>
-          <li>
-            Authorized team members can click the <strong>⚡ Terminate Blocker</strong> button directly inside Slack.
-          </li>
-          <li>A Slack confirmation dialog prompts to verify the action. Upon confirmation, PG Vitals executes the session termination securely via the API.</li>
-          <li>The Slack message automatically updates with a green resolution banner showing which operator terminated the session and at what time.</li>
+          <li>Open alerts are at the top, then those of the chosen period that are over, with how long they lasted.</li>
+          <li>Open one for its cause, what was measured and what to do. <strong>Open this moment</strong> shows the sessions from when it started, and <strong>Queries at this time</strong> what ran around it.</li>
         </ol>
 
         <h3>Step-by-Step Channel Configuration</h3>
         <ol>
           <li>Navigate to <code>/databases/[id]/alerts</code>. On paid plans and trials, a new database has its recommended alerts on. For an older one, click <strong>Turn on recommended alerts</strong>.</li>
-          <li>Enter one or more channels, such as a Slack webhook URL. Until you do, alerts only show in the dashboard.</li>
-          <li>For Slack and email, send a test message.</li>
-          <li>Click <strong>Save channels</strong>. Every alert for this database goes to them.</li>
-          <li>Change thresholds, or turn alerts on and off, under <strong>Alert Rules</strong>. Save each rule you change. CPU Pressure, Connection Spike and Stalled Replication Slot start off.</li>
+          <li>Under <strong>Channels</strong>, set up one or more, send a test, and save. Every alert of this database goes to them. Until you do, alerts only show in the dashboard.</li>
+          <li>Saved addresses, keys and passwords are never shown again. Leave a field empty to keep what is saved. Switch a channel off to keep its settings for later.</li>
+          <li>Under <strong>Rules</strong>, switch alerts on or off and change when they fire, then click <strong>Save changes</strong>. CPU Pressure, Connection Spike and Stalled Replication Slot start off.</li>
+          <li>Only owners and admins can change these.</li>
         </ol>
         <p>
           Alerts of the same type share one message, so 47 stuck sessions send one, not 47. You get another when it gets worse, or when the cooldown is over (15 minutes by default). PagerDuty gets one incident per alert type.

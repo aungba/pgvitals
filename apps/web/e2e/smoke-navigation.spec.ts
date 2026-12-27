@@ -6,7 +6,7 @@ const GROUPS = {
   Queries: ["Queries", "Plans"],
   Tune: ["Hints", "Indexes", "Config"],
   Health: ["Health", "Pooler"],
-  Events: ["Alerts", "Logs", "Schema"],
+  Events: ["Alerts", "Server events", "Schema"],
 };
 const home = `/databases/${MOCK_DB_ID}`;
 const pathOf = (page: Page) => new URL(page.url()).pathname;
@@ -45,7 +45,7 @@ test.describe("Header and menu", () => {
       await expect(row.getByRole("link")).toHaveText(pages);
       for (const name of pages) {
         await row.getByRole("link", { name, exact: true }).click();
-        await expect.poll(() => pathOf(page)).toBe(`${home}/${name.toLowerCase()}`);
+        await expect.poll(() => pathOf(page)).toBe(`${home}/${name === "Server events" ? "logs" : name.toLowerCase()}`);
         await expect(row.getByRole("link", { name, exact: true })).toHaveAttribute("aria-current", "page");
         await expect(menu.locator("> div > [aria-current]")).toHaveText(group);
       }
@@ -69,7 +69,7 @@ test.describe("Header and menu", () => {
     const panel = pages.locator("../..");
     await expect(panel).toHaveCSS("opacity", "0");
     await menu.getByRole("link", { name: "Events", exact: true }).hover();
-    await pages.getByRole("link", { name: "Logs" }).click();
+    await pages.getByRole("link", { name: "Server events" }).click();
     await expect.poll(() => pathOf(page)).toBe(`${home}/logs`);
     await page.mouse.move(700, 600);
     await expect(panel).toHaveCSS("opacity", "0");

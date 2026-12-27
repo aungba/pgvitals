@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { alertsBetween, overviewAt, queriesBetween, sessionsOf, snapshotsBetween, summary, trendsBetween } from "./sample-data";
+import { alertSettings, alertsBetween, eventHistory, insightsBetween, overviewAt, queriesBetween, schemaEventsBetween, sessionsOf, snapshotsBetween, summary, trendsBetween } from "./sample-data";
 
 export const MOCK_DB_ID = "00000000-0000-0000-0000-000000000001";
 export const OTHER_DB_ID = "00000000-0000-0000-0000-000000000002";
@@ -15,13 +15,9 @@ const EMPTY_RESPONSES: Record<string, unknown> = {
   "/replication": { replicas: [], capturedAt: null },
   "/replication/history": { history: [] },
   "/replication/slots": { slots: [], capturedAt: null },
-  "/log-insights": { insights: [] },
-  "/error-stats": { stats: [] },
   "/queries/plan-tracked": { queryids: [] },
   "/pooler": { pools: [] },
   "/pooler/history": { history: [] },
-  "/alerts": { alerts: [] },
-  "/alert-rules": { rules: [], defaults: [], channels: {}, channelsDiffer: false },
   "/api/org": { org: { id: "org-1", name: "Mock Org", planTier: "pro", createdAt: "2026-01-01T00:00:00Z" } },
   "/api/org/members": { members: [] },
   "/api/invitations": { invitations: [] },
@@ -78,7 +74,11 @@ export async function setupApiMocks(page: Page) {
       return json(overviewAt(MOCK_DB_ID, url.searchParams.get("at")));
     }
     if (path === `/api/databases/${MOCK_DB_ID}/trends`) return json(trendsBetween(url.searchParams));
-    if (path === `/api/databases/${MOCK_DB_ID}/alerts` && url.searchParams.has("from")) return json(alertsBetween(url.searchParams));
+    if (path === `/api/databases/${MOCK_DB_ID}/alerts`) return json(alertsBetween(url.searchParams));
+    if (path === `/api/databases/${MOCK_DB_ID}/alert-rules` && method === "GET") return json(alertSettings());
+    if (path === `/api/databases/${MOCK_DB_ID}/log-insights`) return json(insightsBetween(url.searchParams));
+    if (path === `/api/databases/${MOCK_DB_ID}/error-stats`) return json(eventHistory(url.searchParams));
+    if (path === `/api/databases/${MOCK_DB_ID}/schema-events`) return json(schemaEventsBetween(url.searchParams));
 
     // 3. GET /api/databases/:id/query-stats/status
     if (path === `/api/databases/${MOCK_DB_ID}/query-stats/status`) {
@@ -340,15 +340,6 @@ export async function setupApiMocks(page: Page) {
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({ snapshots: snapshotsBetween(MOCK_DB_ID, url.searchParams) }),
-      });
-    }
-
-    // 16. GET /api/databases/:id/schema-events
-    if (path.includes("/schema-events")) {
-      return route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({ events: [] }),
       });
     }
 

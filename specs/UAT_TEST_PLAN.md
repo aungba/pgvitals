@@ -108,17 +108,17 @@ pnpm db:seed
 
 | ID | Test Case | Steps | Expected Result | Status | Notes |
 |----|-----------|-------|----------------|--------|-------|
-| TC-030 | View alert rules page | 1. Navigate to `/databases/[id]/alerts` | Alert rules configuration form loads | ⬜ | |
-| TC-031 | Create alert rule | 1. Enable "Connection Exhaustion" rule<br>2. Set threshold: 80%<br>3. Set cooldown: 5 minutes<br>4. Save | Rule saved, appears in rules list | ⬜ | |
-| TC-032 | Test Slack notification | 1. Enter Slack webhook URL<br>2. Click "Test" | Slack message received with test alert format | ⬜ | Requires real Slack webhook |
-| TC-033 | Test Email notification | 1. Configure SMTP settings<br>2. Enter recipient email<br>3. Click "Test Email" | Email received with HTML template, severity colors | ⬜ | Requires SMTP server |
-| TC-034 | Configure PagerDuty | 1. Enter PagerDuty routing key<br>2. Click "Save channels"<br>3. Reload<br>4. Save any rule<br>5. Reload | Routing key is still there | ⬜ | Automated: `alerts.spec.ts` |
-| TC-035 | Configure Teams webhook | 1. Enter Teams webhook URL<br>2. Click "Save channels"<br>3. Reload | Config saved, visible in channel settings | ⬜ | |
-| TC-036 | Configure generic webhook | 1. Enter webhook URL + optional secret<br>2. Click "Save channels"<br>3. Reload | Config saved, visible in channel settings | ⬜ | |
-| TC-037 | Alert fires on threshold breach | 1. Create rule with low threshold<br>2. Wait for condition to match | Alert appears in AlertHistory with severity, type, description | ⬜ | |
+| TC-030 | View the Alerts page | 1. Navigate to `/databases/[id]/alerts` | Open alerts, then resolved ones of the period, the rules in one table, and the channels | ⬜ | Automated: `event-pages.spec.ts` |
+| TC-031 | Create alert rule | 1. Enable "Connection Exhaustion" rule<br>2. Set "At least" to 80 and "Repeat after" to 5<br>3. Click "Save changes" | The bar with unsaved changes goes away; the values stay after a reload | ⬜ | |
+| TC-032 | Test Slack notification | 1. Next to Slack, click "Set up"<br>2. Enter the webhook URL<br>3. Click "Send a test" | Slack message received with test alert format | ⬜ | Requires real Slack webhook |
+| TC-033 | Test Email notification | 1. Set up Email<br>2. Enter the server and a recipient<br>3. Click "Send a test" | Email received with HTML template, severity colors | ⬜ | Requires SMTP server |
+| TC-034 | Configure PagerDuty | 1. Set up PagerDuty with a routing key and save<br>2. Reload<br>3. Save any rule<br>4. Edit PagerDuty and save without typing the key | The key is never shown, and alerts still arrive | ⬜ | Automated: `alerts.spec.ts` |
+| TC-035 | Configure Teams webhook | 1. Set up Microsoft Teams and save<br>2. Reload | Teams says "On"; its address says "Saved" and isn't shown | ⬜ | |
+| TC-036 | Configure generic webhook | 1. Set up Webhook with an address and a secret, and save<br>2. Switch it off and save<br>3. Reload | It says "Off", and its settings are kept | ⬜ | |
+| TC-037 | Alert fires on threshold breach | 1. Create rule with low threshold<br>2. Wait for condition to match | Alert appears at the top of the history as open | ⬜ | |
 | TC-038 | Alert deduplication | 1. Trigger same condition twice within cooldown | Only ONE alert created (not duplicate) | ⬜ | |
 | TC-039 | Alert resolves | 1. Trigger alert<br>2. Fix the condition<br>3. Wait for next poll | Alert status changes to "resolved" with resolved_at timestamp | ⬜ | |
-| TC-040 | Alert feedback | 1. Find an alert in AlertHistory<br>2. Click thumbs up 👍<br>3. Click thumbs down 👎 on another | Feedback saved, UI updates optimistically | ⬜ | |
+| TC-040 | Alert feedback | 1. Open an alert<br>2. Answer "Was this alert helpful?" | A thank-you that stays after a reload | ⬜ | |
 
 ---
 
@@ -165,8 +165,8 @@ pnpm db:seed
 
 | ID | Test Case | Steps | Expected Result | Status | Notes |
 |----|-----------|-------|----------------|--------|-------|
-| TC-080 | Log insights page | 1. Navigate to `/databases/[id]/logs` | Error/warning events table with filters + summary cards | ⬜ | |
-| TC-081 | Schema change page | 1. Navigate to `/databases/[id]/schema` | DDL event log with change type, object name, timestamp | ⬜ | |
+| TC-080 | Server events page | 1. Navigate to `/databases/[id]/logs`<br>2. Cause a deadlock and wait for two checks | The deadlock is counted, charted and listed, with advice and links to that moment | ⬜ | Automated: `event-pages.spec.ts`, `tests-integration/events.test.ts` |
+| TC-081 | Schema change page | 1. Change a column type on the monitored DB<br>2. Wait for the next daily check<br>3. Navigate to `/databases/[id]/schema` | The change is listed with the type before and after, and when it was found | ⬜ | Automated: `event-pages.spec.ts`, `tests-integration/events.test.ts` |
 | TC-082 | Plan regression page | 1. Navigate to `/databases/[id]/plans` | Plan timeline with shape hash changes + regression markers | ⬜ | |
 | TC-083 | PgBouncer page | 1. Navigate to `/databases/[id]/pooler` | Pool stats dashboard (or "not configured" message) | ⬜ | Requires PgBouncer |
 | TC-084 | ~~Cost estimator page~~ | — | Removed from the product on 2026-08-26 | N/A | Do not test |
@@ -244,11 +244,13 @@ pnpm db:seed
 | TC-133 | CPU pressure alert | 1. On the Alerts page, enter the CPU cores and save "CPU Pressure"<br>2. Run more busy queries at once than there are cores for over a minute | Alert and hint name the most common query; resolves when the load stops | ⬜ | Compare with the hosting provider's CPU graph. Automated: `alerts.spec.ts` |
 | TC-134 | New database alerts by default | 1. Add a database on a trial, Pro or Team plan<br>2. Open its Alerts page | 9 recommended alerts are on; Stalled Replication Slot, Connection Spike and CPU Pressure are off; a notice says alerts only show in the dashboard | ⬜ | Automated: `alerts.spec.ts`, `tests-integration/default-alerts.test.ts` |
 | TC-135 | Turn on recommended alerts | 1. Open the Alerts page of a database added before this version<br>2. Click "Turn on recommended alerts" | Only missing alerts are added; saved rules, including ones turned off, don't change | ⬜ | Automated: `alerts.spec.ts`, `tests-integration/default-alerts.test.ts` |
-| TC-136 | One message for many alerts | 1. Save a Slack URL<br>2. Leave several sessions idle in transaction past the threshold, all found by the same check | One Slack message with the number of other alerts; each alert is listed in Alert History | ⬜ | Slack itself is faked in `tests-integration/alerting.test.ts` |
+| TC-136 | One message for many alerts | 1. Save a Slack URL<br>2. Leave several sessions idle in transaction past the threshold, all found by the same check | One Slack message with the number of other alerts; each alert is listed in the alert history | ⬜ | Slack itself is faked in `tests-integration/alerting.test.ts` |
 | TC-137 | Replication, WAL and lock queue thresholds | 1. Change the threshold of each rule<br>2. Cause a value on each side of it | Alerts only from the saved threshold | ⬜ | Replica lag needs a real replica. Automated: `tests-integration/alert-thresholds.test.ts` |
 | TC-138 | Queries in a chosen period | 1. Choose Custom, enter From and To, Apply<br>2. Reload | Only queries from that period, with its numbers; the period stays | ⬜ | Automated: `query-periods.spec.ts` |
-| TC-139 | Queries around an alert | 1. In Alert History, click "Queries at this time" | The Queries page shows 30 minutes either side of the alert | ⬜ | Automated: `query-periods.spec.ts` |
+| TC-139 | Queries around an alert | 1. Open an alert and click "Queries at this time" | The Queries page shows 30 minutes either side of the alert | ⬜ | Automated: `query-periods.spec.ts` |
 | TC-140 | Statistics reset | 1. Run `SELECT pg_stat_statements_reset()` on the monitored database<br>2. Wait for a check | No negative or sudden huge numbers | ⬜ | Automated: `tests-integration/query-windows.test.ts` |
+| TC-141 | Members can't change alerts | 1. Sign in as a member<br>2. Open the Alerts page | Rules and channels can be read but not changed or tested | ⬜ | Automated: `event-pages.spec.ts`, `tests-integration/default-alerts.test.ts` |
+| TC-142 | A failed request is shown | 1. Stop the API<br>2. Open Alerts, Server events and Schema | Each says that it couldn't load, never that all is well | ⬜ | Automated: `event-pages.spec.ts` |
 
 ---
 
@@ -270,8 +272,8 @@ pnpm db:seed
 | Team Management | 7 | | | | |
 | UI / UX | 10 | | | | |
 | Retention & Security | 4 | | | | |
-| Spec 5 Extended Features (Phase 11) | 17 | | | | |
-| **TOTAL** | **94** | | | | |
+| Spec 5 Extended Features (Phase 11) | 19 | | | | |
+| **TOTAL** | **96** | | | | |
 
 ### Approval
 

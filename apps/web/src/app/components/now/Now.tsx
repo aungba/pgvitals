@@ -42,7 +42,7 @@ const LAYERS = [
 ] as const;
 const CHANGES: Record<string, string> = {
   create_table: "created", drop_table: "dropped", add_column: "added", drop_column: "dropped",
-  create_index: "created", drop_index: "dropped",
+  create_index: "created", drop_index: "dropped", alter_column: "changed", alter_index: "changed",
 };
 const GROUPS = [
   { key: "service", label: "Service" },

@@ -4,6 +4,7 @@ import { isSlower, type QuerySort } from "../../lib/queries";
 import Sparkline from "../ui/Sparkline";
 import Table, { SortHeader } from "../ui/Table";
 import Tag from "../ui/Tag";
+import layout from "../ui/layout.module.css";
 import styles from "./Queries.module.css";
 
 /** Values that have no column of their own. The one the table is sorted by gets one. */
@@ -62,7 +63,7 @@ export default function QueryTable({
       </thead>
       <tbody>
         {queries.map((q) => (
-          <tr key={q.queryid} className={styles.query} data-open={q.queryid === selected || undefined} onClick={() => onSelect(q.queryid)}>
+          <tr key={q.queryid} className={layout.pick} data-open={q.queryid === selected || undefined} onClick={() => onSelect(q.queryid)}>
             <th scope="row" data-code>
               <button type="button" aria-expanded={q.queryid === selected} title={q.queryText.slice(0, 400)}>
                 {q.queryText}

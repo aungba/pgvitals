@@ -471,13 +471,22 @@ export interface Alert {
   feedbackAt: string | null;
 }
 
-export interface AlertChannels {
-  slack?: { webhookUrl: string };
-  email?: { smtpHost: string; smtpPort: number; smtpUser: string; smtpPass: string; useTls: boolean; fromAddress: string; toAddresses: string[] };
-  pagerduty?: { routingKey: string };
-  teams?: { webhookUrl: string };
-  webhook?: { url: string; secret?: string };
+export type ChannelName = "slack" | "email" | "pagerduty" | "teams" | "webhook";
+
+/** A channel's settings. Its secrets stay on the server; `saved` names those that are set. */
+export interface AlertChannel {
+  enabled: boolean;
+  saved: string[];
+  smtpHost?: string;
+  smtpPort?: number;
+  smtpUser?: string;
+  useTls?: boolean;
+  fromAddress?: string;
+  toAddresses?: string[];
 }
+export type AlertChannels = Partial<Record<ChannelName, AlertChannel>>;
+/** What the form sends: a secret that is missing or empty stays as saved, and null removes it. */
+export type ChannelInput = Record<string, unknown>;
 
 export interface AlertSettings {
   rules: AlertRule[];
@@ -486,6 +495,8 @@ export interface AlertSettings {
   channels: AlertChannels;
   /** Rules saved by older versions can have different channels */
   channelsDiffer: boolean;
+  /** "view" for members, "plan" when the plan has no alerts. */
+  access: "edit" | "view" | "plan";
 }
 
 export interface AlertRule {
@@ -495,23 +506,24 @@ export interface AlertRule {
   thresholdValue: number;
   cooldownMinutes: number;
   enabled: boolean;
-  channels: AlertChannels;
   createdAt: string;
   updatedAt: string;
 }
 
 /* ---------- Alert API Functions ---------- */
 
+/** Alerts, newest first. With a period, those that fired in it. */
 export async function getAlerts(
   dbId: string,
-  status: "active" | "resolved" | "all" = "all",
-  token?: string,
-): Promise<Alert[]> {
-  const data = await request<{ alerts: Alert[] }>(
-    `/api/databases/${dbId}/alerts?status=${status}`,
-    { token },
-  );
-  return data.alerts;
+  options: { status?: "active" | "resolved"; from?: string; to?: string; limit?: number; offset?: number } = {},
+): Promise<{ alerts: Alert[]; total: number }> {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(options)) if (value !== undefined) params.set(key, String(value));
+  return request<{ alerts: Alert[]; total: number }>(`/api/databases/${dbId}/alerts?${params}`);
+}
+
+export async function getAlert(dbId: string, alertId: string): Promise<Alert> {
+  return (await request<{ alert: Alert }>(`/api/databases/${dbId}/alerts/${encodeURIComponent(alertId)}`)).alert;
 }
 
 export async function getActiveAlerts(dbId: string, token?: string): Promise<Alert[]> {
@@ -532,7 +544,7 @@ export async function turnOnRecommendedAlerts(dbId: string, token?: string): Pro
 }
 
 /** Sets where all of a database's alerts are sent. */
-export async function saveAlertChannels(dbId: string, channels: AlertChannels, token?: string): Promise<void> {
+export async function saveAlertChannels(dbId: string, channels: Partial<Record<ChannelName, ChannelInput>>, token?: string): Promise<void> {
   await request(`/api/databases/${dbId}/alert-channels`, {
     method: "PUT",
     body: JSON.stringify({ channels }),
@@ -585,18 +597,9 @@ export async function deleteAlertRule(
   );
 }
 
-export async function testAlertNotification(
-  dbId: string,
-  payload: {
-    webhookUrl?: string;
-    emailConfig?: { smtpHost: string; smtpPort: number; smtpUser: string; smtpPass: string; useTls: boolean; fromAddress: string; toAddresses: string[] };
-  },
-  token?: string,
-): Promise<void> {
-  await request<{ success: boolean }>(
-    `/api/databases/${dbId}/alert-rules/test`,
-    { method: "POST", body: JSON.stringify(payload), token },
-  );
+/** Sends a test message. The settings don't have to be saved. */
+export async function testAlertChannel(dbId: string, channel: ChannelName, config: ChannelInput): Promise<void> {
+  await request(`/api/databases/${dbId}/alert-rules/test`, { method: "POST", body: JSON.stringify({ channel, config }) });
 }
 
 /* ---------- Query Performance Types ---------- */
@@ -1080,49 +1083,33 @@ export interface LogInsight {
   userName: string | null;
 }
 
-export interface DbErrorStatEntry {
-  capturedAt: string;
-  deadlocksCount: number;
-  conflictsCount: number;
-  rollbacksCount: number;
-  tempFilesCount: number;
-  tempFilesBytes: number;
+export interface EventCounts {
+  deadlocks: number;
+  rollbacks: number;
+  conflicts: number;
+  tempFiles: number;
+  tempBytes: number;
 }
 
-export async function getLogInsights(
-  dbId: string,
-  hours?: number,
-  filter?: string,
-  token?: string,
-): Promise<{ insights: LogInsight[] }> {
-  const params = new URLSearchParams();
-  if (hours) params.set("hours", hours.toString());
-  if (filter && filter !== "all") {
-    if (["error", "warning", "info", "critical"].includes(filter.toLowerCase())) {
-      params.set("severity", filter);
-    } else {
-      params.set("errorType", filter);
-    }
-  }
-  const qs = params.toString();
-  return request<{ insights: LogInsight[] }>(
-    `/api/databases/${dbId}/log-insights${qs ? `?${qs}` : ""}`,
-    { token },
-  );
+export interface EventHistory {
+  /** `counts` is null where nothing was measured. */
+  points: { at: string; counts: EventCounts | null }[];
+  totals: EventCounts | null;
+  checkedAt: string | null;
 }
 
-export async function getErrorStats(
-  dbId: string,
-  hours?: number,
-  token?: string,
-): Promise<{ stats: DbErrorStatEntry[] }> {
-  const params = new URLSearchParams();
-  if (hours) params.set("hours", hours.toString());
-  const qs = params.toString();
-  return request<{ stats: DbErrorStatEntry[] }>(
-    `/api/databases/${dbId}/error-stats${qs ? `?${qs}` : ""}`,
-    { token },
-  );
+interface Period {
+  from: string;
+  to?: string;
+}
+
+/** What was noticed in a period, newest first. Not `complete` when there was too much to send. */
+export async function getLogInsights(dbId: string, period: Period): Promise<{ insights: LogInsight[]; complete: boolean }> {
+  return request(`/api/databases/${dbId}/log-insights?${new URLSearchParams({ ...period })}`);
+}
+
+export async function getEventHistory(dbId: string, period: Period): Promise<EventHistory> {
+  return request(`/api/databases/${dbId}/error-stats?${new URLSearchParams({ ...period })}`);
 }
 
 /* ---------- Organization & Team Management ---------- */
@@ -1272,14 +1259,16 @@ export interface SchemaEvent {
   details: Record<string, unknown> | null;
 }
 
-export async function getSchemaEvents(
-  dbId: string,
-  token?: string,
-): Promise<{ events: SchemaEvent[] }> {
-  return request<{ events: SchemaEvent[] }>(
-    `/api/databases/${dbId}/schema-events`,
-    { token },
-  );
+export interface SchemaEvents {
+  events: SchemaEvent[];
+  /** All of the period, also those beyond the limit. */
+  total: number;
+  /** The last comparison. Null before the first. */
+  checkedAt: string | null;
+}
+
+export async function getSchemaEvents(dbId: string, options: { from?: string; to?: string; limit?: string } = {}): Promise<SchemaEvents> {
+  return request(`/api/databases/${dbId}/schema-events?${new URLSearchParams(options)}`);
 }
 
 /* ---------- PgBouncer Pool Stats (§2.12) ---------- */

@@ -1,0 +1,230 @@
+/* What the pages of a database share: the bar on top, and a table with details beside it */
+
+/* The period, the comparison and the filters in one bar */
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 6px 12px;
+  background: var(--c-panel);
+  border: 1px solid var(--c-line);
+  border-radius: var(--c-radius);
+  box-shadow: var(--c-shadow);
+}
+
+.bar label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--c-muted);
+  font-size: 12px;
+}
+
+.find {
+  display: flex;
+  flex: 1 1 380px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px 10px;
+}
+
+.find input {
+  flex: 1 1 150px;
+  max-width: 240px;
+}
+
+.bar select,
+.find input {
+  height: 30px;
+  min-width: 0;
+  padding: 0 9px;
+  background: var(--c-panel);
+  border: 1px solid var(--c-control);
+  border-radius: var(--c-radius-small);
+  color: var(--c-text);
+  font-size: 13px;
+}
+
+.bar select:focus-visible,
+.find input:focus-visible {
+  outline: 2px solid var(--c-focus);
+}
+
+.warning {
+  padding: 8px 12px;
+  background: var(--c-warning-bg);
+  border-radius: var(--c-radius);
+  color: var(--c-warning-text);
+}
+
+.note {
+  margin-bottom: 8px;
+  color: var(--c-muted);
+}
+
+.content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--c-gap);
+  min-width: 0;
+  transition: opacity 150ms;
+}
+
+/* The numbers of the last period, until those of the new one arrive */
+.content[aria-busy] {
+  opacity: 0.55;
+}
+
+.split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: var(--c-gap);
+}
+
+/* Beside the table, where it stays in view while the table scrolls */
+@media (min-width: 1180px) {
+  .split[data-open] {
+    grid-template-columns: minmax(0, 1fr) minmax(380px, 36%);
+  }
+
+  .split > div {
+    position: sticky;
+    top: 12px;
+    max-height: calc(100vh - 24px);
+    overflow-y: auto;
+    border-radius: var(--c-radius);
+  }
+}
+
+.pick {
+  cursor: pointer;
+}
+
+.pick > th {
+  width: 60%;
+  max-width: 0;
+}
+
+.pick button {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pick button:focus-visible {
+  outline: 2px solid var(--c-focus);
+  outline-offset: 1px;
+}
+
+.pick[data-open] > * {
+  background: var(--c-selected);
+}
+
+/* How the data was collected, beside the filters */
+.bar .hint,
+.hint {
+  flex: 1 1 200px;
+  color: var(--c-muted);
+  font-size: 12px;
+}
+
+.time {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.rest {
+  padding: 8px 12px;
+}
+
+.details {
+  display: grid;
+  gap: 10px;
+}
+
+.details > * {
+  min-width: 0;
+}
+
+.details h3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 5px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+
+.details h3 a {
+  color: var(--c-link);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.details p {
+  color: var(--c-muted);
+}
+
+.details .headline {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 800;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+}
+
+.tips {
+  padding-left: 18px;
+}
+
+.numbers {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+  gap: 6px 12px;
+}
+
+.numbers dt {
+  color: var(--c-muted);
+  font-size: 12px;
+}
+
+.numbers dd {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.numbers [data-hot] {
+  color: var(--c-warning-text);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+@media (max-width: 700px) {
+  .find {
+    justify-content: flex-start;
+  }
+
+  .find input {
+    flex-basis: 100%;
+    max-width: none;
+  }
+
+  .pick > th {
+    width: auto;
+    max-width: 260px;
+  }
+}
