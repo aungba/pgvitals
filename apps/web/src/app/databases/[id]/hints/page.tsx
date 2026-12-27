@@ -551,7 +551,7 @@ export default function HintsPage() {
                   fontSize: "0.75rem",
                   fontWeight: hours === t.value ? 600 : 400,
                   borderRadius: "var(--radius-sm)",
-                  background: hours === t.value ? "var(--brand)" : "transparent",
+                  background: hours === t.value ? "var(--c-button)" : "transparent",
                   color: hours === t.value ? "#ffffff" : "var(--text-secondary)",
                   border: "none",
                   cursor: "pointer",

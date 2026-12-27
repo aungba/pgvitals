@@ -62,9 +62,9 @@ function getNodeStyle(nodeType: string): NodeStyle {
   if (t.includes("aggregate") || t.includes("group"))
     return { border: "#06b6d4", bg: "rgba(6, 182, 212, 0.08)", icon: "∑" };
   if (t.includes("hash"))
-    return { border: "#6366f1", bg: "rgba(99, 102, 241, 0.08)", icon: "#" };
+    return { border: "var(--c-link)", bg: "color-mix(in srgb, var(--c-link) 8%, transparent)", icon: "#" };
   if (t.includes("materialize"))
-    return { border: "#8b5cf6", bg: "rgba(139, 92, 246, 0.08)", icon: "📦" };
+    return { border: "var(--c-link)", bg: "color-mix(in srgb, var(--c-link) 8%, transparent)", icon: "📦" };
   if (t.includes("limit"))
     return { border: "#64748b", bg: "rgba(100, 116, 139, 0.08)", icon: "✂️" };
   if (t.includes("append") || t.includes("merge append"))
@@ -122,7 +122,7 @@ const NodeCard: React.FC<{
         userSelect: "none",
       }}
       onMouseEnter={(e) => {
-        (e.currentTarget as HTMLDivElement).style.boxShadow = `0 4px 16px rgba(0,0,0,0.15), 0 0 0 1px ${style.border}40`;
+        (e.currentTarget as HTMLDivElement).style.boxShadow = `0 4px 16px rgba(0,0,0,0.15), 0 0 0 1px color-mix(in srgb, ${style.border} 25%, transparent)`;
         (e.currentTarget as HTMLDivElement).style.transform = "translateY(-1px)";
       }}
       onMouseLeave={(e) => {

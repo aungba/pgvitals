@@ -88,7 +88,7 @@ function StepIndicator({
                 background: isComplete
                   ? "var(--signal-healthy)"
                   : isActive
-                    ? "var(--brand)"
+                    ? "var(--c-button)"
                     : "var(--surface)",
                 color: isComplete || isActive ? "#fff" : "var(--text-muted)",
                 border: isActive
@@ -274,7 +274,7 @@ export default function OnboardingPage() {
                 padding: "12px 32px",
                 fontSize: "1rem",
                 borderRadius: "var(--radius-md)",
-                background: orgName.trim() ? "var(--brand)" : "var(--surface)",
+                background: orgName.trim() ? "var(--c-button)" : "var(--surface)",
                 color: orgName.trim() ? "#fff" : "var(--text-muted)",
                 border: "none",
                 cursor: orgName.trim() ? "pointer" : "not-allowed",
@@ -373,7 +373,7 @@ export default function OnboardingPage() {
                 disabled={!dbName.trim() || !connectionString.trim()}
                 style={{
                   padding: "12px 32px",
-                  background: dbName.trim() && connectionString.trim() ? "var(--brand)" : "var(--surface)",
+                  background: dbName.trim() && connectionString.trim() ? "var(--c-button)" : "var(--surface)",
                   color: dbName.trim() && connectionString.trim() ? "#fff" : "var(--text-muted)",
                   border: "none",
                   borderRadius: "var(--radius-md)",
@@ -441,7 +441,7 @@ export default function OnboardingPage() {
                 onClick={() => setStep(4)}
                 style={{
                   padding: "12px 32px",
-                  background: "var(--brand)",
+                  background: "var(--c-button)",
                   color: "#fff",
                   border: "none",
                   borderRadius: "var(--radius-md)",
@@ -470,7 +470,7 @@ export default function OnboardingPage() {
               disabled={validating}
               style={{
                 padding: "12px 32px",
-                background: "var(--brand)",
+                background: "var(--c-button)",
                 color: "#fff",
                 border: "none",
                 borderRadius: "var(--radius-md)",
@@ -526,7 +526,7 @@ export default function OnboardingPage() {
                   onClick={() => { setStep(5); handleDetectCapabilities(); }}
                   style={{
                     padding: "12px 32px",
-                    background: "var(--brand)",
+                    background: "var(--c-button)",
                     color: "#fff",
                     border: "none",
                     borderRadius: "var(--radius-md)",
@@ -617,7 +617,7 @@ export default function OnboardingPage() {
                 disabled={creating}
                 style={{
                   padding: "12px 32px",
-                  background: "var(--brand)",
+                  background: "var(--c-button)",
                   color: "#fff",
                   border: "none",
                   borderRadius: "var(--radius-md)",
@@ -704,7 +704,7 @@ export default function OnboardingPage() {
                 onClick={handleFinish}
                 style={{
                   padding: "12px 32px",
-                  background: "var(--brand)",
+                  background: "var(--c-button)",
                   color: "#fff",
                   border: "none",
                   borderRadius: "var(--radius-md)",

@@ -187,7 +187,7 @@ pnpm db:seed
 | ID | Test Case | Steps | Expected Result | Status | Notes |
 |----|-----------|-------|----------------|--------|-------|
 | TC-100 | Team settings page | 1. Navigate to `/settings/team` | Org name + member list displayed | ⬜ | |
-| TC-101 | Update org name | 1. Change org name<br>2. Save | Name updated in sidebar and settings | ⬜ | |
+| TC-101 | Update org name | 1. Change org name<br>2. Save | Name updated in settings | ⬜ | |
 | TC-102 | Invite member | 1. Enter email + select role (admin)<br>2. Click "Invite" | Member appears in list with correct role | ⬜ | |
 | TC-103 | Change member role | 1. Change Alice from admin → member | Role updated in list | ⬜ | |
 | TC-104 | Remove member | 1. Remove Bob from team | Member removed from list | ⬜ | |
@@ -200,14 +200,14 @@ pnpm db:seed
 
 | ID | Test Case | Steps | Expected Result | Status | Notes |
 |----|-----------|-------|----------------|--------|-------|
-| TC-110 | Dark mode toggle | 1. Click theme toggle (sun/moon icon) | All pages switch to dark theme, persisted on reload | ⬜ | |
-| TC-111 | Light mode toggle | 1. Click theme toggle again | All pages switch to light theme | ⬜ | |
-| TC-112 | Sidebar collapse | 1. Click sidebar collapse button | Sidebar collapses to icons, main content expands | ⬜ | |
-| TC-113 | Sidebar expand | 1. Click expand button | Sidebar returns to full width with labels | ⬜ | |
-| TC-114 | Sidebar persistence | 1. Collapse sidebar<br>2. Reload page | Sidebar remains collapsed (localStorage) | ⬜ | |
+| TC-110 | Dark mode | 1. Open the account menu<br>2. Choose Dark<br>3. Reload | All pages are dark, also after the reload | ⬜ | Automated: `theme.spec.ts` |
+| TC-111 | System theme | 1. Choose System in the account menu<br>2. Change the theme of the computer | The app follows without a reload | ⬜ | Automated: `theme.spec.ts` |
+| TC-112 | Switch database | 1. Open Tune > Config of a database<br>2. Choose another database in the header | Config opens for the other database | ⬜ | Automated: `smoke-navigation.spec.ts` |
+| TC-113 | Account menu | 1. Click the button at the top right | Shows the plan, Billing, Team, theme, Docs, Website and Sign out | ⬜ | |
+| TC-114 | Menu by keyboard | 1. Tab to the database switcher<br>2. Press Enter, then Escape | Opens and closes, and focus returns to the button | ⬜ | Automated: `smoke-navigation.spec.ts` |
 | TC-115 | Responsive layout | 1. Resize browser to mobile width | Layout adjusts, no horizontal overflow | ⬜ | |
 | TC-116 | Auto-refresh | 1. Open database detail<br>2. Wait 10+ seconds | Data refreshes without manual reload | ⬜ | |
-| TC-117 | Navigation between pages | 1. Click through all sidebar links | All pages load without errors | ⬜ | |
+| TC-117 | Navigation between pages | 1. Click every menu group and every page in the second row | All pages load without errors | ⬜ | Automated: `smoke-navigation.spec.ts` |
 | TC-118 | 404 handling | 1. Navigate to `/databases/invalid-uuid` | Graceful error or redirect (not crash) | ⬜ | |
 | TC-119 | Billing page | 1. Navigate to `/settings/billing` | Billing page loads (placeholder if Stripe not configured) | ⬜ | Automated: `billing.spec.ts` |
 

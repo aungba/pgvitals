@@ -1,0 +1,87 @@
+/* Colors, fonts and sizes of the redesign. The old variables in globals.css
+   point here, and go away with the last old page. */
+:root {
+  --c-page: #EDF0F6;
+  --c-panel: #FFFFFF;
+  --c-hover: #F6F8FC;
+  --c-track: #E3E8F2;
+  --c-line: #D9DFEA;
+  --c-line-soft: #E6EAF2;
+  --c-control: #BAC4D6;
+  --c-text: #131A2B;
+  --c-muted: #4F5B73;
+  --c-link: #1B3FBF;
+  --c-link-hover: #122C8A;
+  --c-selected: #E3E9FB;
+  --c-focus: #E8710A;
+
+  --c-header: #1B3FBF;
+  --c-header-deep: #16339C;
+  --c-header-text: #FFFFFF;
+  --c-header-accent: #FF9A3D;
+  --c-button: #1B3FBF;
+  --c-button-text: #FFFFFF;
+
+  --c-warning: #E8710A;
+  --c-warning-bg: #FFE3C7;
+  --c-warning-text: #7A3600;
+  --c-critical: #C4201D;
+  --c-critical-on: #FFFFFF;
+  --c-critical-text: #A31515;
+
+  --c-code-bg: #131A2B;
+  --c-code-text: #E8EDFA;
+
+  /* Charts: "after" is the part of the time bar past the viewed moment */
+  --c-series-1: #1B3FBF;
+  --c-series-2: #E8710A;
+  --c-series-3: #B7C4EE;
+  --c-bar: #6F89DE;
+  --c-bar-after: #CDD6EF;
+  --c-bar-hot: #C4201D;
+  --c-bar-hot-after: #E9A3A1;
+
+  --font-ui: var(--font-hanken), system-ui, sans-serif;
+  --font-code: var(--font-plex-mono), ui-monospace, Menlo, monospace;
+
+  color-scheme: light;
+}
+
+[data-theme="dark"] {
+  --c-page: #0E1420;
+  --c-panel: #161E2E;
+  --c-hover: #1C2638;
+  --c-track: #232F47;
+  --c-line: #2A3650;
+  --c-line-soft: #222D43;
+  --c-control: #455473;
+  --c-text: #E8EDFA;
+  --c-muted: #A3B0CA;
+  --c-link: #9DB2F5;
+  --c-link-hover: #C3D0FA;
+  --c-selected: #22315C;
+  --c-focus: #FF9A3D;
+
+  --c-header: #1A2F80;
+  --c-header-deep: #132362;
+  --c-button: #3F62D6;
+
+  --c-warning: #FF9A3D;
+  --c-warning-bg: #4A2A0C;
+  --c-warning-text: #FFC48F;
+  --c-critical: #F0625E;
+  --c-critical-on: #2A0605;
+  --c-critical-text: #FF9C98;
+
+  --c-code-bg: #0A0F19;
+
+  --c-series-1: #7F9BF0;
+  --c-series-2: #FF9A3D;
+  --c-series-3: #3F4F80;
+  --c-bar: #6F89DE;
+  --c-bar-after: #2F3D66;
+  --c-bar-hot: #F0625E;
+  --c-bar-hot-after: #6E3438;
+
+  color-scheme: dark;
+}

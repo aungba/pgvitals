@@ -1,0 +1,194 @@
+.bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 20px;
+  background: var(--c-panel);
+  border-bottom: 1px solid var(--c-line);
+  color: var(--c-text);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+/* The whole bar changes color, so nobody mistakes the past for now */
+.past {
+  background: var(--c-warning-bg);
+}
+
+.past .moment span,
+.past .ticks {
+  color: var(--c-warning-text);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+}
+
+.moment {
+  flex: 0 0 210px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 40px;
+}
+
+.moment strong {
+  display: block;
+  font-size: 14px;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+
+.moment span {
+  color: var(--c-muted);
+  font-size: 12px;
+}
+
+.chart {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.track {
+  position: relative;
+  height: 34px;
+  border-radius: 3px;
+}
+
+.track:has(input:focus-visible) {
+  outline: 2px solid var(--c-focus);
+  outline-offset: 2px;
+}
+
+.bars {
+  position: absolute;
+  inset: 8px 0 0;
+  display: flex;
+  align-items: flex-end;
+  gap: 1px;
+}
+
+.bars i {
+  flex: 1;
+  min-width: 0;
+  background: var(--c-bar);
+}
+
+.bars i[data-after] {
+  background: var(--c-bar-after);
+}
+
+.bars i[data-hot] {
+  background: var(--c-bar-hot);
+}
+
+.bars i[data-hot][data-after] {
+  background: var(--c-bar-hot-after);
+}
+
+/* No data: a dotted floor instead of a bar */
+.bars i[data-gap] {
+  height: 2px;
+  background: linear-gradient(90deg, var(--c-control) 50%, transparent 50%) 0 0 / 4px 2px;
+}
+
+.cursor {
+  position: absolute;
+  top: 0;
+  bottom: -2px;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--c-text);
+}
+
+.track input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: ew-resize;
+}
+
+.mark {
+  position: absolute;
+  top: -5px;
+  width: 18px;
+  height: 18px;
+  margin-left: -9px;
+  padding: 5px;
+}
+
+.mark::before {
+  content: "";
+  display: block;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--c-warning);
+}
+
+.mark[data-severity="critical"]::before {
+  background: var(--c-critical);
+}
+
+.mark:focus-visible {
+  outline: 2px solid var(--c-focus);
+}
+
+.ticks {
+  display: flex;
+  justify-content: space-between;
+  color: var(--c-muted);
+  font-size: 11px;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.custom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.custom label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.custom input {
+  height: 32px;
+  padding: 0 8px;
+  background: var(--c-panel);
+  border: 1px solid var(--c-control);
+  border-radius: 5px;
+}
+
+.custom input:focus-visible {
+  outline: 2px solid var(--c-focus);
+}
+
+@media (max-width: 700px) {
+  .bar {
+    padding: 6px 12px 8px;
+  }
+
+  .moment {
+    flex-basis: 100%;
+  }
+
+  .ticks span:nth-child(even) {
+    display: none;
+  }
+
+  .custom {
+    justify-content: flex-start;
+  }
+}

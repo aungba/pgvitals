@@ -406,7 +406,7 @@ export default function PlansPage() {
                 style={{
                   padding: "6px 12px", fontSize: "0.75rem", fontWeight: 600,
                   border: "none", cursor: disabled ? "not-allowed" : "pointer",
-                  background: viewMode === mode ? "var(--brand)" : "var(--surface-alt)",
+                  background: viewMode === mode ? "var(--c-button)" : "var(--surface-alt)",
                   color: viewMode === mode ? "#fff" : disabled ? "var(--text-muted)" : "var(--text-secondary)",
                   opacity: disabled ? 0.4 : 1,
                   transition: "all 0.15s ease",

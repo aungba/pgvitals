@@ -1,24 +1,41 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { setupApiMocks, MOCK_DB_ID } from "./helpers/mock-api";
 
-test.describe("Theme Toggle (Dark & Light Mode)", () => {
+const choose = async (page: Page, theme: "Light" | "Dark" | "System") => {
+  await page.getByRole("button", { name: "Account and settings" }).click();
+  await page.getByRole("group", { name: "Theme" }).getByRole("button", { name: theme }).click();
+  await page.keyboard.press("Escape");
+};
+
+test.describe("Theme", () => {
   test.beforeEach(async ({ page }) => {
     await setupApiMocks(page);
-    await page.goto(`/databases/${MOCK_DB_ID}`);
   });
 
-  test("toggles theme and persists data-theme attribute on html element", async ({ page }) => {
+  test("a chosen theme survives a reload", async ({ page }) => {
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.goto(`/databases/${MOCK_DB_ID}`);
     const html = page.locator("html");
+    await expect(html).toHaveAttribute("data-theme", "light");
 
-    // Locate the ThemeToggle button
-    const themeBtn = page.locator(".theme-toggle, button[aria-label*='theme' i]").first();
-    await expect(themeBtn).toBeVisible();
-    const initialTheme = await html.getAttribute("data-theme");
+    await choose(page, "Dark");
+    await expect(html).toHaveAttribute("data-theme", "dark");
+    await expect(page.locator("body")).toHaveCSS("background-color", "rgb(14, 20, 32)");
+    await page.reload();
+    await expect(html).toHaveAttribute("data-theme", "dark");
+  });
 
-    // Click to toggle
-    await themeBtn.click();
+  test("System follows the computer, also while the page is open", async ({ page }) => {
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.goto(`/databases/${MOCK_DB_ID}`);
+    const html = page.locator("html");
+    await expect(html).toHaveAttribute("data-theme", "dark");
 
-    const newTheme = await html.getAttribute("data-theme");
-    expect(newTheme).not.toBe(initialTheme);
+    await choose(page, "Light");
+    await expect(html).toHaveAttribute("data-theme", "light");
+    await choose(page, "System");
+    await expect(html).toHaveAttribute("data-theme", "dark");
+    await page.emulateMedia({ colorScheme: "light" });
+    await expect(html).toHaveAttribute("data-theme", "light");
   });
 });

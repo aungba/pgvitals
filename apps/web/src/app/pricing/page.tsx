@@ -323,7 +323,7 @@ export default function PricingPage() {
             padding: "40px 32px",
             borderRadius: 16,
             textAlign: "center",
-            background: "linear-gradient(135deg, rgba(59, 130, 246, 0.08) 0%, rgba(139, 92, 246, 0.05) 100%)",
+            background: "linear-gradient(135deg, rgba(59, 130, 246, 0.08) 0%, color-mix(in srgb, var(--c-link) 5%, transparent) 100%)",
             border: "1px solid var(--border)",
           }}
         >

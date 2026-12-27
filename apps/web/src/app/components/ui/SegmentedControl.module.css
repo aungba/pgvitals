@@ -1,0 +1,37 @@
+.bar {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  background: var(--c-track);
+  border-radius: 6px;
+}
+
+.bar button {
+  min-height: 28px;
+  padding: 0 9px;
+  border-radius: 4px;
+  color: var(--c-muted);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.bar button:hover {
+  color: var(--c-text);
+}
+
+.bar button[aria-pressed="true"] {
+  background: var(--c-panel);
+  color: var(--c-link);
+}
+
+.bar button:focus-visible {
+  outline: 2px solid var(--c-focus);
+  outline-offset: 1px;
+}
+
+@media (pointer: coarse) {
+  .bar button {
+    min-height: 36px;
+  }
+}

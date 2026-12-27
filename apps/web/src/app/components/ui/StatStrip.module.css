@@ -1,0 +1,40 @@
+.strip {
+  display: flex;
+  flex-wrap: wrap;
+  background: var(--c-panel);
+  border: 1px solid var(--c-line);
+  border-radius: 6px;
+}
+
+.strip > div {
+  flex: 1 1 130px;
+  padding: 8px 14px;
+}
+
+.strip dt,
+.strip span {
+  color: var(--c-muted);
+  font-size: 12px;
+}
+
+.strip dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 7px;
+}
+
+.strip strong {
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+
+.strip .warning {
+  color: var(--c-warning-text);
+}
+
+.strip .critical {
+  color: var(--c-critical-text);
+}

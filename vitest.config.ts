@@ -13,7 +13,7 @@ export default defineConfig({
   test: {
     globals: true,
     environment: "node",
-    include: ["apps/collector/tests/**/*.test.ts"],
+    include: ["apps/collector/tests/**/*.test.ts", "apps/web/tests/**/*.test.ts"],
   },
 });
 

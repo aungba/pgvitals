@@ -1,38 +1,117 @@
-import { test, expect } from "@playwright/test";
-import { setupApiMocks, MOCK_DB_ID } from "./helpers/mock-api";
+import { test, expect, type Page } from "@playwright/test";
+import { setupApiMocks, MOCK_DB_ID, OTHER_DB_ID } from "./helpers/mock-api";
 
-test.describe("Smoke Navigation & Tab Layout", () => {
+const GROUPS = {
+  Now: [""],
+  Queries: ["Queries", "Plans"],
+  Tune: ["Hints", "Indexes", "Config"],
+  Health: ["Health", "Pooler"],
+  Events: ["Alerts", "Logs", "Schema"],
+};
+const home = `/databases/${MOCK_DB_ID}`;
+const pathOf = (page: Page) => new URL(page.url()).pathname;
+
+test.describe("Header and menu", () => {
+  const crashes: Error[] = [];
   test.beforeEach(async ({ page }) => {
+    crashes.length = 0;
+    page.on("pageerror", (error) => crashes.push(error));
     await setupApiMocks(page);
   });
+  test.afterEach(() => expect(crashes).toEqual([]));
 
-  test("loads the databases overview page successfully", async ({ page }) => {
-    await page.goto("/");
-    // Expect the page to render database title or cards
+  test("pages outside a database have no database menu", async ({ page }) => {
+    await page.goto("/settings/team");
     await expect(page).toHaveTitle(/PG Vitals/i);
-    await expect(page.locator("body")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Switch database, current: All databases" })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Database" })).toHaveCount(0);
   });
 
-  test("navigates into database sub-pages via DatabaseNav tabs", async ({ page }) => {
-    await page.goto(`/databases/${MOCK_DB_ID}`);
+  test("every database page is reachable from the menu", async ({ page }) => {
+    await page.goto(home);
+    const menu = page.getByRole("navigation", { name: "Database", exact: true });
 
-    // Verify database navigation tab bar is present
-    const nav = page.locator("nav.db-nav");
-    await expect(nav).toBeVisible();
+    for (const [group, pages] of Object.entries(GROUPS)) {
+      await menu.getByRole("link", { name: group, exact: true }).click();
+      const row = page.getByRole("navigation", { name: `${group} pages` });
+      if (pages.length === 1) {
+        await expect.poll(() => pathOf(page)).toBe(home);
+        await expect(row).toHaveCount(0);
+        continue;
+      }
+      await expect(row.getByRole("link")).toHaveText(pages);
+      for (const name of pages) {
+        await row.getByRole("link", { name, exact: true }).click();
+        await expect.poll(() => pathOf(page)).toBe(`${home}/${name.toLowerCase()}`);
+        await expect(row.getByRole("link", { name, exact: true })).toHaveAttribute("aria-current", "page");
+        await expect(menu.locator("[aria-current]")).toHaveText(group);
+      }
+    }
+  });
 
-    // Verify all primary tabs exist
-    const tabs = ["Overview", "Hints", "Queries", "Indexes", "Health", "Alerts", "Logs", "Plans", "Schema", "Pooler", "Config"];
-    for (const tabName of tabs) {
-      await expect(nav.getByText(tabName, { exact: false })).toBeVisible();
+  test("switching database keeps the page", async ({ page }) => {
+    await page.goto(`${home}/config`);
+    await page.getByRole("button", { name: "Switch database, current: production-primary" }).click();
+    await page.getByRole("link", { name: "staging-replica" }).click();
+    await expect.poll(() => pathOf(page)).toBe(`/databases/${OTHER_DB_ID}/config`);
+    await expect(page.getByRole("button", { name: "Switch database, current: staging-replica" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Add database" })).toHaveCount(0);
+  });
+
+  test("the account menu leads to billing, team, docs and the website", async ({ page }) => {
+    await page.goto(home);
+    const button = page.getByRole("button", { name: "Account and settings" });
+    await button.click();
+    for (const [name, href] of [["Billing", "/settings/billing"], ["Team", "/settings/team"], ["Docs", "/docs"], ["Website", "/landing"]]) {
+      await expect(page.getByRole("link", { name, exact: true })).toHaveAttribute("href", href);
+    }
+    await page.getByRole("link", { name: "Team", exact: true }).click();
+    await expect.poll(() => pathOf(page)).toBe("/settings/team");
+  });
+
+  test("menus work by keyboard", async ({ page }) => {
+    await page.goto(home);
+    const switcher = page.getByRole("button", { name: /^Switch database/ });
+    const all = page.getByRole("link", { name: "All databases", exact: true });
+
+    await switcher.focus();
+    await page.keyboard.press("Enter");
+    await expect(switcher).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("Tab");
+    await expect(all).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(all).toHaveCount(0);
+    await expect(switcher).toBeFocused();
+
+    // Leaving the menu closes it
+    await page.keyboard.press("Enter");
+    await expect(all).toBeVisible();
+    await page.keyboard.press("Shift+Tab");
+    await expect(all).toHaveCount(0);
+
+    await switcher.click();
+    await expect(all).toBeVisible();
+    await page.mouse.click(700, 600);
+    await expect(all).toHaveCount(0);
+  });
+
+  test("nothing scrolls the page sideways on a phone", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    for (const path of [home, `${home}/schema`, "/settings/billing", "/design"]) {
+      await page.goto(path);
+      await expect(page.getByRole("button", { name: "Account and settings" })).toBeVisible();
+      expect(await overflow(), path).toBeLessThanOrEqual(0);
     }
 
-    // Click on 'Queries' tab
-    await nav.getByText("Queries").click();
-    await expect(page).toHaveURL(new RegExp(`/databases/${MOCK_DB_ID}/queries`));
-
-    // Click on the new 'Config' tab
-    await nav.getByText("Config").click();
-    await expect(page).toHaveURL(new RegExp(`/databases/${MOCK_DB_ID}/config`));
-    await expect(page.getByText("PostgreSQL Configuration Advisor")).toBeVisible();
+    // The current group is in view, and both menus fit
+    await page.goto(`${home}/schema`);
+    await expect(page.getByRole("link", { name: "Events", exact: true })).toBeInViewport({ ratio: 1 });
+    for (const name of [/^Switch database/, "Account and settings"]) {
+      await page.getByRole("button", { name }).click();
+      const last = page.locator("header [aria-expanded=true] + div");
+      await expect(last).toBeInViewport({ ratio: 1 });
+      await page.keyboard.press("Escape");
+    }
   });
 });

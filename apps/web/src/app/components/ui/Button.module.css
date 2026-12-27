@@ -1,0 +1,46 @@
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid;
+  border-radius: 5px;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.primary {
+  background: var(--c-button);
+  border-color: var(--c-button);
+  color: var(--c-button-text);
+}
+
+.secondary {
+  background: var(--c-panel);
+  border-color: var(--c-control);
+  color: var(--c-text);
+}
+
+.button:hover:not(:disabled) {
+  filter: brightness(0.95);
+}
+
+.button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.button:focus-visible {
+  outline: 2px solid var(--c-focus);
+  outline-offset: 2px;
+}
+
+/* Fingers need more room than a mouse */
+@media (pointer: coarse) {
+  .button {
+    min-height: 40px;
+  }
+}

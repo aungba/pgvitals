@@ -1416,7 +1416,7 @@ export default function QueriesPage() {
                       style={{
                         width: "100%",
                         fontSize: "0.85rem",
-                        backgroundColor: "var(--brand)",
+                        backgroundColor: "var(--c-button)",
                         color: "#fff",
                         border: "none",
                         borderRadius: "var(--radius-sm)",

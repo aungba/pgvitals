@@ -1041,7 +1041,7 @@ function RecommendationCard({
                   disabled={!simQuery.trim() || simulating}
                   style={{
                     padding: "8px 16px",
-                    background: simQuery.trim() && !simulating ? "var(--brand)" : "var(--surface)",
+                    background: simQuery.trim() && !simulating ? "var(--c-button)" : "var(--surface)",
                     color: simQuery.trim() && !simulating ? "#fff" : "var(--text-muted)",
                     border: "none",
                     borderRadius: "var(--radius-sm)",

@@ -1,6 +1,30 @@
 import type { Page } from "@playwright/test";
 
 export const MOCK_DB_ID = "00000000-0000-0000-0000-000000000001";
+export const OTHER_DB_ID = "00000000-0000-0000-0000-000000000002";
+
+/** What the API sends for a database it has just started to watch, by the end of the address. */
+const EMPTY_RESPONSES: Record<string, unknown> = {
+  "/index-recommendations": { recommendations: [] },
+  "/vacuum-stats": { tables: [], capturedAt: null },
+  "/health": { current: null, history: [] },
+  "/cache-hit": { tables: [], capturedAt: null },
+  "/disk-growth": { tables: [], history: [], capturedAt: null },
+  "/xid-per-table": { freezeMaxAge: 200_000_000, tables: [] },
+  "/replication": { replicas: [], capturedAt: null },
+  "/replication/history": { history: [] },
+  "/replication/slots": { slots: [], capturedAt: null },
+  "/log-insights": { insights: [] },
+  "/error-stats": { stats: [] },
+  "/queries/plan-tracked": { queryids: [] },
+  "/pooler": { pools: [] },
+  "/pooler/history": { history: [] },
+  "/alerts": { alerts: [] },
+  "/alert-rules": { rules: [], defaults: [], channels: {}, channelsDiffer: false },
+  "/api/org": { org: { id: "org-1", name: "Mock Org", planTier: "pro", createdAt: "2026-01-01T00:00:00Z" } },
+  "/api/org/members": { members: [] },
+  "/api/invitations": { invitations: [] },
+};
 
 export async function setupApiMocks(page: Page) {
   page.on("console", (msg) => console.log("BROWSER CONSOLE:", msg.text()));
@@ -25,6 +49,15 @@ export async function setupApiMocks(page: Page) {
               name: "production-primary",
               connectionString: "postgresql://***:***@localhost:5432/production",
               environment: "production",
+              isActive: true,
+              createdAt: "2026-01-01T00:00:00Z",
+              updatedAt: "2026-01-01T00:00:00Z",
+            },
+            {
+              id: OTHER_DB_ID,
+              name: "staging-replica",
+              connectionString: "postgresql://***:***@localhost:5432/staging",
+              environment: "staging",
               isActive: true,
               createdAt: "2026-01-01T00:00:00Z",
               updatedAt: "2026-01-01T00:00:00Z",
@@ -387,11 +420,11 @@ export async function setupApiMocks(page: Page) {
       });
     }
 
-    // Default fallback
+    const [, empty] = Object.entries(EMPTY_RESPONSES).find(([end]) => path.endsWith(end)) ?? [];
     return route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({}),
+      body: JSON.stringify(empty ?? {}),
     });
   });
 }

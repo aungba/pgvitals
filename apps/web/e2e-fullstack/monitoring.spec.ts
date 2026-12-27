@@ -17,6 +17,10 @@ test.describe("Monitoring a real database", () => {
     await page.waitForURL("/");
     await expect(page.locator(".db-card", { hasText: "orders-db" })).toBeVisible();
 
+    // The header lists it too
+    await page.getByRole("button", { name: "Switch database, current: All databases" }).click();
+    await expect(page.getByRole("banner").getByRole("link", { name: "orders-db" })).toBeVisible();
+
     const [{ id }] = await stack.listDatabases();
     await expect(async () => {
       // Again on each try: only what runs between two checks counts. The page lists the top 50

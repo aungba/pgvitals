@@ -62,11 +62,11 @@ function getNodeStyle(nodeType: string): { border: string; bg: string; icon: str
   if (t.includes("sort"))
     return { border: "#a855f7", bg: "rgba(168, 85, 247, 0.08)", icon: "↕️" };
   if (t.includes("hash"))
-    return { border: "#6366f1", bg: "rgba(99, 102, 241, 0.08)", icon: "#" };
+    return { border: "var(--c-link)", bg: "color-mix(in srgb, var(--c-link) 8%, transparent)", icon: "#" };
   if (t.includes("aggregate") || t.includes("group"))
     return { border: "#06b6d4", bg: "rgba(6, 182, 212, 0.08)", icon: "∑" };
   if (t.includes("materialize"))
-    return { border: "#8b5cf6", bg: "rgba(139, 92, 246, 0.08)", icon: "📦" };
+    return { border: "var(--c-link)", bg: "color-mix(in srgb, var(--c-link) 8%, transparent)", icon: "📦" };
   if (t.includes("limit"))
     return { border: "#64748b", bg: "rgba(100, 116, 139, 0.08)", icon: "✂️" };
   return { border: "var(--border, #334155)", bg: "var(--surface-alt, #1e293b)", icon: "○" };
@@ -243,7 +243,7 @@ export function PlanDiffVisualizer({
               onClick={() => setDiffLayout("side-by-side")}
               style={{
                 padding: "3px 8px", fontSize: "0.7rem", fontWeight: 600,
-                background: diffLayout === "side-by-side" ? "var(--brand)" : "var(--surface)",
+                background: diffLayout === "side-by-side" ? "var(--c-button)" : "var(--surface)",
                 color: diffLayout === "side-by-side" ? "#fff" : "var(--text-secondary)",
                 borderRight: "1px solid var(--border)", cursor: "pointer",
               }}
@@ -255,7 +255,7 @@ export function PlanDiffVisualizer({
               onClick={() => setDiffLayout("stacked")}
               style={{
                 padding: "3px 8px", fontSize: "0.7rem", fontWeight: 600,
-                background: diffLayout === "stacked" ? "var(--brand)" : "var(--surface)",
+                background: diffLayout === "stacked" ? "var(--c-button)" : "var(--surface)",
                 color: diffLayout === "stacked" ? "#fff" : "var(--text-secondary)",
                 cursor: "pointer",
               }}

@@ -1,9 +1,25 @@
 import type { Metadata } from "next";
 import { ClerkProvider } from "@clerk/nextjs";
+import localFont from "next/font/local";
+import "./styles/tokens.css";
 import "./globals.css";
 import AppShell from "./components/AppShell";
 import AuthTokenProvider from "./components/AuthTokenProvider";
 import QueryProvider from "./components/QueryProvider";
+import { THEME_SCRIPT } from "./lib/themeScript";
+
+const hanken = localFont({
+  src: "./fonts/HankenGrotesk.woff2",
+  weight: "400 700",
+  variable: "--font-hanken",
+});
+const plexMono = localFont({
+  src: [
+    { path: "./fonts/IBMPlexMono-Regular.woff2", weight: "400" },
+    { path: "./fonts/IBMPlexMono-Medium.woff2", weight: "500" },
+  ],
+  variable: "--font-plex-mono",
+});
 
 export const metadata: Metadata = {
   title: "PG Vitals — PostgreSQL Monitoring & Diagnostics",
@@ -25,24 +41,9 @@ export default function RootLayout({
 }) {
   return (
     <ClerkProvider>
-      <html lang="en" suppressHydrationWarning>
+      <html lang="en" className={`${hanken.variable} ${plexMono.variable}`} suppressHydrationWarning>
         <head>
-          <link rel="preconnect" href="https://fonts.googleapis.com" />
-          <link
-            rel="preconnect"
-            href="https://fonts.gstatic.com"
-            crossOrigin="anonymous"
-          />
-          <link
-            href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap"
-            rel="stylesheet"
-          />
-          {/* Prevent FOUC — apply stored theme/sidebar state and suppress transitions before first paint */}
-          <script
-            dangerouslySetInnerHTML={{
-              __html: `(function(){var d=document.documentElement;d.setAttribute('data-no-transition','');try{var t=localStorage.getItem('pgvitals-theme');if(t==='light'||t==='dark')d.setAttribute('data-theme',t);var s=localStorage.getItem('pgvitals-sidebar-collapsed');if(s==='true')d.setAttribute('data-sidebar','collapsed')}catch(e){}})();`,
-            }}
-          />
+          <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
         </head>
         <body>
           <AuthTokenProvider>

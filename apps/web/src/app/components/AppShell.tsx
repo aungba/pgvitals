@@ -3,7 +3,8 @@
 import React from "react";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@clerk/nextjs";
-import Sidebar from "./Sidebar";
+import Header from "./shell/Header";
+import SectionNav from "./shell/SectionNav";
 import ScrollToTop from "./ScrollToTop";
 import InvitationBanner from "./InvitationBanner";
 
@@ -15,33 +16,36 @@ interface AppShellProps {
 
 export default function AppShell({ children }: AppShellProps) {
   const pathname = usePathname();
-  const { isSignedIn } = useAuth();
+  const { isLoaded, isSignedIn } = useAuth();
 
-  // Public/marketing or standalone routes that should not display the dashboard sidebar
+  // Public/marketing or standalone routes that have their own header
   const isStandaloneRoute =
     pathname === "/landing" ||
     pathname?.startsWith("/quickstart") ||
     pathname?.startsWith("/faq") ||
+    pathname?.startsWith("/pricing") ||
     pathname?.startsWith("/docs") ||
     pathname?.startsWith("/privacy") ||
     pathname?.startsWith("/terms") ||
     pathname?.startsWith("/security") ||
     pathname?.startsWith("/sign-in") ||
     pathname?.startsWith("/sign-up") ||
-    (pathname === "/" && clerkEnabled && !isSignedIn);
+    // The same condition as in page.tsx, which shows the landing page then
+    (pathname === "/" && clerkEnabled && isLoaded && !isSignedIn);
 
   if (isStandaloneRoute) {
     return <>{children}</>;
   }
 
   return (
-    <div className="app-layout">
-      <Sidebar />
+    <>
+      <Header />
+      <SectionNav />
       <main className="main-content">
         <InvitationBanner />
         {children}
         <ScrollToTop />
       </main>
-    </div>
+    </>
   );
 }

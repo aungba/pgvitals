@@ -193,8 +193,8 @@ CREATE EXTENSION IF NOT EXISTS pg_stat_statements;`;
             textAlign: "center",
             padding: "48px 24px",
             borderRadius: 16,
-            background: "linear-gradient(135deg, rgba(99, 102, 241, 0.08) 0%, rgba(139, 92, 246, 0.08) 100%)",
-            border: "1px solid rgba(99, 102, 241, 0.25)",
+            background: "linear-gradient(135deg, color-mix(in srgb, var(--c-link) 8%, transparent) 0%, color-mix(in srgb, var(--c-link) 8%, transparent) 100%)",
+            border: "1px solid color-mix(in srgb, var(--c-link) 25%, transparent)",
           }}
         >
           <h3 style={{ fontSize: "1.7rem", fontWeight: 700, marginBottom: 10 }}>Ready to Eliminate Database Blindspots?</h3>

@@ -122,7 +122,7 @@ export default function AiQueryModal({
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
-            background: "linear-gradient(135deg, rgba(99, 102, 241, 0.08), rgba(139, 92, 246, 0.04))",
+            background: "linear-gradient(135deg, color-mix(in srgb, var(--c-link) 8%, transparent), color-mix(in srgb, var(--c-link) 4%, transparent))",
           }}
         >
           <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
@@ -513,7 +513,7 @@ export default function AiQueryModal({
                       style={{
                         padding: "6px 14px",
                         borderRadius: "8px",
-                        backgroundColor: "var(--brand)",
+                        backgroundColor: "var(--c-button)",
                         color: "#fff",
                         border: "none",
                         fontSize: "12px",

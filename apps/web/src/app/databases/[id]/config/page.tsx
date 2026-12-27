@@ -126,7 +126,7 @@ export default function GucAdvisorPage() {
             style={{
               padding: "10px 16px",
               borderRadius: "8px",
-              backgroundColor: "var(--brand)",
+              backgroundColor: "var(--c-button)",
               color: "#fff",
               border: "none",
               fontSize: "13px",
@@ -545,7 +545,7 @@ export default function GucAdvisorPage() {
                 fontSize: "12px",
                 fontWeight: 600,
                 cursor: "pointer",
-                backgroundColor: activeCategory === c.id ? "var(--brand)" : "var(--surface)",
+                backgroundColor: activeCategory === c.id ? "var(--c-button)" : "var(--surface)",
                 color: activeCategory === c.id ? "#fff" : "var(--text-secondary)",
               }}
             >

@@ -1,0 +1,28 @@
+.tag {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.good {
+  background: var(--c-selected);
+  color: var(--c-link);
+}
+
+.warning {
+  background: var(--c-warning-bg);
+  color: var(--c-warning-text);
+}
+
+.critical {
+  background: var(--c-critical);
+  color: var(--c-critical-on);
+}
+
+.neutral {
+  background: var(--c-track);
+  color: var(--c-text);
+}
