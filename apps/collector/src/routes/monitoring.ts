@@ -8,8 +8,14 @@ import {
   dbHealthSnapshots,
   metricRollups,
 } from "@pgvitals/db";
-import { eq, desc, and, gte, lte, gt, sql } from "drizzle-orm";
+import { eq, desc, and, gte, lte, sql } from "drizzle-orm";
+import { trends } from "../collector/trends.js";
+import { parsePeriod, type PeriodQuerystring } from "../lib/period.js";
+import { problemsAt } from "../lib/problems.js";
+import { latestSnapshot, snapshotAt } from "../lib/snapshot-at.js";
 import { authMiddleware } from "../middleware/auth.js";
+import { getLimits } from "../middleware/plan-limits.js";
+import { isStale, usedPercent } from "./summary.js";
 import { sessionBroadcaster } from "../lib/session-broadcaster.js";
 
 /**
@@ -27,126 +33,76 @@ async function verifyDbOwnership(
   return mdb ?? null;
 }
 
+/** Connections to the whole server. Older snapshots only have this database's. */
+const serverCount = sql<number>`COALESCE(${snapshots.serverConnectionCount}, ${snapshots.connectionCount})`;
+
 export default async function monitoringRoutes(app: FastifyInstance): Promise<void> {
   /**
-   * GET /api/databases/:id/overview — Latest snapshot with computed utilization %.
+   * GET /api/databases/:id/overview — Connections, health and problems.
+   * Now, or at the moment `at` (ISO date). `snapshot` is null when nothing was collected then.
    */
-  app.get<{ Params: { id: string } }>(
+  app.get<{ Params: { id: string }; Querystring: { at?: string } }>(
     "/api/databases/:id/overview",
     { preHandler: [authMiddleware] },
     async (request, reply) => {
       try {
         const { id } = request.params;
+        const at = request.query.at === undefined ? undefined : new Date(request.query.at);
+        if (at && Number.isNaN(at.getTime())) return reply.status(400).send({ error: "at must be a date" });
 
-        // Verify database exists and belongs to this org
         const mdb = await verifyDbOwnership(id, request.auth.orgId);
         if (!mdb) {
           return reply.status(404).send({ error: "Database not found" });
         }
 
-        // Get the latest snapshot
-        const [latestSnapshot] = await db
-          .select({
-            id: snapshots.id,
-            timestamp: snapshots.timestamp,
-            connectionCount: snapshots.connectionCount,
-            activeCount: snapshots.activeCount,
-            idleCount: snapshots.idleCount,
-            idleInTxnCount: snapshots.idleInTxnCount,
-            idleInTxnAbortedCount: snapshots.idleInTxnAbortedCount,
-            maxConnections: snapshots.maxConnections,
-            serverConnectionCount: snapshots.serverConnectionCount,
-          })
-          .from(snapshots)
-          .where(eq(snapshots.monitoredDbId, id))
-          .orderBy(desc(snapshots.timestamp))
-          .limit(1);
-
-        // Get the latest health snapshot
-        let latestHealth: {
-          cacheHitRatio: number | null;
-          dbSizeBytes: number | null;
-          tempFileBytes: number | null;
-          numBackends: number | null;
-          xactCommit: number | null;
-          xactRollback: number | null;
-          deadlocksCount: number | null;
-          capturedAt: Date;
-        } | null = null;
-
-        try {
-          const [foundHealth] = await db
+        const h = dbHealthSnapshots;
+        const [snapshot, [health]] = await Promise.all([
+          at ? snapshotAt(id, at) : latestSnapshot(id),
+          db
             .select({
-              cacheHitRatio: dbHealthSnapshots.cacheHitRatio,
-              dbSizeBytes: dbHealthSnapshots.dbSizeBytes,
-              tempFileBytes: dbHealthSnapshots.tempFileBytes,
-              numBackends: dbHealthSnapshots.numBackends,
-              xactCommit: dbHealthSnapshots.xactCommit,
-              xactRollback: dbHealthSnapshots.xactRollback,
-              deadlocksCount: dbHealthSnapshots.deadlocksCount,
-              capturedAt: dbHealthSnapshots.capturedAt,
+              cacheHitRatio: h.cacheHitRatio,
+              dbSizeBytes: h.dbSizeBytes,
+              tempFileBytes: h.tempFileBytes,
+              numBackends: h.numBackends,
+              xactCommit: h.xactCommit,
+              xactRollback: h.xactRollback,
+              deadlocksCount: h.deadlocksCount,
+              capturedAt: h.capturedAt,
             })
-            .from(dbHealthSnapshots)
-            .where(eq(dbHealthSnapshots.monitoredDbId, id))
-            .orderBy(desc(dbHealthSnapshots.capturedAt))
-            .limit(1);
-
-          if (foundHealth) {
-            latestHealth = foundHealth;
-          }
-        } catch (healthErr) {
-          request.log.warn({ err: healthErr }, "Failed to fetch db health snapshot for overview");
-        }
-
-        const healthData = latestHealth
-          ? {
-              cacheHitRatio: latestHealth.cacheHitRatio,
-              dbSizeBytes: latestHealth.dbSizeBytes,
-              tempFileBytes: latestHealth.tempFileBytes,
-              numBackends: latestHealth.numBackends,
-              xactCommit: latestHealth.xactCommit,
-              xactRollback: latestHealth.xactRollback,
-              deadlocksCount: latestHealth.deadlocksCount,
-              capturedAt: latestHealth.capturedAt,
-            }
-          : null;
-
-        if (!latestSnapshot) {
-          return reply.send({
-            database: mdb,
-            snapshot: null,
-            utilization: null,
-            health: healthData,
-          });
-        }
-
-        // max_connections covers the whole server. Older snapshots only have this database's count.
-        const usedConnections = latestSnapshot.serverConnectionCount ?? latestSnapshot.connectionCount;
-        const utilizationPercent =
-          latestSnapshot.maxConnections > 0
-            ? Math.round(
-                (usedConnections / latestSnapshot.maxConnections) * 100
+            .from(h)
+            .where(
+              and(
+                eq(h.monitoredDbId, id),
+                // Collected every 5 minutes; much older ones don't describe this moment
+                at && and(lte(h.capturedAt, at), gte(h.capturedAt, new Date(at.getTime() - 60 * 60_000)))
               )
-            : 0;
+            )
+            .orderBy(desc(h.capturedAt))
+            .limit(1),
+        ]);
 
+        const stale = !at && snapshot !== null && isStale(snapshot.timestamp);
         return reply.send({
           database: mdb,
-          snapshot: {
-            id: latestSnapshot.id,
-            timestamp: latestSnapshot.timestamp,
-            connectionCount: latestSnapshot.connectionCount,
-            activeCount: latestSnapshot.activeCount,
-            idleCount: latestSnapshot.idleCount,
-            idleInTxnCount: latestSnapshot.idleInTxnCount,
-            idleInTxnAbortedCount: latestSnapshot.idleInTxnAbortedCount,
-            maxConnections: latestSnapshot.maxConnections,
+          snapshot: snapshot && {
+            id: snapshot.id,
+            timestamp: snapshot.timestamp,
+            connectionCount: snapshot.connectionCount,
+            activeCount: snapshot.activeCount,
+            idleCount: snapshot.idleCount,
+            idleInTxnCount: snapshot.idleInTxnCount,
+            idleInTxnAbortedCount: snapshot.idleInTxnAbortedCount,
+            maxConnections: snapshot.maxConnections,
           },
-          utilization: {
-            percent: utilizationPercent,
-            connectionCount: usedConnections,
-            maxConnections: latestSnapshot.maxConnections,
+          // max_connections covers the whole server. Older snapshots only have this database's count.
+          utilization: snapshot && {
+            percent: usedPercent(snapshot),
+            connectionCount: snapshot.serverConnectionCount ?? snapshot.connectionCount,
+            maxConnections: snapshot.maxConnections,
           },
-          health: healthData,
+          stale,
+          health: health ?? null,
+          problems: await problemsAt(id, stale ? null : snapshot, at),
         });
       } catch (err) {
         request.log.error({ err }, "Failed to get overview");
@@ -156,8 +112,33 @@ export default async function monitoringRoutes(app: FastifyInstance): Promise<vo
   );
 
   /**
-   * GET /api/databases/:id/sessions — Latest or historical sessions with blocking info.
-   * Query params: timestamp (ISO) or snapshotId for historical replay.
+   * GET /api/databases/:id/trends — Cache hit, commits, size and replica lag over a period.
+   * Query params: from (ISO), to (ISO, default now).
+   */
+  app.get<{ Params: { id: string }; Querystring: PeriodQuerystring }>(
+    "/api/databases/:id/trends",
+    { preHandler: [authMiddleware] },
+    async (request, reply) => {
+      try {
+        const { id } = request.params;
+        if (!await verifyDbOwnership(id, request.auth.orgId)) {
+          return reply.status(404).send({ error: "Database not found" });
+        }
+        const { planTier, isTrialActive } = request.auth;
+        const period = parsePeriod(request.query, getLimits(planTier, isTrialActive).retentionDays);
+        if ("error" in period) return reply.status(400).send(period);
+        return reply.send(await trends(id, period.from, period.to));
+      } catch (err) {
+        request.log.error({ err }, "Failed to get trends");
+        return reply.status(500).send({ error: "Failed to get trends" });
+      }
+    }
+  );
+
+  /**
+   * GET /api/databases/:id/sessions — Sessions with blocking info: the latest, those of one
+   * snapshot (`snapshotId`), or those nearest to a moment (`timestamp`). `snapshotId` is null
+   * in the answer when nothing was collected then.
    */
   app.get<{
     Params: { id: string };
@@ -168,135 +149,46 @@ export default async function monitoringRoutes(app: FastifyInstance): Promise<vo
     async (request, reply) => {
       try {
         const { id } = request.params;
-        const { timestamp: requestedTimestamp, snapshotId: requestedSnapshotId } = request.query;
+        const { timestamp, snapshotId } = request.query;
+        const at = timestamp === undefined ? undefined : new Date(timestamp);
+        if (at && Number.isNaN(at.getTime())) return reply.status(400).send({ error: "timestamp must be a date" });
 
-        // Verify database belongs to this org
         if (!await verifyDbOwnership(id, request.auth.orgId)) {
           return reply.status(404).send({ error: "Database not found" });
         }
 
-        let targetSnapshot: { id: string; timestamp: Date } | undefined;
-
-        if (requestedSnapshotId) {
+        let snapshot: { id: string; timestamp: Date } | null = null;
+        if (snapshotId) {
           const [found] = await db
             .select({ id: snapshots.id, timestamp: snapshots.timestamp })
             .from(snapshots)
-            .where(and(eq(snapshots.monitoredDbId, id), eq(snapshots.id, requestedSnapshotId)))
+            .where(and(eq(snapshots.monitoredDbId, id), eq(snapshots.id, snapshotId)))
             .limit(1);
-          targetSnapshot = found;
+          snapshot = found ?? null;
         }
-
-        // If no snapshot found by ID and a timestamp was requested, or if only timestamp was requested
-        if (!targetSnapshot && requestedTimestamp) {
-          const targetDate = new Date(requestedTimestamp);
-          const windowMs = 15 * 60 * 1000;
-          const minDate = new Date(targetDate.getTime() - windowMs);
-          const maxDate = new Date(targetDate.getTime() + windowMs);
-
-          // 1. Search candidate snapshots within a ±15 minute window using index
-          const windowCandidates = await db
-            .select({ id: snapshots.id, timestamp: snapshots.timestamp })
-            .from(snapshots)
-            .where(
-              and(
-                eq(snapshots.monitoredDbId, id),
-                gte(snapshots.timestamp, minDate),
-                lte(snapshots.timestamp, maxDate)
-              )
-            );
-
-          if (windowCandidates.length > 0) {
-            const targetMs = targetDate.getTime();
-            windowCandidates.sort((a, b) => {
-              const aMs = new Date(a.timestamp).getTime();
-              const bMs = new Date(b.timestamp).getTime();
-              const aForward = aMs >= targetMs ? 0 : 1;
-              const bForward = bMs >= targetMs ? 0 : 1;
-              if (aForward !== bForward) return aForward - bForward;
-              return Math.abs(aMs - targetMs) - Math.abs(bMs - targetMs);
-            });
-            targetSnapshot = windowCandidates[0];
-          }
-
-          // 2. Fallback to closest snapshot across all time for this DB if outside window
-          if (!targetSnapshot) {
-            const [nearestGlobal] = await db
-              .select({ id: snapshots.id, timestamp: snapshots.timestamp })
-              .from(snapshots)
-              .where(eq(snapshots.monitoredDbId, id))
-              .orderBy(desc(snapshots.timestamp))
-              .limit(1);
-            targetSnapshot = nearestGlobal;
-          }
-        } else if (!targetSnapshot && !requestedSnapshotId && !requestedTimestamp) {
-          // Live mode: Get the latest snapshot for this database
-          const [latestSnapshot] = await db
-            .select({ id: snapshots.id, timestamp: snapshots.timestamp })
-            .from(snapshots)
-            .where(eq(snapshots.monitoredDbId, id))
-            .orderBy(desc(snapshots.timestamp))
-            .limit(1);
-          targetSnapshot = latestSnapshot;
-        }
-
-        if (!targetSnapshot) {
+        if (!snapshot && at) snapshot = await snapshotAt(id, at);
+        if (!snapshot && !snapshotId && !at) snapshot = await latestSnapshot(id);
+        if (!snapshot) {
           return reply.send({ snapshotId: null, snapshotTimestamp: null, sessions: [] });
         }
 
-        // Fetch sessions for this snapshot
-        let sessions = await db
+        const sessions = await db
           .select()
           .from(sessionsSnapshot)
-          .where(eq(sessionsSnapshot.snapshotId, targetSnapshot.id))
+          .where(
+            and(
+              eq(sessionsSnapshot.monitoredDbId, id),
+              eq(sessionsSnapshot.snapshotId, snapshot.id),
+              // Both are written with the same time. It lets the index find them.
+              gte(sessionsSnapshot.timestamp, new Date(snapshot.timestamp.getTime() - 1000)),
+              lte(sessionsSnapshot.timestamp, new Date(snapshot.timestamp.getTime() + 1000))
+            )
+          )
           .orderBy(desc(sessionsSnapshot.stateDurationSeconds));
 
-        // For historical replay requests only: if targetSnapshot has 0 sessions recorded,
-        // check if an adjacent snapshot within the 15-minute window has sessions recorded
-        if (sessions.length === 0 && (requestedTimestamp || requestedSnapshotId)) {
-          const refDate = new Date(targetSnapshot.timestamp);
-          const nearbyRows = await db
-            .select({
-              id: snapshots.id,
-              timestamp: snapshots.timestamp,
-            })
-            .from(snapshots)
-            .where(
-              and(
-                eq(snapshots.monitoredDbId, id),
-                gte(snapshots.timestamp, new Date(refDate.getTime() - 15 * 60 * 1000)),
-                lte(snapshots.timestamp, new Date(refDate.getTime() + 15 * 60 * 1000)),
-                gt(snapshots.connectionCount, 0)
-              )
-            );
-
-          if (nearbyRows.length > 0) {
-            const targetMs = refDate.getTime();
-            nearbyRows.sort((a, b) => {
-              const aMs = new Date(a.timestamp).getTime();
-              const bMs = new Date(b.timestamp).getTime();
-              return Math.abs(aMs - targetMs) - Math.abs(bMs - targetMs);
-            });
-
-            const fallbackSnap = nearbyRows[0];
-            const fallbackSessions = await db
-              .select()
-              .from(sessionsSnapshot)
-              .where(eq(sessionsSnapshot.snapshotId, fallbackSnap.id))
-              .orderBy(desc(sessionsSnapshot.stateDurationSeconds));
-
-            if (fallbackSessions.length > 0) {
-              sessions = fallbackSessions;
-              targetSnapshot = {
-                id: fallbackSnap.id,
-                timestamp: new Date(fallbackSnap.timestamp),
-              };
-            }
-          }
-        }
-
         return reply.send({
-          snapshotId: targetSnapshot.id,
-          snapshotTimestamp: targetSnapshot.timestamp,
+          snapshotId: snapshot.id,
+          snapshotTimestamp: snapshot.timestamp,
           sessions: sessions.map((s) => ({
             pid: s.pid,
             usename: s.usename,
@@ -320,6 +212,8 @@ export default async function monitoringRoutes(app: FastifyInstance): Promise<vo
 
   /**
    * GET /api/databases/:id/snapshots — Time-series snapshots.
+   * serverConnectionCount covers every database on the server; peakConnectionCount is its highest
+   * value in each step.
    * Query params: from (ISO), to (ISO), limit (default 200), timeframe ('15m' | '1h' | '6h' | '24h' | '7d' | 'all').
    */
   app.get<{
@@ -373,8 +267,10 @@ export default async function monitoringRoutes(app: FastifyInstance): Promise<vo
         // For longer time ranges (> 1 hour or 'all'), bucket snapshots to prevent browser lag and cover the full range
         if (isMultiHour) {
           let intervalStr = "1 minute"; // 6h -> ~360 buckets
-          if (durationMs > 7 * 24 * 60 * 60 * 1000 || timeframe === "all") {
-            intervalStr = "2 hours";
+          if (durationMs > 45 * 24 * 60 * 60 * 1000 || timeframe === "all") {
+            intervalStr = "6 hours"; // 90d -> ~360 buckets
+          } else if (durationMs > 7 * 24 * 60 * 60 * 1000) {
+            intervalStr = "2 hours"; // 30d -> ~360 buckets
           } else if (durationMs > 24 * 60 * 60 * 1000) {
             intervalStr = "30 minutes"; // 7d -> ~336 buckets
           } else if (durationMs > 6 * 60 * 60 * 1000) {
@@ -392,7 +288,9 @@ export default async function monitoringRoutes(app: FastifyInstance): Promise<vo
                 ROUND(AVG(${snapshots.idleCount}))::int AS "idleCount",
                 ROUND(AVG(${snapshots.idleInTxnCount}))::int AS "idleInTxnCount",
                 ROUND(AVG(${snapshots.idleInTxnAbortedCount}))::int AS "idleInTxnAbortedCount",
-                MAX(${snapshots.maxConnections})::int AS "maxConnections"
+                MAX(${snapshots.maxConnections})::int AS "maxConnections",
+                ROUND(AVG(${serverCount}))::int AS "serverConnectionCount",
+                MAX(${serverCount})::int AS "peakConnectionCount"
               FROM ${snapshots}
               WHERE ${snapshots.monitoredDbId} = ${id}
                 ${startDate ? sql`AND ${snapshots.timestamp} >= ${startDate.toISOString()}::timestamptz` : sql``}
@@ -411,6 +309,8 @@ export default async function monitoringRoutes(app: FastifyInstance): Promise<vo
               idleInTxnCount: number;
               idleInTxnAbortedCount: number;
               maxConnections: number;
+              serverConnectionCount: number;
+              peakConnectionCount: number;
             }>(bucketQuery);
 
             const bucketList = (bucketRows as unknown as Array<{
@@ -422,6 +322,8 @@ export default async function monitoringRoutes(app: FastifyInstance): Promise<vo
               idleInTxnCount: number;
               idleInTxnAbortedCount: number;
               maxConnections: number;
+              serverConnectionCount: number;
+              peakConnectionCount: number;
             }>) ?? [];
 
             if (bucketList.length > 0) {
@@ -434,6 +336,8 @@ export default async function monitoringRoutes(app: FastifyInstance): Promise<vo
                 idleInTxnCount: Number(r.idleInTxnCount ?? 0),
                 idleInTxnAbortedCount: Number(r.idleInTxnAbortedCount ?? 0),
                 maxConnections: Number(r.maxConnections ?? 100),
+                serverConnectionCount: Number(r.serverConnectionCount ?? 0),
+                peakConnectionCount: Number(r.peakConnectionCount ?? 0),
               }));
               return reply.send({ snapshots: formatted });
             }
@@ -463,6 +367,8 @@ export default async function monitoringRoutes(app: FastifyInstance): Promise<vo
             idleInTxnCount: snapshots.idleInTxnCount,
             idleInTxnAbortedCount: snapshots.idleInTxnAbortedCount,
             maxConnections: snapshots.maxConnections,
+            serverConnectionCount: serverCount,
+            peakConnectionCount: serverCount,
           })
           .from(snapshots)
           .where(and(...conditions))

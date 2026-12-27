@@ -229,3 +229,28 @@ export async function querySeries(monitoredDbId: string, queryid: number, from: 
     meanTimeMs: r.calls > 0 ? r.totalTimeMs / r.calls : null,
   }));
 }
+
+const TREND_POINTS = 24;
+/** Queries are checked every 5 minutes, so smaller steps would be empty. */
+const MIN_TREND_STEP_MS = 5 * MINUTE_MS;
+
+/** The average time of several queries over a window, oldest first. Null where a query didn't run. */
+export async function meanTimeTrends(monitoredDbId: string, ids: number[], { from, to }: QueryWindow) {
+  const trends = new Map<number, (number | null)[]>();
+  if (ids.length === 0) return trends;
+  const length = to.getTime() - from.getTime();
+  const count = Math.max(1, Math.min(TREND_POINTS, Math.floor(length / MIN_TREND_STEP_MS)));
+  const slot = sql<number>`LEAST(${count - 1}, FLOOR(EXTRACT(EPOCH FROM ${queryStats.capturedAt} - ${from.toISOString()}::timestamptz) * ${(count * 1000) / length}::float8))::int`;
+
+  const rows = await db
+    .select({ queryid: queryStats.queryid, slot: slot.as("slot"), calls: total(queryStats.periodCalls), timeMs: total(queryStats.periodTimeMs) })
+    .from(queryStats)
+    .where(and(inWindow(monitoredDbId, from, to), inArray(queryStats.queryid, ids)))
+    .groupBy(sql`1`, sql`2`);
+  for (const r of rows) {
+    if (r.calls === 0) continue;
+    if (!trends.has(r.queryid)) trends.set(r.queryid, Array(count).fill(null));
+    trends.get(r.queryid)![r.slot] = r.timeMs / r.calls;
+  }
+  return trends;
+}

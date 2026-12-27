@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import databaseRoutes from "./databases.js";
+import summaryRoutes from "./summary.js";
 import monitoringRoutes from "./monitoring.js";
 import alertRoutes from "./alerts.js";
 import queryRoutes from "./queries.js";
@@ -19,6 +20,7 @@ import gucRoutes from "./guc-advisor.js";
  */
 export default async function routes(app: FastifyInstance): Promise<void> {
   await app.register(databaseRoutes);
+  await app.register(summaryRoutes);
   await app.register(monitoringRoutes);
   await app.register(alertRoutes);
   await app.register(queryRoutes);

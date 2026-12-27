@@ -11,7 +11,8 @@ import { authMiddleware, requireRole } from "../middleware/auth.js";
 import { getLimits, requireFeature } from "../middleware/plan-limits.js";
 import { analyzePlanRegression } from "../collector/plan-regression-collector.js";
 import { optimizeQueryWithAi } from "../collector/ai-query-optimizer.js";
-import { compareWindows, querySeries, queryWindow, type WindowQuery, type WindowSort } from "../collector/query-windows.js";
+import { parsePeriod, type PeriodQuerystring } from "../lib/period.js";
+import { compareWindows, meanTimeTrends, querySeries, queryWindow, type WindowQuery, type WindowSort } from "../collector/query-windows.js";
 
 /* ===================================================================
    Query Performance Routes — Phase 4
@@ -30,23 +31,6 @@ async function verifyDbOwnership(dbId: string, orgId: string): Promise<boolean> 
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-
-interface PeriodQuerystring {
-  from?: string;
-  to?: string;
-}
-
-/** The period asked for, no older than the plan's history. */
-function parsePeriod({ from, to }: PeriodQuerystring, retentionDays: number): { from: Date; to: Date } | { error: string } {
-  const now = Date.now();
-  const start = Date.parse(from!);
-  const end = to ? Math.min(Date.parse(to), now) : now;
-  if (Number.isNaN(start) || Number.isNaN(end)) return { error: "from and to must be dates" };
-  if (start >= end) return { error: "from must be earlier than to, and in the past" };
-  const oldest = now - retentionDays * DAY_MS;
-  if (end <= oldest) return { error: `Your plan keeps ${retentionDays} days of history` };
-  return { from: new Date(Math.max(start, oldest)), to: new Date(end) };
-}
 
 export default async function queryRoutes(app: FastifyInstance): Promise<void> {
   /**
@@ -137,6 +121,7 @@ export default async function queryRoutes(app: FastifyInstance): Promise<void> {
             queryWindow(id, earlier(from), earlier(to)),
           ]);
           const top = await compareWindows(id, current, comparison, { sort: sortBy as WindowSort, limit, offset });
+          const trends = await meanTimeTrends(id, top.map((q) => q.queryid), current);
           const describe = (w: typeof current) => ({
             from: w.from.toISOString(),
             to: w.to.toISOString(),
@@ -144,7 +129,7 @@ export default async function queryRoutes(app: FastifyInstance): Promise<void> {
           });
           const all = [...current.queries.values()];
           return reply.send({
-            queries: top.map(serializeWindowQuery),
+            queries: top.map((q) => ({ ...serializeWindowQuery(q), trend: trends.get(q.queryid) ?? [] })),
             latestCapturedAt: null,
             window: {
               ...describe(current),

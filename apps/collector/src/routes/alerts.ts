@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { db, alerts, alertRules, monitoredDatabases } from "@pgvitals/db";
-import { eq, and, isNull, desc, inArray } from "drizzle-orm";
+import { eq, and, gte, isNotNull, isNull, lte, desc, inArray } from "drizzle-orm";
 import { ALERT_DEFAULTS, createRecommendedRules, databaseChannels, loadRules } from "../alerting/default-rules.js";
 import { sendTestNotification } from "../alerting/notifier.js";
 import { sendTestEmailNotification, type EmailConfig } from "../alerting/email-notifier.js";
@@ -37,9 +37,9 @@ function thresholdError(alertType: string, value: unknown): string | null {
 export default async function alertRoutes(app: FastifyInstance): Promise<void> {
   /**
    * GET /api/databases/:id/alerts — List alerts for a database.
-   * Query: ?status=active|resolved|all (default: all) &limit=50
+   * Query: ?status=active|resolved|all (default: all) &limit=50 &from= &to= (when it fired, ISO dates)
    */
-  app.get<{ Params: { id: string }; Querystring: { status?: string; limit?: string } }>(
+  app.get<{ Params: { id: string }; Querystring: { status?: string; limit?: string; from?: string; to?: string } }>(
     "/api/databases/:id/alerts",
     { preHandler: [authMiddleware] },
     async (request, reply) => {
@@ -47,38 +47,30 @@ export default async function alertRoutes(app: FastifyInstance): Promise<void> {
         const { id } = request.params;
         const status = request.query.status ?? "all";
         const limit = Math.min(parseInt(request.query.limit ?? "50", 10), 200);
+        const [from, to] = [request.query.from, request.query.to].map((d) => (d ? new Date(d) : undefined));
+        if ([from, to].some((d) => d && Number.isNaN(d.getTime()))) {
+          return reply.status(400).send({ error: "from and to must be dates" });
+        }
 
         // Verify database belongs to this org
         if (!await verifyDbOwnership(id, request.auth.orgId)) {
           return reply.status(404).send({ error: "Database not found" });
         }
 
-        let query = db
+        const results = await db
           .select()
           .from(alerts)
           .where(
-            status === "active"
-              ? and(eq(alerts.monitoredDbId, id), isNull(alerts.resolvedAt))
-              : status === "resolved"
-                ? and(eq(alerts.monitoredDbId, id), alerts.resolvedAt !== null ? eq(alerts.monitoredDbId, id) : eq(alerts.monitoredDbId, id))
-                : eq(alerts.monitoredDbId, id)
+            and(
+              eq(alerts.monitoredDbId, id),
+              status === "active" ? isNull(alerts.resolvedAt) : undefined,
+              status === "resolved" ? isNotNull(alerts.resolvedAt) : undefined,
+              from && gte(alerts.firedAt, from),
+              to && lte(alerts.firedAt, to)
+            )
           )
           .orderBy(desc(alerts.firedAt))
           .limit(limit);
-
-        // For "resolved" status, we need a different approach
-        let results;
-        if (status === "resolved") {
-          results = await db
-            .select()
-            .from(alerts)
-            .where(eq(alerts.monitoredDbId, id))
-            .orderBy(desc(alerts.firedAt))
-            .limit(limit);
-          results = results.filter((a) => a.resolvedAt !== null);
-        } else {
-          results = await query;
-        }
 
         return reply.send({ alerts: results });
       } catch (err) {
