@@ -122,3 +122,27 @@ describe("index simulator", () => {
     expect(result?.tableName).toBe("ro_test");
   });
 });
+
+describe("the index test", () => {
+  it("measures how much cheaper a stored query gets", async () => {
+    // Stand-ins that create a real index, so the second plan can use it
+    await target.unsafe(`
+      CREATE TABLE sim_test AS SELECT i AS id, i % 5000 AS customer_id FROM generate_series(1, 50000) i;
+      ANALYZE sim_test;
+      CREATE OR REPLACE FUNCTION hypopg_create_index(ddl text) RETURNS TABLE (indexrelid oid, indexname text)
+        LANGUAGE plpgsql AS $$ BEGIN EXECUTE ddl; RETURN QUERY SELECT 1::oid, ddl; END $$`);
+    try {
+      const result = await simulateIndex(
+        TARGET_DB_URL,
+        'CREATE INDEX CONCURRENTLY sim_idx ON "sim_test" (customer_id);',
+        "SELECT * FROM sim_test WHERE customer_id = $1 LIMIT $2",
+        log
+      );
+      expect(result!.costBefore).toBeGreaterThan(100);
+      expect(result!.costAfter).toBeLessThan(result!.costBefore / 2);
+      expect(result!.costReductionPct).toBeGreaterThan(50);
+    } finally {
+      await target`DROP TABLE sim_test`;
+    }
+  });
+});

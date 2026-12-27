@@ -1,5 +1,6 @@
 import type { FastifyBaseLogger } from "fastify";
 import postgres from "postgres";
+import { substituteQueryParameters } from "../lib/explain-executor.js";
 import { queryReadOnly, safeQuery } from "../lib/safe-query.js";
 
 /* ===================================================================
@@ -48,12 +49,12 @@ interface PlanNode {
  * Extracts the top-level node type and total cost from an EXPLAIN JSON plan.
  */
 function parsePlan(
-  planResult: Array<{ "QUERY PLAN": PlanNode[] }>
+  planResult: Array<{ "QUERY PLAN": Array<{ Plan: PlanNode }> }>
 ): { topNode: string; cost: number } | null {
   if (!planResult || planResult.length === 0) return null;
   const planArray = planResult[0]["QUERY PLAN"];
   if (!planArray || planArray.length === 0) return null;
-  const root = planArray[0];
+  const root = planArray[0].Plan;
   return {
     topNode: root["Node Type"] ?? "Unknown",
     cost: root["Total Cost"] ?? 0,
@@ -91,6 +92,9 @@ export async function simulateIndex(
   // HypoPG creates hypothetical in-memory indexes and rejects the CONCURRENTLY keyword
   const hypopgDdl = indexDdl.replace(/\bCONCURRENTLY\s+/i, "");
 
+  // Stored queries have $1 instead of values, which EXPLAIN refuses. Both plans get the same ones.
+  const explain = `EXPLAIN (FORMAT JSON) ${substituteQueryParameters(testQuery)}`;
+
   // Use a single connection — HypoPG hypothetical indexes are session-scoped
   const client = postgres(connectionString, {
     max: 1,
@@ -101,9 +105,9 @@ export async function simulateIndex(
 
   try {
     // 1. Baseline EXPLAIN (without hypothetical index)
-    const planBeforeRaw = await queryReadOnly<Array<{ "QUERY PLAN": PlanNode[] }>>(
+    const planBeforeRaw = await queryReadOnly<Array<{ "QUERY PLAN": Array<{ Plan: PlanNode }> }>>(
       client,
-      `EXPLAIN (FORMAT JSON) ${testQuery}`
+      explain
     );
 
     const before = parsePlan(planBeforeRaw);
@@ -118,9 +122,9 @@ export async function simulateIndex(
     // 3. EXPLAIN with hypothetical index (same session)
     let after: { topNode: string; cost: number } | null = null;
     try {
-      const planAfterRaw = await queryReadOnly<Array<{ "QUERY PLAN": PlanNode[] }>>(
+      const planAfterRaw = await queryReadOnly<Array<{ "QUERY PLAN": Array<{ Plan: PlanNode }> }>>(
         client,
-        `EXPLAIN (FORMAT JSON) ${testQuery}`
+        explain
       );
       after = parsePlan(planAfterRaw);
     } finally {
