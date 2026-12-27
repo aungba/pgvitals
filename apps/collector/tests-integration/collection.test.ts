@@ -115,11 +115,13 @@ describe("plan captures", () => {
 
   /** One row per query. `mean` is the average in that check; the all-time average never moves. The filler takes the whole top 20, so `queries` need another reason to be captured. */
   async function saveStats(minutesAgo: number, queries: Array<{ queryid: number; text?: string; mean?: number; user?: number }>) {
+    // One time for all rows, or they'd count as several checks
+    const now = Date.now();
     const row = (queryid: number, queryText: string, mean: number, totalTimeMs: number) => ({
-      monitoredDbId: dbId, capturedAt: new Date(Date.now() - minutesAgo * 60_000), queryid, queryText,
+      monitoredDbId: dbId, capturedAt: new Date(now - minutesAgo * 60_000), queryid, queryText,
       calls: 1e6, totalTimeMs, meanTimeMs: 1, maxTimeMs: 1, minTimeMs: 1, rowsReturned: 1,
       sharedBlksHit: 1, sharedBlksRead: 0, tempBlksWritten: 0, pctOfTotalTime: 1,
-      periodStartedAt: new Date(Date.now() - (minutesAgo + 5) * 60_000), periodCalls: 100, periodTimeMs: mean * 100,
+      periodStartedAt: new Date(now - (minutesAgo + 5) * 60_000), periodCalls: 100, periodTimeMs: mean * 100,
     });
     await db.insert(queryStats).values([
       ...Array.from({ length: FILLER }, (_, i) => row(1000 + i, `SELECT ${i}`, 1, 1e6)),
