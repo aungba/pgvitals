@@ -443,94 +443,88 @@ ANALYZE "public"."orders";`}
   {
     id: "vacuum-health",
     category: "Core Observability",
-    title: "VACUUM Health & Storage",
+    title: "Vacuum & Storage",
     badge: "Health",
-    keywords: "vacuum health bloat storage dead tuples xid wraparound hot heap only tuple checkpoint fsync wal velocity",
+    keywords: "vacuum health bloat storage dead tuples rows xid wraparound transaction id hot heap only tuple checkpoint wal archiving growth",
     content: (
       <div>
-        <h2>🧹 VACUUM Health, Bloat & Storage Sentinel</h2>
+        <h2>Vacuum & Storage</h2>
         <p>
-          Located at <code>/databases/[id]/health</code>. Protects your PostgreSQL instances against dead tuple accumulation, table bloat, disk exhaustion, and catastrophic Transaction ID (XID) wraparound outages.
+          Located at <code>/databases/[id]/health</code>. The page starts with <strong>What needs attention</strong>, the most serious first, with a link to the details. If a part couldn&apos;t be checked, the list says which.
         </p>
 
-        <h3>Key Guardrails & Metrics</h3>
+        <h3>When PG Vitals warns</h3>
         <div className="docs-table-wrap">
           <table className="docs-table">
             <thead>
               <tr>
-                <th>Guardrail</th>
-                <th>Threshold</th>
-                <th>Risk & Action</th>
+                <th>What</th>
+                <th>From</th>
+                <th>Why it matters</th>
               </tr>
             </thead>
             <tbody>
               <tr>
-                <td><strong>Database Health Score</strong></td>
-                <td>0–100 Scale</td>
-                <td>Composite health rating combining dead tuple percentage, bloat ratio, and cache hit efficiency.</td>
+                <td><strong>Dead rows</strong></td>
+                <td>20% of a table, and 1,000 rows</td>
+                <td>They take space and slow down scans. Days since the last vacuum don&apos;t matter: a table that nobody changes needs none.</td>
               </tr>
               <tr>
-                <td><strong>Dead Tuple Ratio</strong></td>
-                <td>&gt; 10% of rows</td>
-                <td>Table bloat; copy the 1-click <code>VACUUM (VERBOSE, ANALYZE)</code> command to reclaim page space.</td>
+                <td><strong>Empty space</strong></td>
+                <td>50% of a table, and 1 GB</td>
+                <td>An estimate from the average row size. A normal vacuum reuses this space but doesn&apos;t give it back to the disk.</td>
               </tr>
               <tr>
-                <td><strong>XID Wraparound Sentinel</strong></td>
-                <td>&lt; 200M XIDs left</td>
-                <td>Critical danger of forced PostgreSQL engine shutdown. Demands immediate <code>VACUUM FREEZE</code>.</td>
+                <td><strong>Transaction IDs</strong></td>
+                <td>500 million</td>
+                <td>PostgreSQL stops writing at 2.1 billion. Autovacuum normally renews a table at 200 million, so ages up to there are normal.</td>
               </tr>
               <tr>
-                <td><strong>HOT Update Efficiency</strong></td>
-                <td>&lt; 60% HOT ratio</td>
-                <td>Updates are modifying indexed columns, generating duplicate index pointers. Tune <code>fillfactor = 85</code>.</td>
+                <td><strong>Early checkpoints</strong></td>
+                <td>Over half of them in 24 hours</td>
+                <td>The WAL reached <code>max_wal_size</code> before the time was up. Early checkpoints write more to disk.</td>
               </tr>
               <tr>
-                <td><strong>Checkpoint fsync Telemetry</strong></td>
-                <td>Sync time &gt; 30s</td>
-                <td>Storage disk I/O stalls during checkpoint flush; provision higher IOPS or tune <code>checkpoint_completion_target</code>.</td>
+                <td><strong>WAL archiving</strong></td>
+                <td>The newest attempt failed</td>
+                <td>Backups to a point in time miss this part, and WAL stays on disk.</td>
               </tr>
               <tr>
-                <td><strong>WAL Velocity (MB/min)</strong></td>
-                <td>Spikes &amp; Failed Archives</td>
-                <td>Monitors WAL write rates and alerts immediately on failed archive transfers (<code>failed_count &gt; 0</code>).</td>
+                <td><strong>Cache hit</strong></td>
+                <td>Below 90%</td>
+                <td>Many reads come from disk. 99% is usual for web applications.</td>
               </tr>
             </tbody>
           </table>
         </div>
 
-        <h3>Step-by-Step Usage: Resolving Table Bloat & Dead Tuples</h3>
+        <h3>Cleaning up a table</h3>
         <ol>
-          <li>Open the <strong>Table Bloat</strong> table on the Health dashboard.</li>
-          <li>Sort by <strong>Dead Tuples</strong> or <strong>Bloat Wasted Bytes</strong>.</li>
-          <li>Click the <strong>📋 Copy VACUUM</strong> button next to any bloated table to copy the safe non-blocking command:
+          <li>Open the table from the list, or in <strong>Dead rows by table</strong>.</li>
+          <li>
+            Copy the SQL. Reads and writes go on while it runs:
             <div style={{ marginTop: 8, marginBottom: 8 }}>
-              <CodeCard
-                code={`-- Reclaim space and update planner statistics safely
-VACUUM (VERBOSE, ANALYZE) "public"."orders";`}
-                language="sql"
-                title="SQL · Non-Blocking Table Vacuum"
-              />
+              <CodeCard code={`VACUUM (ANALYZE) "public"."orders";`} language="sql" title="SQL · Vacuum one table" />
             </div>
           </li>
           <li>
-            For tables with frequent updates that suffer low HOT update ratios (&lt; 60%), adjust the table's fillfactor so new row versions fit inside the same page:
+            To make autovacuum start earlier for this table, at 2% dead rows instead of 20%:
             <div style={{ marginTop: 8, marginBottom: 8 }}>
-              <CodeCard
-                code={`-- Reserve 15% page space for in-place HOT updates
-ALTER TABLE "public"."orders" SET (fillfactor = 85);`}
-                language="sql"
-                title="SQL · HOT Update Optimization"
-              />
+              <CodeCard code={`ALTER TABLE "public"."orders" SET (autovacuum_vacuum_scale_factor = 0.02);`} language="sql" title="SQL · Earlier autovacuum" />
             </div>
           </li>
         </ol>
-
         <div className="docs-callout docs-callout-warning">
           <div className="docs-callout-icon">⚠️</div>
           <div>
-            <strong>Avoid Plain VACUUM FULL:</strong> <code>VACUUM FULL</code> acquires an exclusive lock that locks out all reads and writes for hours on large tables. Use standard <code>VACUUM</code> or tools like <code>pg_repack</code> for zero-downtime compaction.
+            <strong>VACUUM FULL blocks the table:</strong> it gives empty space back to the disk, but nobody can read or write the table until it is done. The extension <code>pg_repack</code> does it without blocking.
           </div>
         </div>
+
+        <h3>Storage</h3>
+        <p>
+          The <strong>Storage</strong> tab shows the size of each table and its indexes, how much it grew per day over the last 7 days, and how much of it is read from memory. PG Vitals can&apos;t see how large the disk is, so it doesn&apos;t say when it will be full.
+        </p>
       </div>
     ),
   },
@@ -541,52 +535,32 @@ ALTER TABLE "public"."orders" SET (fillfactor = 85);`}
   {
     id: "autovacuum-sentinel",
     category: "Core Observability",
-    title: "Autovacuum Starvation Sentinel",
-    badge: "DBA Sentinel",
-    keywords: "autovacuum starvation worker contention max workers vacuum cost limit starved tables",
+    title: "Autovacuum",
+    badge: "Health",
+    keywords: "autovacuum starvation worker contention max workers vacuum cost limit waiting tables",
     content: (
       <div>
-        <h2>⚙️ Autovacuum Starvation & Worker Contention</h2>
+        <h2>Autovacuum</h2>
         <p>
-          Located at <code>/databases/[id]/health</code> under the <strong>Autovacuum</strong> tab. Autovacuum is PostgreSQL's automatic garbage collection engine. If long-running maintenance jobs or misconfigured cost limits saturate all background worker slots, critical application tables are starved of vacuuming, leading to runaway bloat.
+          Located at <code>/databases/[id]/health</code>, on the <strong>Vacuum</strong> tab. Autovacuum removes dead rows in the background. If its workers are always busy, tables have to wait and grow.
         </p>
-
-        <h3>Key Metrics & Indicators</h3>
         <ul>
-          <li><strong>Active Autovacuum Workers</strong>: Real-time count of active <code>autovacuum: VACUUM</code> processes in <code>pg_stat_activity</code> compared to <code>autovacuum_max_workers</code>.</li>
-          <li><strong>Pool Saturation Warning</strong>: Triggers when 100% of worker slots are occupied, preventing new tables from being serviced.</li>
-          <li><strong>Starved Table Candidates</strong>: Identifies tables with &gt; 10,000 dead tuples and &gt; 20% dead tuple ratio that have not been vacuumed within the threshold window.</li>
+          <li><strong>Workers</strong>: how many are busy, with which table, and for how long. The monitoring user needs the role <code>pg_monitor</code> to see them.</li>
+          <li><strong>Waiting tables</strong>: those with more dead rows than the limit at which autovacuum starts. It is 50 rows plus 20% of the table, unless the server or the table has its own settings.</li>
         </ul>
 
-        <h3>Step-by-Step Usage: Triage & Capacity Tuning</h3>
+        <h3>If tables keep waiting</h3>
         <ol>
-          <li>Open the <strong>Autovacuum Sentinel</strong> tab during elevated database write loads.</li>
-          <li>Review the <strong>Active Workers</strong> counter. If all worker slots (e.g. 3 of 3) are active, check the running duration of each worker.</li>
-          <li>If a single massive table is hogging a worker for 12+ hours due to restrictive cost delay throttling, adjust its per-table autovacuum parameters:
+          <li>
+            Let one large table be cleaned faster:
             <div style={{ marginTop: 8, marginBottom: 8 }}>
-              <CodeCard
-                code={`-- Accelerate autovacuum on a specific write-heavy table
-ALTER TABLE "public"."audit_logs" SET (
-  autovacuum_vacuum_cost_limit = 2000,
-  autovacuum_vacuum_cost_delay = 2,
-  autovacuum_vacuum_scale_factor = 0.05
-);`}
-                language="sql"
-                title="SQL · Table-Specific Autovacuum Acceleration"
-              />
+              <CodeCard code={`ALTER TABLE "public"."audit_logs" SET (autovacuum_vacuum_cost_limit = 2000, autovacuum_vacuum_scale_factor = 0.05);`} language="sql" title="SQL · Settings of one table" />
             </div>
           </li>
           <li>
-            If worker starvation is systemic across the database cluster, raise global worker capacity in <code>postgresql.conf</code>:
+            If many tables wait, allow more work at once. <code>autovacuum_max_workers</code> needs a restart before PostgreSQL 18:
             <div style={{ marginTop: 8, marginBottom: 8 }}>
-              <CodeCard
-                code={`# postgresql.conf recommendations for multi-core instances
-autovacuum_max_workers = 6
-autovacuum_vacuum_cost_limit = 1000
-autovacuum_vacuum_cost_delay = 2`}
-                language="ini"
-                title="Config · postgresql.conf"
-              />
+              <CodeCard code={`autovacuum_max_workers = 6\nautovacuum_vacuum_cost_limit = 1000`} language="ini" title="Config · postgresql.conf" />
             </div>
           </li>
         </ol>
@@ -600,80 +574,38 @@ autovacuum_vacuum_cost_delay = 2`}
   {
     id: "replication-sentinel",
     category: "Core Observability",
-    title: "Replication Lag & Slot Sentinel",
+    title: "Replication & Slots",
     badge: "High Availability",
-    keywords: "replication lag streaming replica replication slot slot sentinel wal retention byte lag lost slot drop slot cdc debezium",
+    keywords: "replication lag streaming replica replication slot wal retention byte lag lost slot drop slot cdc debezium",
     content: (
       <div>
-        <h2>🔄 Streaming Replication Lag & Slot Sentinel</h2>
+        <h2>Replication & Slots</h2>
         <p>
-          Located at <code>/databases/[id]/health</code> under the <strong>Replication</strong> tab. Monitors read replicas in real-time and guards against the #1 cause of unexpected primary database disk crashes: <strong>abandoned replication slots retaining unpurged WAL segments</strong>.
+          Located at <code>/databases/[id]/health?tab=replication</code>. Shows the replicas and replication slots that the last check found, and how far each replica was behind in the last 24 hours.
         </p>
 
-        <h3>Why Replication Slots are Dangerous</h3>
+        <h3>Why slots are dangerous</h3>
         <p>
-          When you create a logical or physical replication slot (for a replica, Debezium CDC, Kafka connector, or migration tool), PostgreSQL guarantees that WAL files will <em>never</em> be deleted until the slot acknowledges receiving them.
-        </p>
-        <p>
-          If a subscriber crashes, disconnects, or is decommissioned without dropping its slot, the primary database will continue accumulating WAL files on disk indefinitely until <strong>disk utilization hits 100%</strong>, causing a catastrophic database crash.
+          A replication slot makes PostgreSQL keep its WAL until a replica or consumer, such as Debezium, has read it. If that reader is gone and the slot stays, WAL grows until the disk is full and the database stops.
         </p>
 
-        <h3>Key Replication Guardrails</h3>
-        <div className="docs-table-wrap">
-          <table className="docs-table">
-            <thead>
-              <tr>
-                <th>Metric</th>
-                <th>Alert Threshold</th>
-                <th>Meaning</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td><strong>Replication Lag (Bytes)</strong></td>
-                <td>&gt; 100 MB</td>
-                <td>Replica is falling behind the primary LSN write position.</td>
-              </tr>
-              <tr>
-                <td><strong>Replication Lag (Seconds)</strong></td>
-                <td>&gt; 60 seconds</td>
-                <td>Replica replay delay; clients reading from this replica are seeing stale data.</td>
-              </tr>
-              <tr>
-                <td><strong>Retained Slot WAL</strong></td>
-                <td>≥ 250 MB</td>
-                <td>Replication slot is holding onto unpurged WAL files on the primary node.</td>
-              </tr>
-              <tr>
-                <td><strong>Inactive Slot Status</strong></td>
-                <td><code>active = false</code></td>
-                <td>Subscriber is disconnected while the slot continues to hold WAL.</td>
-              </tr>
-              <tr>
-                <td><strong>Slot State Lost</strong></td>
-                <td><code>unreserved / lost</code></td>
-                <td>Slot has exceeded <code>max_slot_wal_keep_size</code> and cannot catch up without full re-sync.</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+        <h3>When PG Vitals warns</h3>
+        <ul>
+          <li><strong>A replica</strong> is 30 seconds or more behind, or isn&apos;t streaming.</li>
+          <li><strong>A slot</strong> has no reader, or keeps 250 MB or more.</li>
+          <li><strong>A slot lost WAL</strong>: PostgreSQL removed WAL it needs, because of <code>max_slot_wal_keep_size</code>. Its reader has to be set up again.</li>
+        </ul>
 
-        <h3>Step-by-Step Usage: Dropping an Abandoned Slot</h3>
+        <h3>Dropping a slot</h3>
         <ol>
-          <li>Navigate to the <strong>Replication</strong> tab on the Health page.</li>
-          <li>Inspect the <strong>Replication Slots</strong> table. Inactive slots with high retained WAL are flagged in amber/red.</li>
-          <li>Verify whether the subscriber service is still supposed to be connected.</li>
-          <li>If the slot belongs to an obsolete consumer, copy the one-click cleanup command:
+          <li>Open the slot. Only one without a reader can be dropped.</li>
+          <li>Make sure that its replica or consumer is never needed again. If it is only stopped, start it instead.</li>
+          <li>
+            Copy the SQL. This can&apos;t be undone:
             <div style={{ marginTop: 8, marginBottom: 8 }}>
-              <CodeCard
-                code={`-- Drop the abandoned slot to free up held WAL files immediately
-SELECT pg_drop_replication_slot('debezium_orders_slot');`}
-                language="sql"
-                title="SQL · Drop Replication Slot"
-              />
+              <CodeCard code={`SELECT pg_drop_replication_slot('debezium_orders_slot');`} language="sql" title="SQL · Drop a replication slot" />
             </div>
           </li>
-          <li>PostgreSQL will immediately reclaim gigabytes of disk space on the next checkpoint.</li>
         </ol>
       </div>
     ),
@@ -728,46 +660,38 @@ SELECT pg_drop_replication_slot('debezium_orders_slot');`}
   {
     id: "pooler-monitoring",
     category: "Core Observability",
-    title: "Connection Pooler & PgBouncer",
+    title: "PgBouncer",
     badge: "Infrastructure",
-    keywords: "pooler pgbouncer connection pool transaction pooling session pooling queue client wait exhaustion",
+    keywords: "pooler pgbouncer connection pool transaction pooling session pooling queue client wait exhaustion setup",
     content: (
       <div>
-        <h2>🏊 Connection Pooler & PgBouncer Monitoring</h2>
+        <h2>PgBouncer</h2>
         <p>
-          Located at <code>/databases/[id]/pooler</code>. If you run PgBouncer, Supabase Supavisor, AWS RDS Proxy, or built-in poolers in front of your PostgreSQL instance, this dashboard provides dedicated proxy telemetry.
+          Located at <code>/databases/[id]/pooler</code>. Shows how many clients wait for a connection from PgBouncer, for how long, and every pool with its database and user. Other poolers, such as RDS Proxy, can&apos;t be read.
         </p>
 
-        <h3>Key Pooler Metrics</h3>
-        <ul>
-          <li><strong>Multiplexing Efficiency Ratio</strong>: Compares frontend client connections from your web application servers against backend server connections to PostgreSQL (e.g. 1,200 client connections multiplexed into 40 database backends).</li>
-          <li><strong>Client Waiting Queue</strong>: Real-time counter of client queries queued waiting for an available server connection. Any value &gt; 0 indicates pool exhaustion.</li>
-          <li><strong>Pool Mode</strong>: Identifies whether the pool operates in <strong>Transaction</strong> mode (recommended for web APIs), <strong>Session</strong> mode, or <strong>Statement</strong> mode.</li>
-        </ul>
-
-        <h3>Step-by-Step Usage: Preventing Pool Starvation</h3>
+        <h3>Setting it up</h3>
         <ol>
-          <li>Check the <strong>Client Waiting</strong> gauge during traffic surges.</li>
-          <li>If queries are queuing while PostgreSQL CPU utilization is low, your connection pooler's <code>default_pool_size</code> is too restrictive.</li>
           <li>
-            Adjust your <code>pgbouncer.ini</code> settings to provide adequate headroom:
+            Add a user for PG Vitals to <code>pgbouncer.ini</code> and to its user list, and reload PgBouncer:
             <div style={{ marginTop: 8, marginBottom: 8 }}>
-              <CodeCard
-                code={`# pgbouncer.ini optimal settings
-pool_mode = transaction
-max_client_conn = 2000
-default_pool_size = 50
-reserve_pool_size = 10
-reserve_pool_timeout = 5`}
-                language="ini"
-                title="Config · pgbouncer.ini"
-              />
+              <CodeCard code={`[pgbouncer]\nstats_users = pgvitals`} language="ini" title="Config · pgbouncer.ini" />
             </div>
           </li>
-          <li>
-            <strong>ORM Caution (Prisma / TypeORM / Hibernate):</strong> When using PgBouncer in <em>Transaction Mode</em>, ensure your application configures <code>pgbouncer=true</code> or disables prepared statements to avoid <code>prepared statement "xxx" already exists</code> errors across shared connections.
-          </li>
+          <li>On the Pooler page, an owner or admin enters the address of the admin console. It ends in <code>/pgbouncer</code>.</li>
+          <li>Press <strong>Test</strong>, then <strong>Save</strong>. The address is stored encrypted and not shown again.</li>
         </ol>
+        <p>PgBouncer is read every 5 minutes, so short waits can be missed. To be told about waiting clients, turn on the alert <strong>Pool Exhaustion</strong>.</p>
+
+        <h3>When clients wait</h3>
+        <ol>
+          <li>Look on Now for long transactions. In transaction mode, each one keeps a server connection until it ends.</li>
+          <li>If the database has connections to spare, raise <code>default_pool_size</code>, or <code>pool_size</code> for this database.</li>
+          <li>If the connections are busy with slow queries, look at Queries first. A larger pool would make them slower.</li>
+        </ol>
+        <p>
+          <strong>Prepared statements:</strong> in transaction mode, PgBouncer before 1.21 can&apos;t handle them. Turn them off in your application, for example with <code>pgbouncer=true</code> in Prisma.
+        </p>
       </div>
     ),
   },
@@ -1059,7 +983,7 @@ reserve_pool_timeout = 5`}
               <tr>
                 <td><code>GET</code></td>
                 <td><code>/api/databases/:id/health</code></td>
-                <td>Vacuum health scores, dead tuple ratios, XID wraparound countdown, and replication lag.</td>
+                <td>Cache hit, checkpoints, WAL and transaction IDs, with what was counted in the last 24 hours.</td>
               </tr>
               <tr>
                 <td><code>POST</code></td>

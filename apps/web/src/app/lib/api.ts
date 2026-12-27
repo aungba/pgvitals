@@ -854,12 +854,13 @@ export async function triggerIndexAnalysis(
   );
 }
 
-/* ---------- VACUUM & Health Types ---------- */
+/* ---------- Health ---------- */
 
-export interface TableBloatStat {
+/** One table, as the last check found it. Ratios are percentages. */
+export interface HealthTable {
   id: string;
-  tableName: string;
   schemaName: string;
+  tableName: string;
   nLiveTup: number;
   nDeadTup: number;
   deadTupRatio: number;
@@ -875,133 +876,108 @@ export interface TableBloatStat {
   idxScan: number;
   cacheHitRatio: number | null;
   idxCacheHitRatio: number | null;
-  nHotUpd?: number | null;
-  nUpd?: number | null;
-  hotUpdateRatio?: number | null;
-  capturedAt: string;
+  /** An estimate. Null before the table's first ANALYZE. */
+  estimatedBloatBytes: number | null;
+  estimatedBloatPct: number | null;
+  nHotUpd: number | null;
+  nUpd: number | null;
+  hotUpdateRatio: number | null;
 }
 
-export interface DbHealthSnapshot {
-  id: string;
+/** The whole database at one check. Null where it couldn't be read. */
+export interface HealthSnapshot {
   capturedAt: string;
   cacheHitRatio: number | null;
-  checkpointsRequested: number | null;
-  checkpointsTimed: number | null;
-  checkpointWriteTime?: number | null;
-  checkpointSyncTime?: number | null;
-  walVelocityMbPerMin?: number | null;
-  archivedWalCount?: number | null;
-  failedWalCount?: number | null;
-  lastArchivedWal?: string | null;
-  lastFailedWal?: string | null;
-  buffersCheckpoint: number | null;
-  buffersBackend: number | null;
+  walVelocityMbPerMin: number | null;
+  archiveEnabled: boolean | null;
+  /** The newest attempt to archive a WAL file failed. */
+  archiveFailing: boolean | null;
+  lastArchivedWal: string | null;
+  lastFailedWal: string | null;
   dbSizeBytes: number | null;
   numBackends: number | null;
-  xactCommit: number | null;
-  xactRollback: number | null;
-  conflictsCount: number | null;
-  deadlocksCount: number | null;
-  tempFileBytes: number | null;
   xidAge: number | null;
   autovacuumFreezeMaxAge: number | null;
+  /** Of the 2 billion after which PostgreSQL stops writing. */
   xidPercentUsed: number | null;
 }
 
-export interface TableCacheHit {
-  tableName: string;
-  cacheHitRatio: number | null;
-  idxCacheHitRatio: number | null;
-  totalSizeBytes: number;
+/** Counted in the last 24 hours. Null when there is nothing to compare yet. */
+export type HealthDay = Record<
+  | "commits" | "rollbacks" | "deadlocks" | "conflicts" | "tempFileBytes" | "checkpointsRequested" | "checkpointsTimed"
+  | "checkpointWriteMs" | "checkpointSyncMs" | "archivedWal" | "failedWal",
+  number | null
+>;
+
+export interface Health {
+  current: HealthSnapshot | null;
+  history: HealthSnapshot[];
+  day: HealthDay;
 }
 
-export interface TableSizeEntry {
-  tableName: string;
+export const getHealth = (dbId: string) => request<Health>(`/api/databases/${dbId}/health`);
+
+export const getHealthTables = (dbId: string) =>
+  request<{ tables: HealthTable[]; capturedAt: string | null }>(`/api/databases/${dbId}/vacuum-stats`);
+
+export interface TableSize {
   schemaName: string;
+  tableName: string;
   tableSizeBytes: number;
   indexSizeBytes: number;
   totalSizeBytes: number;
+  /** Null until there is half a day to compare. */
   growthRateBytesPerDay: number | null;
-  projectedDaysToDiskLimit: number | null;
-  capturedAt: string;
 }
 
-/* ---------- VACUUM & Health API Functions ---------- */
-
-export async function getVacuumStats(
-  dbId: string,
-  token?: string,
-): Promise<{ tables: TableBloatStat[]; capturedAt: string | null }> {
-  return request<{ tables: TableBloatStat[]; capturedAt: string | null }>(
-    `/api/databases/${dbId}/vacuum-stats`,
-    { token },
-  );
+export interface TableSizes {
+  tables: TableSize[];
+  /** One size per table and day, oldest first. */
+  history: { schemaName: string; tableName: string; totalSizeBytes: number; capturedAt: string }[];
+  capturedAt: string | null;
 }
 
-export async function getDbHealth(
-  dbId: string,
-  token?: string,
-): Promise<{ current: DbHealthSnapshot | null; history: DbHealthSnapshot[] }> {
-  return request<{ current: DbHealthSnapshot | null; history: DbHealthSnapshot[] }>(
-    `/api/databases/${dbId}/health`,
-    { token },
-  );
-}
+export const getTableSizes = (dbId: string) => request<TableSizes>(`/api/databases/${dbId}/disk-growth`);
 
-export async function getTableCacheHit(
-  dbId: string,
-  token?: string,
-): Promise<{ tables: TableCacheHit[]; capturedAt: string | null }> {
-  return request<{ tables: TableCacheHit[]; capturedAt: string | null }>(
-    `/api/databases/${dbId}/cache-hit`,
-    { token },
-  );
-}
-
-export async function getDiskGrowth(
-  dbId: string,
-  token?: string,
-): Promise<{ tables: TableSizeEntry[]; history: Array<{ tableName: string; totalSizeBytes: number; capturedAt: string }>; capturedAt: string | null }> {
-  return request<{ tables: TableSizeEntry[]; history: Array<{ tableName: string; totalSizeBytes: number; capturedAt: string }>; capturedAt: string | null }>(
-    `/api/databases/${dbId}/disk-growth`,
-    { token },
-  );
-}
-
-/* ---------- Per-Table XID Ages ---------- */
-
-export interface TableXidEntry {
+export interface TableXid {
   schemaName: string;
   tableName: string;
   xidAge: number;
   xidPercent: number;
   tableSize: number;
   lastVacuum: string | null;
-  lastAutovacuum: string | null;
 }
 
-export async function getXidPerTable(
-  dbId: string,
-  token?: string,
-): Promise<{ freezeMaxAge: number; tables: TableXidEntry[] }> {
-  return request<{ freezeMaxAge: number; tables: TableXidEntry[] }>(
-    `/api/databases/${dbId}/xid-per-table`,
-    { token },
-  );
+export const getTableXids = (dbId: string) =>
+  request<{ freezeMaxAge: number | null; tables: TableXid[] }>(`/api/databases/${dbId}/xid-per-table`);
+
+export interface Autovacuum {
+  enabled: boolean;
+  maxWorkers: number;
+  /** Null when the monitoring user may not see them. */
+  running: { task: string; seconds: number }[] | null;
+  waiting: {
+    schemaName: string;
+    tableName: string;
+    deadTuples: number;
+    deadTupleRatio: number;
+    /** Autovacuum starts at this many dead rows. */
+    startsAt: number;
+    /** Switched off for this table. */
+    disabled: boolean;
+    lastVacuum: string | null;
+  }[];
 }
 
-/* ---------- Replication Lag Monitor ---------- */
+export const getAutovacuum = (dbId: string) => request<Autovacuum>(`/api/databases/${dbId}/autovacuum/starvation`);
 
-export interface ReplicationSnapshot {
+/* ---------- Replication ---------- */
+
+export interface Replica {
   id: string;
-  capturedAt: string;
   replicaName: string;
   clientAddr: string | null;
   replicationState: string;
-  sentLsn: string | null;
-  writeLsn: string | null;
-  flushLsn: string | null;
-  replayLsn: string | null;
   byteLag: number;
   timeLagSeconds: number | null;
   writeLagMs: number | null;
@@ -1009,43 +985,26 @@ export interface ReplicationSnapshot {
   replayLagMs: number | null;
 }
 
-export interface ReplicationHistoryEntry {
+/** `capturedAt` is when the check last worked, `error` why the latest one didn't. */
+interface Checked {
+  capturedAt: string | null;
+  error: string | null;
+}
+
+export const getReplicas = (dbId: string) => request<Checked & { replicas: Replica[] }>(`/api/databases/${dbId}/replication`);
+
+export interface ReplicaPoint {
   capturedAt: string;
   replicaName: string;
   byteLag: number;
   timeLagSeconds: number | null;
-  replicationState: string;
 }
 
-export async function getReplicationStats(
-  dbId: string,
-  token?: string,
-): Promise<{ replicas: ReplicationSnapshot[]; capturedAt: string | null }> {
-  return request<{ replicas: ReplicationSnapshot[]; capturedAt: string | null }>(
-    `/api/databases/${dbId}/replication`,
-    { token },
-  );
-}
+export const getReplicaHistory = (dbId: string) =>
+  request<{ history: ReplicaPoint[] }>(`/api/databases/${dbId}/replication/history?hours=24`);
 
-export async function getReplicationHistory(
-  dbId: string,
-  hours?: number,
-  replica?: string,
-  token?: string,
-): Promise<{ history: ReplicationHistoryEntry[] }> {
-  const params = new URLSearchParams();
-  if (hours) params.set("hours", hours.toString());
-  if (replica) params.set("replica", replica);
-  const qs = params.toString();
-  return request<{ history: ReplicationHistoryEntry[] }>(
-    `/api/databases/${dbId}/replication/history${qs ? `?${qs}` : ""}`,
-    { token },
-  );
-}
-
-export interface ReplicationSlotSnapshot {
+export interface ReplicationSlot {
   id: string;
-  capturedAt: string;
   slotName: string;
   plugin: string | null;
   slotType: string;
@@ -1056,18 +1015,10 @@ export interface ReplicationSlotSnapshot {
   confirmedFlushLsn: string | null;
   temporary: boolean;
   conflicting: boolean;
-  inactiveDurationSeconds: number | null;
 }
 
-export async function getReplicationSlots(
-  dbId: string,
-  token?: string,
-): Promise<{ slots: ReplicationSlotSnapshot[]; capturedAt: string | null }> {
-  return request<{ slots: ReplicationSlotSnapshot[]; capturedAt: string | null }>(
-    `/api/databases/${dbId}/replication/slots`,
-    { token },
-  );
-}
+export const getReplicationSlots = (dbId: string) =>
+  request<Checked & { slots: ReplicationSlot[] }>(`/api/databases/${dbId}/replication/slots`);
 
 /* ---------- Log Insights ---------- */
 
@@ -1271,37 +1222,41 @@ export async function getSchemaEvents(dbId: string, options: { from?: string; to
   return request(`/api/databases/${dbId}/schema-events?${new URLSearchParams(options)}`);
 }
 
-/* ---------- PgBouncer Pool Stats (§2.12) ---------- */
+/* ---------- PgBouncer ---------- */
 
-export interface PoolerSnapshot {
+export interface Pool {
   poolName: string;
+  userName: string | null;
   clActive: number;
   clWaiting: number;
   svActive: number;
   svIdle: number;
-  avgWaitTimeMs: number | null;
-  capturedAt: string;
+  /** How long the first client in the queue has waited. */
+  maxWaitMs: number | null;
 }
 
-export async function getPoolerStats(
-  dbId: string,
-  token?: string,
-): Promise<{ pools: PoolerSnapshot[] }> {
-  return request<{ pools: PoolerSnapshot[] }>(
-    `/api/databases/${dbId}/pooler`,
-    { token },
-  );
+export interface Pooler {
+  configured: boolean;
+  access: "edit" | "view";
+  /** When the check last worked. */
+  checkedAt: string | null;
+  /** Why the latest check failed. */
+  error: string | null;
+  pools: Pool[];
 }
 
-export async function getPoolerHistory(
-  dbId: string,
-  token?: string,
-): Promise<{ history: PoolerSnapshot[] }> {
-  return request<{ history: PoolerSnapshot[] }>(
-    `/api/databases/${dbId}/pooler/history`,
-    { token },
-  );
-}
+export const getPooler = (dbId: string) => request<Pooler>(`/api/databases/${dbId}/pooler`);
+
+export const getPoolerHistory = (dbId: string) =>
+  request<{ history: { at: string; clActive: number; clWaiting: number; maxWaitMs: number | null }[] }>(`/api/databases/${dbId}/pooler/history`);
+
+export const testPooler = (dbId: string, address: string) =>
+  request<{ pools: number }>(`/api/databases/${dbId}/pooler/test`, { method: "POST", body: JSON.stringify({ address }) });
+
+export const savePooler = (dbId: string, address: string) =>
+  request<{ pools: number }>(`/api/databases/${dbId}/pooler`, { method: "PUT", body: JSON.stringify({ address }) });
+
+export const removePooler = (dbId: string) => request<object>(`/api/databases/${dbId}/pooler`, { method: "DELETE" });
 
 /* ---------- Alert Feedback (§11) ---------- */
 

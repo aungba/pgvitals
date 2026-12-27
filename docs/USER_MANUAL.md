@@ -172,32 +172,27 @@ PG Vitals tracks `EXPLAIN` plan changes across historical snapshots and alerts o
 
 Located at: `/databases/[id]/health`
 
-### 6.1 Table Bloat & Dead Tuple Tracking
-- **Health Score (0–100)**: Aggregated health composite based on dead tuples, bloat ratio, and cache hits.
-- **Dead Tuple Ratio**: Surfaces tables where dead tuples exceed 10% of total rows.
-- **One-Click VACUUM Commands**: Click to copy production-safe commands:
+### 6.1 What needs attention
+- The page starts with a list of what is wrong, the most serious first, with a link to the details. If a part couldn't be checked, the list says which.
+- The numbers below it count the last 24 hours. The cache hit counts since PostgreSQL's statistics were last reset.
+
+### 6.2 Vacuum
+- **Dead rows by table**: a table needs a vacuum when 20% or more of its rows are dead, and at least 1,000 of them. Days since the last vacuum don't matter: a table that nobody changes needs none.
+- Click a table for its sizes, vacuum times and the SQL that helps. A normal vacuum doesn't block reads or writes:
   ```sql
-  VACUUM (VERBOSE, ANALYZE) "public"."orders";
+  VACUUM (ANALYZE) "public"."orders";
   ```
+- **Empty, about** is an estimate from the average row size. Giving that space back to the disk needs `VACUUM FULL`, which blocks the table, or the extension `pg_repack`.
+- **HOT updates** don't change the indexes, so they are cheaper. Tables with few of them get a `fillfactor` tip.
+- **Oldest transaction IDs**: PostgreSQL stops writing when an ID gets 2.1 billion transactions old. Autovacuum normally renews a table at 200 million (`autovacuum_freeze_max_age`), so ages up to there are normal. PG Vitals warns from 500 million.
 
-### 6.2 Transaction ID (XID) Wraparound Monitor
-- Tracks `age(datfrozenxid)` per table.
-- Warns when remaining transactions before emergency shutdown drop below 200,000,000 XIDs.
+### 6.3 Storage
+- Size of each table and its indexes, growth per day over the last 7 days, and how much is read from memory. Sizes are measured once an hour.
+- PG Vitals can't see how large the disk is, so it doesn't say when it will be full.
 
-### 6.3 HOT (Heap-Only Tuple) Update Efficiency & Parameter Tuning
-- Collects `n_tup_upd` vs. `n_tup_hot_upd` to measure whether updates modify indexed columns or find room on the same page.
-- Tables with $< 60\%$ HOT ratio receive actionable storage tuning suggestions:
-  ```sql
-  ALTER TABLE "public"."orders" SET (fillfactor = 85, autovacuum_vacuum_scale_factor = 0.05);
-  ```
-
-### 6.4 Checkpoint Write vs. Sync Time Telemetry
-- Inspects `pg_stat_bgwriter` for `checkpoint_write_time` vs. `checkpoint_sync_time`.
-- Flags disk I/O fsync stalls when checkpoint sync exceeds 30 seconds.
-
-### 6.5 WAL Generation Velocity & Archiving Health
-- Calculates real-time WAL generation rate in **MB/min** by tracking LSN offsets.
-- Monitors `pg_stat_archiver` and alerts immediately on failed WAL archive transfers (`failed_count > 0`).
+### 6.4 Checkpoints and WAL
+- **Checkpoints**: "early" ones started because WAL reached `max_wal_size`, or because something asked for them.
+- **WAL archiving** shows "Failing" while the newest attempt failed. The reason is in PostgreSQL's log.
 
 ---
 
@@ -211,16 +206,13 @@ Located at: `/databases/[id]/logs` and `/databases/[id]/health` (Replication tab
 - Checks in a row that saw the same become one event. Its details say why it happens, what to do, and link to that moment and the queries around it.
 - The statements of a deadlock are only in PostgreSQL's own log.
 
-### 7.2 Streaming Replication Lag
-- Queries `pg_stat_replication` in real-time.
-- Calculates WAL byte lag via `pg_wal_lsn_diff(sent_lsn, replay_lsn)`.
-- Displays write lag, flush lag, and replay lag per replica.
+### 7.2 Replicas
+- Shows the replicas that were connected at the last check, how far each one is behind, and the last 24 hours. A replica that is gone isn't listed. Backup tools that only store WAL, such as `pg_receivewal` and Barman, are measured by what they have written.
 
-### 7.3 Replication Slot Sentinel & WAL Retention Risk
-- Monitors `pg_replication_slots` for inactive or orphaned physical and logical slots.
-- Calculates retained WAL bytes on the primary node.
-- Alerts on slots retaining $\ge 250\text{ MB}$ or in `unreserved` / `lost` state.
-- Provides one-click drop remediation commands:
+### 7.3 Replication slots
+- A slot keeps WAL on disk until its replica or consumer has read it. Without a reader, it grows until the disk is full.
+- PG Vitals warns when a slot has no reader, or keeps 250 MB or more.
+- For a slot without a reader, its details have the SQL to drop it. Do this only if the replica or consumer is never needed again: it can't be undone.
   ```sql
   SELECT pg_drop_replication_slot('debezium_cdc');
   ```
@@ -231,10 +223,12 @@ Located at: `/databases/[id]/logs` and `/databases/[id]/health` (Replication tab
 
 Located at: `/databases/[id]/pooler`
 
-### 8.1 Multiplexing Efficiency & Client Telemetry
-- **Frontend vs. Backend Ratio**: Measures how efficiently incoming client connections (from web and worker containers) are multiplexed into small pools of persistent PostgreSQL backend connections.
-- **Client Waiting Counter**: Real-time counter of client queries queued waiting for an available server connection. Any count $> 0$ indicates pool starvation.
-- **Pool Modes**: Identifies whether the pool operates in `Transaction` mode (recommended for stateless APIs), `Session` mode, or `Statement` mode.
+### 8.1 Setting it up
+- Add a user for PG Vitals to `stats_users` in `pgbouncer.ini` and to its user list, and reload PgBouncer.
+- An owner or admin enters the address of the admin console, which ends in `/pgbouncer`: `postgresql://user:password@host:6432/pgbouncer`. "Test" tries it, "Save" tries it and stores it encrypted. It isn't shown again.
+- The page then shows how many clients wait, the longest wait, and every pool with its database and user. PgBouncer is read every 5 minutes, so short waits can be missed.
+- To be told about waiting clients, turn on the alert **Pool Exhaustion**.
+- Only PgBouncer can be read. RDS Proxy has no such console.
 
 ### 8.2 Safe ORM Configuration & Tuning
 - When running in **Transaction Mode**, configure your ORMs (e.g. Prisma, TypeORM, Hibernate) with `pgbouncer=true` or disable prepared statement caching to avoid duplicate prepared statement collisions across shared sessions.
@@ -290,6 +284,7 @@ Each channel has its own test and can be switched off without losing its setting
 | Stalled Replication Slot (off by default) | A replication slot has no reader |
 | Connection Spike (off by default) | Connections grow quickly between two checks |
 | CPU Pressure (off by default) | Queries need more CPU cores than there are |
+| Pool Exhaustion (off by default) | Clients wait for a connection from PgBouncer |
 
 ### 10.3 History
 - Open alerts are listed first, then those of the chosen period that are over, with how long they lasted.
@@ -315,15 +310,11 @@ Located at: `/databases/[id]/queries` (Percentiles & I/O tabs)
 
 ## 12. Autovacuum Starvation & Worker Contention Sentinel
 
-Located at: `/databases/[id]/health` (Autovacuum tab)
+Located at: `/databases/[id]/health` (Vacuum tab)
 
-### 12.1 Worker Contention & Pool Saturation
-- Compares active `autovacuum:` workers in `pg_stat_activity` against `autovacuum_max_workers`.
-- Identifies when all background worker slots are saturated by long-running maintenance jobs.
-
-### 12.2 Starved Table Candidate Identification
-- Surfaces tables accumulating $> 10,000$ dead tuples with a dead tuple ratio $> 20\%$.
-- Generates proactive tuning guidance (e.g. increasing `autovacuum_max_workers`, raising `autovacuum_vacuum_cost_limit`, or running manual `VACUUM ANALYZE`).
+- **Workers**: how many of the `autovacuum_max_workers` are busy, with which table, and for how long. The monitoring user needs the role `pg_monitor` to see them.
+- **Waiting tables**: those with more dead rows than the limit at which autovacuum starts, with that limit. It is 50 rows plus 20% of the table, unless the server or the table has its own settings.
+- If all workers are busy while tables wait, more workers or a higher `autovacuum_vacuum_cost_limit` help. A lower `autovacuum_vacuum_scale_factor` makes it start earlier for one table.
 
 ---
 
@@ -420,7 +411,7 @@ PG Vitals exposes a fully documented REST and Server-Sent Events API powered by 
 | `GET` | `/api/databases/:id/rollups` | Fetches pre-aggregated `5m`, `1h`, or `1d` metric rollups over a specified time window. |
 | `GET` | `/api/databases/:id/queries` | Queries `pg_stat_statements` delta metrics with P95/P99 latency calculations. |
 | `GET` | `/api/databases/:id/indexes` | Lists unused, duplicate, invalid (`indisvalid = false`), and bloat-affected indexes. |
-| `GET` | `/api/databases/:id/health` | Comprehensive vacuum, bloat, autovacuum starvation, and WAL velocity health metrics. |
+| `GET` | `/api/databases/:id/health` | Latest health numbers, 24 hours of them, and what was counted in those 24 hours. |
 
 ### 17.3 Target Database Connection Pooling & Safety
 - **LRU Client Pool**: The collector caches target database connections with automatic 3-minute idle eviction to minimize connection churn on monitored instances.

@@ -153,11 +153,11 @@ pnpm db:seed
 
 | ID | Test Case | Steps | Expected Result | Status | Notes |
 |----|-----------|-------|----------------|--------|-------|
-| TC-070 | Health page loads | 1. Navigate to `/databases/[id]/health` | Table bloat stats + DB health metrics visible | ⬜ | |
-| TC-071 | Table bloat stats | 1. Check bloat table | Shows: table name, live/dead tuples, dead ratio, last vacuum | ⬜ | |
-| TC-072 | Cache hit ratio | 1. Check health metrics | Cache hit ratio displayed (should be > 99% on dev) | ⬜ | |
-| TC-073 | TX ID wraparound | 1. Check wraparound section | Shows current XID age, warning if > 50% | ⬜ | |
-| TC-074 | Disk growth forecast | 1. Check growth section | Table sizes with growth rate + days-to-limit projection | ⬜ | Needs multiple daily collections. Automated: `history.spec.ts` |
+| TC-070 | What needs attention | 1. Delete most rows of a large table with `autovacuum_enabled = false`<br>2. Open `/databases/[id]/health` after the next check | The table is listed first, with a link to it and the SQL that helps. After running that SQL it is gone | ⬜ | Automated: `e2e-fullstack/health.spec.ts` |
+| TC-071 | Dead rows by table | 1. Look at the Vacuum tab<br>2. Sort, search, and open a table | Dead and live rows, size, empty space and last vacuum. A table that was never vacuumed but has no dead rows isn't a problem | ⬜ | Automated: `health-pages.spec.ts` |
+| TC-072 | Cache hit ratio | 1. Check the tile and the Storage tab | Cache hit of the database and of each table (should be > 99% on dev) | ⬜ | |
+| TC-073 | Transaction IDs | 1. Check the tile and "Oldest transaction IDs" | Age as a share of 2.1 billion. No warning below 500 million | ⬜ | Automated: `health.test.ts` |
+| TC-074 | Table growth | 1. Open the Storage tab | Sizes with growth per day, and no guess of when the disk is full | ⬜ | Needs half a day of checks. Automated: `history.spec.ts` |
 
 ---
 
@@ -168,7 +168,7 @@ pnpm db:seed
 | TC-080 | Server events page | 1. Navigate to `/databases/[id]/logs`<br>2. Cause a deadlock and wait for two checks | The deadlock is counted, charted and listed, with advice and links to that moment | ⬜ | Automated: `event-pages.spec.ts`, `tests-integration/events.test.ts` |
 | TC-081 | Schema change page | 1. Change a column type on the monitored DB<br>2. Wait for the next daily check<br>3. Navigate to `/databases/[id]/schema` | The change is listed with the type before and after, and when it was found | ⬜ | Automated: `event-pages.spec.ts`, `tests-integration/events.test.ts` |
 | TC-082 | Plan regression page | 1. Navigate to `/databases/[id]/plans` | Plan timeline with shape hash changes + regression markers | ⬜ | |
-| TC-083 | PgBouncer page | 1. Navigate to `/databases/[id]/pooler` | Pool stats dashboard (or "not configured" message) | ⬜ | Requires PgBouncer |
+| TC-083 | PgBouncer setup | 1. Open `/databases/[id]/pooler` as an owner<br>2. Enter the address of a normal database, then of PgBouncer, and save<br>3. Remove it | The first is refused with the reason. The second shows the pools, and the address isn't shown again. After removing, the form is back | ⬜ | Automated: `e2e-fullstack/health.spec.ts`, `tests-integration/pooler.test.ts` |
 | TC-084 | ~~Cost estimator page~~ | — | Removed from the product on 2026-08-26 | N/A | Do not test |
 
 ---
@@ -234,7 +234,7 @@ pnpm db:seed
 |----|-----------|-------|----------------|--------|-------|
 | TC-124 | Query Percentiles Tracking | 1. Query `/api/databases/:id/queries/percentiles` | Returns P50, P95, P99, and variance ratio per query | ⬜ | Spec §3 |
 | TC-125 | Storage I/O Diagnostics | 1. Query `/api/databases/:id/io-diagnostics` | Returns `track_io_timing` status and queries with disk stall warnings | ⬜ | Spec §4 |
-| TC-126 | Autovacuum Starvation Sentinel | 1. Query `/api/databases/:id/autovacuum/starvation` | Returns worker saturation status and starved table dead tuple metrics | ⬜ | Spec §5 |
+| TC-126 | Autovacuum workers and waiting tables | 1. Look at "Autovacuum" on the Vacuum tab<br>2. Repeat with a monitoring user without `pg_monitor` | Busy workers and tables past their limit. Without the role, it says that workers can't be seen | ⬜ | Automated: `tests-integration/health.test.ts` |
 | TC-127 | Remote Session Termination API | 1. POST `/api/databases/:id/sessions/:pid/terminate` with Admin role | Executes `pg_terminate_backend` and returns termination confirmation | ⬜ | Spec §6.2 |
 | TC-128 | Slack interaction endpoint | 1. POST a form-encoded `payload` to `/api/webhooks/slack/interactions` with a valid Slack signature<br>2. Repeat with a wrong signature<br>3. Repeat with `SLACK_SIGNING_SECRET` unset | 1. Backend PID is terminated<br>2. `401`, nothing terminated<br>3. `503`, nothing terminated | ⬜ | Spec §6.1. The Slack button itself is not sent yet. Automated: `security.spec.ts` (step 3 only) |
 | TC-129 | Writes on monitored databases are blocked | 1. POST `SELECT 1; DELETE FROM <table>` as `overrideQueryText` to `/api/databases/:id/queries/1/explain` | Error returned, no rows deleted | ⬜ | Automated: `tests-integration/read-only.test.ts` |
@@ -251,6 +251,9 @@ pnpm db:seed
 | TC-140 | Statistics reset | 1. Run `SELECT pg_stat_statements_reset()` on the monitored database<br>2. Wait for a check | No negative or sudden huge numbers | ⬜ | Automated: `tests-integration/query-windows.test.ts` |
 | TC-141 | Members can't change alerts | 1. Sign in as a member<br>2. Open the Alerts page | Rules and channels can be read but not changed or tested | ⬜ | Automated: `event-pages.spec.ts`, `tests-integration/default-alerts.test.ts` |
 | TC-142 | A failed request is shown | 1. Stop the API<br>2. Open Alerts, Server events and Schema | Each says that it couldn't load, never that all is well | ⬜ | Automated: `event-pages.spec.ts` |
+| TC-143 | Clients waiting for PgBouncer | 1. Turn on "Pool Exhaustion"<br>2. Open more transactions than the pool has connections | The Pooler page shows who waits and for how long, and one alert fires. It resolves when nobody waits | ⬜ | Automated: `tests-integration/pooler.test.ts` |
+| TC-144 | Members can't change PgBouncer | 1. Sign in as a member<br>2. Open the Pooler page | The pools can be seen, the address can't be set, changed or removed | ⬜ | Automated: `health-pages.spec.ts`, `tests-integration/pooler.test.ts` |
+| TC-145 | Slots and replicas that are gone | 1. Create a replication slot and wait for a check<br>2. Drop it and wait again | It is listed with the SQL to drop it, then no longer listed | ⬜ | Automated: `tests-integration/health.test.ts` |
 
 ---
 
@@ -272,8 +275,8 @@ pnpm db:seed
 | Team Management | 7 | | | | |
 | UI / UX | 10 | | | | |
 | Retention & Security | 4 | | | | |
-| Spec 5 Extended Features (Phase 11) | 19 | | | | |
-| **TOTAL** | **96** | | | | |
+| Spec 5 Extended Features (Phase 11) | 22 | | | | |
+| **TOTAL** | **99** | | | | |
 
 ### Approval
 

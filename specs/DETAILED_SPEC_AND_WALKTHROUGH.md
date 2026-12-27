@@ -436,7 +436,8 @@ erDiagram
 
 **`monitored_databases`** — Central entity linking all monitoring data:
 - `connection_string_encrypted` — AES-256-GCM encrypted (format: `iv:authTag:ciphertext`)
-- `pgbouncer_connection_string_encrypted` — Optional AES-256-GCM encrypted PgBouncer admin connection. No API or UI sets it yet (§13)
+- `pgbouncer_connection_string_encrypted` — Optional AES-256-GCM encrypted PgBouncer admin connection, set on the Pooler page. Never sent to a browser
+- `check_status` — For the checks `replication`, `slots` and `pooler`: `at`, when it last worked (its rows have the same `captured_at`), and `error`, why the latest one failed. Tells "found none" and "couldn't check" apart (`lib/check-status.ts`)
 - `cpu_cores` — CPU cores of the server, entered by the user. The CPU pressure check is off while it is null
 - `is_active` — Controls whether the scheduler polls this database (stored as varchar `"true"/"false"`)
 - All child tables cascade on delete
@@ -489,6 +490,7 @@ erDiagram
 | `0017_table_size_history_indexes.sql` | Table size history indexes |
 | `0018_server_connections_cpu_pressure.sql` | Server-wide connection and on-CPU counts, CPU cores, `cpu_pressure` and `plan_regression` alert types |
 | `0019_query_periods.sql` | Per-check query columns. `calls` becomes `bigint`, which rewrites `query_stats` and locks it meanwhile (about 1 s for 860,000 rows in a test) |
+| `0020_pooler_and_checks.sql` | Pool user and longest wait in `pooler_snapshots`, `check_status` in `monitored_databases` |
 
 The `migrate.ts` script runs Drizzle migrations **then** creates six TimescaleDB hypertables idempotently via raw SQL. The other five are created inside migrations `0008`, `0009` and `0011`.
 
@@ -632,6 +634,7 @@ Each rule generates `GeneratedHint` objects that are:
 | `replication_slot_stalled` | No: a consumer restart would alert | none |
 | `connection_spike` | No: compares only two checks | 50% |
 | `cpu_pressure` | No: needs `cpu_cores` | 100% |
+| `pool_exhaustion` | No: needs the address of PgBouncer | 1 waiting client |
 
 - Adding a database creates its recommended rules in the same transaction, if the plan includes alerting (trials do). They have no channels, so alerts show only in the dashboard until one is saved.
 - Existing databases, and organizations that upgrade from Free, use "Turn on recommended alerts". It adds only the missing types and never changes or re-enables a saved rule.
@@ -644,7 +647,7 @@ Each rule generates `GeneratedHint` objects that are:
 2. Map rule-engine hints to alert types via `hintToAlertType()`
 3. Generate deduplication fingerprint via `generateFingerprint()`
 4. For each hint:
-   - Skip it if its value is below the rule's threshold. Hints without a value have no adjustable threshold: plan regressions, stalled slots, the pooler, a replica that is not streaming, and a slot whose WAL is `unreserved` or `lost`
+   - Skip it if its value is below the rule's threshold. Hints without a value have no adjustable threshold: plan regressions, stalled slots, a replica that is not streaming, and a slot whose WAL is `unreserved` or `lost`
    - If no open alert has its fingerprint → insert one. Every alert is stored and shown separately
    - If the open alert was a warning and is now critical → update it
 5. Send at most one message per alert type. It describes the most severe alert and says how many more there are. It is sent when:
@@ -680,7 +683,7 @@ Generates unique strings per alert type:
 | cpu_pressure | `cpu_pressure:{dbId}` |
 | replication_lag | `repl_lag:{dbId}:{replicaName}` |
 | monitoring_failure | `monitor_fail:{dbId}` |
-| pool_exhaustion | `pool_exhaust:{dbId}:{poolName}` |
+| pool_exhaustion | `pool_exhaust:{dbId}:{poolName}:{userName}` |
 | plan_regression | `plan_regress:{dbId}:{queryid}` |
 | wal_retention_risk | `wal_retention:{dbId}:{slotName}` |
 | replication_slot_stalled | `slot_stalled:{dbId}:{slotName}` |
@@ -857,27 +860,14 @@ Exposed via `POST /api/databases/:id/indexes/simulate` with `{ indexDdl, testQue
 
 ### 6.10 Vacuum Health Collector
 
-**File:** `src/collector/vacuum-health-collector.ts`
+**Files:** `src/collector/vacuum-health-collector.ts`, `autovacuum.ts`, `checkpoints.ts`
 
-Collects two types of data:
+Runs every 5 minutes. Each part can fail without stopping the others.
 
-**Table Bloat Stats** (per-table):
-- n_live_tup, n_dead_tup, dead_tup_ratio
-- Table/total size in bytes
-- Last vacuum/autovacuum/analyze timestamps
-- Vacuum/autovacuum counts
-- Sequential vs. index scan counts
-
-**Database Health Snapshots** (cluster-wide):
-- Cache hit ratio (from `pg_stat_database`)
-- Checkpoints (requested + timed) from `pg_stat_bgwriter`
-- Buffer stats, DB size, backend count
-- Transaction commit/rollback counts
-- Conflicts, deadlocks, temp file bytes
-- Checkpoint write/sync time, WAL velocity, archiver success and failure counts
-- Transaction ID age and wraparound percentage
-
-Also records per-table HOT update ratio, cache hit ratios and estimated bloat, table size history, and autovacuum starvation events.
+- **Tables** (`table_bloat_stats`): the 100 with the most dead rows and the 100 largest, in every schema except TimescaleDB's own. Dead and live rows, sizes, vacuum and analyze times and counts, scans, HOT updates, cache hits, and estimated empty space. The estimate is the table's size less `live rows × (4 + (24 + average width) rounded up to 8)`, and is empty before the first `ANALYZE`.
+- **Sizes** (`table_size_history`): once an hour. Growth per day is measured against the oldest size of the last 7 days, and needs half a day. No forecast of a full disk: PostgreSQL doesn't know the size of its disk.
+- **Database** (`db_health_snapshots`): cache hit, size, connections, commits, rollbacks, conflicts, deadlocks, temp files, checkpoints (`pg_stat_checkpointer` from PostgreSQL 17, else `pg_stat_bgwriter`), WAL archiving, WAL per minute (from the position at the last check, in `metrics.last_wal_lsn`), and transaction ID age as a share of the 2^31 at which PostgreSQL stops writing.
+- **Autovacuum starvation** (`autovacuum_starvation_events`): tables past their autovacuum limit with over 10,000 dead rows and over 20%.
 
 ### 6.11 Data Retention
 
@@ -890,9 +880,9 @@ Also records per-table HOT update ratio, cache hit ratios and estimated bloat, t
 - Runs on startup + every 24h
 - Determines tier per monitored database via org → plan lookup
 - An active trial is stored as `free`, so trial data is kept for 1 day, not the 30 days `plan-limits.ts` promises
-- Not purged: `replication_slot_snapshots`, `autovacuum_starvation_events`, `metric_rollups`
-- Purges from 18 tables in order:
-  1. `sessions_snapshot` → 2. `snapshots` → 3. `root_cause_hints` → 4. `alerts` (resolved only) → 5. `query_stats` → 6. `explain_captures` → 7. `index_recommendations` (dismissed only) → 8. `table_bloat_stats` → 9. `db_health_snapshots` → 10. `query_suggestions` → 11. `table_size_history` → 12. `replication_snapshots` → 13. `log_insights` → 14. `db_error_stats` → 15. `query_plan_snapshots` → 16. `pooler_snapshots` → 17. `schema_events` → 18. `schema_snapshots`
+- Not purged: `metric_rollups`
+- Purges from 20 tables in order:
+  1. `sessions_snapshot` → 2. `snapshots` → 3. `root_cause_hints` → 4. `alerts` (resolved only) → 5. `query_stats` → 6. `explain_captures` → 7. `index_recommendations` (dismissed only) → 8. `table_bloat_stats` → 9. `db_health_snapshots` → 10. `query_suggestions` → 11. `table_size_history` → 12. `replication_snapshots` → 13. `log_insights` → 14. `db_error_stats` → 15. `query_plan_snapshots` → 16. `pooler_snapshots` → 17. `schema_events` → 18. `schema_snapshots` → 19. `replication_slot_snapshots` → 20. `autovacuum_starvation_events`
 
 ### 6.12 Replication Lag Collector
 
@@ -901,8 +891,7 @@ Also records per-table HOT update ratio, cache hit ratios and estimated bloat, t
 - Queries `pg_stat_replication` on each monitored database
 - Computes byte lag via `pg_wal_lsn_diff(sent_lsn, replay_lsn)`
 - Captures: replica name, state (streaming/catchup/startup), write/flush/replay lag intervals, client address
-- Silently skips databases with no replicas (zero overhead)
-- Inserts into `replication_snapshots` table
+- Inserts into `replication_snapshots`, and records the check in `check_status`, also when there are no replicas
 - Emits `replication_lag` hints from the rule's threshold (30 s by default), or whenever a replica is not streaming
 
 ### 6.13 Log Insights Collector (Server Events)
@@ -942,13 +931,14 @@ Detects structural execution plan changes, cost spikes, and degraded access path
 
 **File:** `src/collector/pooler-collector.ts`
 
-Collects PgBouncer pool metrics. Only active when `pgbouncer_connection_string_encrypted` is configured:
+For databases with a PgBouncer address (`pgbouncer_connection_string_encrypted`), every 5 minutes:
 
-1. Connects to PgBouncer admin console with `prepare: false` (PgBouncer doesn't support prepared statements)
-2. Executes `SHOW POOLS` to get per-pool metrics
-3. Stores snapshots in `pooler_snapshots` hypertable
-4. Generates `pool_exhaustion` alerts when `cl_waiting > 0` (warning) or `cl_waiting > 5` (critical)
-5. Silently skips databases with no PgBouncer connection configured
+1. Connects to the admin console with `prepare: false` and `fetch_types: false`: it understands only its own commands
+2. Runs `SHOW POOLS`, which has one row per database and user, and leaves out the console itself
+3. Stores clients, server connections and the longest wait (`maxwait`) in `pooler_snapshots`, and the result of the check in `check_status`
+4. Emits `pool_exhaustion` for each pool with waiting clients: critical over 5, else warning. The number is compared with the rule's threshold
+
+The address is tried before it is saved, has to end in `/pgbouncer`, and is never sent back. Removing it deletes the pool numbers too.
 
 ### 6.16 Schema Diff Collector
 
@@ -1079,11 +1069,11 @@ Replication and log insights are meant to be Pro+, but their routes do not enfor
 | `/databases/[id]/alerts` | `databases/[id]/alerts/page.tsx`, `components/alerts/` | Alert history of a period, open ones first, with details beside it; all rules in one table with one "Save changes"; one set of channels for the database. The filters and the open alert (`?alert=`) are kept in the address |
 | `/databases/[id]/queries` | `databases/[id]/queries/page.tsx`, `components/queries/` | Queries of a period (1h to 30d, custom, or since reset), compared with another one: "What got slower", suggestions, a table with search, filters and sorting, and the details of a query beside it. The period and the open query (`?query=`) are kept in the address. See §7.5 |
 | `/databases/[id]/indexes` | `databases/[id]/indexes/page.tsx` | Index advisor — default table view (toggleable to cards), reclaimable disk space & seq scan summary, search, sort, filter chips, CONCURRENTLY safe DDL, expandable indexdef, HypoPG simulation |
-| `/databases/[id]/health` | `databases/[id]/health/page.tsx` | Health score banner (0-100) + 4-tab layout (Overview/VACUUM & Bloat/Storage/Replication) with search, sort, filter, expandable rows, copy-to-clipboard VACUUM commands, disk growth sparklines |
+| `/databases/[id]/health` | `databases/[id]/health/page.tsx`, `components/health/` | What needs attention, most serious first; 10 numbers of the last 24 hours; and the tabs Vacuum, Storage and Replication (`?tab=`), with the open table (`?table=`) or slot (`?slot=`) in the address. The rules are in `lib/health.ts`. A failed part is named, never counted as good |
 | `/databases/[id]/logs` | `databases/[id]/logs/page.tsx`, `components/events/` | Server events: deadlocks, rollbacks, conflicts and temp files of a period, a chart, and a list of events with causes and advice |
 | `/databases/[id]/config` | `databases/[id]/config/page.tsx` | GUC advisor — hardware profile form, per-setting status, copyable `ALTER SYSTEM` and `postgresql.conf` output |
 | `/databases/[id]/plans` | `databases/[id]/plans/page.tsx` | Plan regression timeline — multi-factor regression scoring, side-by-side diffing (`PlanDiffVisualizer`), SVG map tree (`PlanTreeVisualizer`), flat list (`PlanListView`), cost evolution chart, on-demand capture |
-| `/databases/[id]/pooler` | `databases/[id]/pooler/page.tsx` | PgBouncer pool stats — active/waiting clients, pool utilization |
+| `/databases/[id]/pooler` | `databases/[id]/pooler/page.tsx`, `components/pooler/` | PgBouncer: setup form (owners and admins), clients waiting and served, the last 24 hours, and all pools with their user |
 | `/databases/[id]/schema` | `databases/[id]/schema/page.tsx`, `components/schema/` | Schema changes of a period by day, with search, a type filter, and the form before and after |
 | `/onboarding` | `onboarding/page.tsx` | 7-step onboarding wizard (connection validation, capability detection, setup SQL, Slack config) |
 | `/settings/billing` | `settings/billing/page.tsx` | Billing/subscription management |
@@ -1278,20 +1268,19 @@ Rules:
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `GET` | `/api/databases/:id/vacuum-stats` | Latest table bloat stats |
-| `GET` | `/api/databases/:id/health` | Current + 24h health history |
-| `GET` | `/api/databases/:id/cache-hit` | Per-table cache hit ratios |
-| `GET` | `/api/databases/:id/disk-growth` | Table size history + growth forecast |
-| `GET` | `/api/databases/:id/xid-per-table` | Transaction ID age per table |
-| `GET` | `/api/databases/:id/autovacuum/starvation` | Worker pool saturation & starved tables sentinel |
+| `GET` | `/api/databases/:id/vacuum-stats` | Tables of the last check: `{tables, capturedAt}` |
+| `GET` | `/api/databases/:id/health` | `{current, history, day}`: the latest numbers, 24 hours of them, and what was counted in those 24 hours |
+| `GET` | `/api/databases/:id/disk-growth` | Table sizes, growth per day, and one size per day for 30 days |
+| `GET` | `/api/databases/:id/xid-per-table` | Asks the database: transaction ID age per table, as a share of 2^31. 502 when it can't be asked |
+| `GET` | `/api/databases/:id/autovacuum/starvation` | Asks the database: `{enabled, maxWorkers, running, waiting, recentEvents}`. `running` is null without `pg_read_all_stats`. 502 when it can't be asked |
 
 ### Replication
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `GET` | `/api/databases/:id/replication` | Current replication snapshot (per-replica) |
-| `GET` | `/api/databases/:id/replication/history` | Replication lag time-series |
-| `GET` | `/api/databases/:id/replication/slots` | Replication slots and retained WAL |
+| `GET` | `/api/databases/:id/replication` | Replicas of the last check: `{replicas, capturedAt, error}` |
+| `GET` | `/api/databases/:id/replication/history` | The worst lag of each replica per step (`?hours=`, up to 168) |
+| `GET` | `/api/databases/:id/replication/slots` | Slots of the last check: `{slots, capturedAt, error}` |
 
 ### Log Insights
 
@@ -1310,8 +1299,11 @@ Rules:
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `GET` | `/api/databases/:id/pooler` | Latest PgBouncer pool snapshot (§2.12) |
-| `GET` | `/api/databases/:id/pooler/history` | Pool metrics 24h time series (§2.12) |
+| `GET` | `/api/databases/:id/pooler` | `{configured, access, checkedAt, error, pools}` (§2.12) |
+| `GET` | `/api/databases/:id/pooler/history` | Clients waiting and served in the last 24 hours, all pools together (§2.12) |
+| `POST` | `/api/databases/:id/pooler/test` | Tries an `address` without saving it. Owners and admins |
+| `PUT` | `/api/databases/:id/pooler` | Saves an `address` that works. Owners and admins |
+| `DELETE` | `/api/databases/:id/pooler` | Removes the address and the pool numbers. Owners and admins |
 
 ### Remote Remediation & ChatOps
 
@@ -1560,27 +1552,27 @@ pnpm dev                          # Start collector (3001) + web (3000)
 | 5 | Index Advisor | ✅ Unused + missing detection | ✅ Full + HypoPG simulation | **Complete** |
 | 5 | HypoPG Index Simulation | ❌ Always reports zero cost | ✅ Inline UI on missing index cards | **Broken** |
 | 5 | Cache Hit Ratio Monitor | ✅ DB-level + per-table (`pg_statio_user_tables`) | ✅ Health page table + chart | **Complete** |
-| 6 | VACUUM/Bloat Advisor | ✅ Table bloat + health + per-table guidance | ✅ Full | **Complete** |
-| 6 | TX ID Wraparound Risk | ✅ `age(datfrozenxid)` tracking | ✅ Warning/critical badge + alert banner | **Complete** |
-| 6 | Table & Disk Growth Forecast | ✅ Daily size sampling + 7-day projection | ✅ Growth rate + days-to-limit table | **Complete** |
-| 7 | Replication Lag Monitor | ✅ `pg_stat_replication` + root-cause hints | ✅ Per-replica state/lag table + warning banner | **Complete** |
+| 6 | VACUUM/Bloat Advisor | ✅ Dead rows, estimated bloat and autovacuum limits, in all schemas | ✅ What needs attention, and SQL per table | **Complete** |
+| 6 | TX ID Wraparound Risk | ✅ `age(datfrozenxid)` against 2^31 | ✅ Tile, warning and oldest tables | **Complete** |
+| 6 | Table & Disk Growth | ✅ Hourly sizes, growth over 7 days | ✅ Growth per day. No days until the disk is full: its size is unknown | **Complete** |
+| 7 | Replication Lag Monitor | ✅ `pg_stat_replication` + root-cause hints | ✅ Replicas of the last check and their lag over 24 hours | **Complete** |
 | 8 | Log Insights | ✅ `pg_stat_database` + `pg_stat_activity` + delta tracking | ✅ Server events page | **Complete** |
 | 8 | Schema Change Markers | ✅ Schema diff collector + event tracking | ✅ Schema page + chart overlay markers | **Complete** |
 | 9 | Query Plan Regression Detection | ✅ EXPLAIN capture + plan shape hash diffing | ✅ Plans page with timeline + regression markers | **Complete** |
-| 9 | PgBouncer Awareness | ⚠️ Collector works, but no way to set the connection | ✅ Pooler page with pool utilization dashboard | **Partial** |
+| 9 | PgBouncer Awareness | ✅ `SHOW POOLS`, alert for waiting clients | ✅ Pooler page with setup | **Complete** |
 | 9 | Onboarding Wizard | ✅ Validate + capabilities endpoints | ✅ 7-step guided setup at /onboarding | **Complete** |
 | 11 | P95/P99 Percentiles & Tail Latency | ✅ Continuous log-normal estimation algorithm | ✅ API endpoint + serializers | **Complete** |
 | 11 | Storage I/O Diagnostics (`track_io_timing`) | ✅ `pg_settings` check + stall heuristics | ✅ Diagnostics API + suggestion rules | **Complete** |
-| 11 | Autovacuum Starvation Sentinel | ✅ Worker pool saturation + starved candidate queries | ✅ Starvation API + event tracking | **Complete** |
+| 11 | Autovacuum Starvation Sentinel | ✅ Workers, and tables past their autovacuum limit | ✅ Vacuum tab of Health | **Complete** |
 | 11 | Remote Session Termination | ✅ `pg_terminate_backend` API | ❌ No dashboard button | **Partial** |
 | 11 | Slack ChatOps Termination | ⚠️ Endpoint secured; button never sent | — | **Not working** |
 | 11 | Metric Rollups | ❌ Not scheduled, table missing | ❌ Hook unused | **Not working** |
-| 12 | Replication Slot WAL Sentinel | ✅ `pg_replication_slots` LSN diff + alert triggers | ✅ Slot table + drop slot action on Health/Replication | **Complete** |
+| 12 | Replication Slot WAL Sentinel | ✅ `pg_replication_slots` LSN diff + alert triggers | ✅ Slots of the last check; SQL to drop one only when nothing reads from it | **Complete** |
 | 12 | Invalid & Redundant Index Detector | ✅ `indisvalid=false` + `indkey` subset queries | ✅ Card & Table views + safe concurrent DDL | **Complete** |
 | 12 | B-Tree Index Bloat Estimator | ✅ Tuple packing vs page allocation heuristic | ✅ REINDEX CONCURRENTLY advisor & filter chip | **Complete** |
 | 12 | Lock Queue Storm & Cascading Blocker | ✅ Root blocker & DDL exclusivity heuristics | ✅ Critical alert rule + kill query generation | **Complete** |
-| 12 | Checkpoint Sync/Write & WAL Velocity | ✅ `pg_stat_bgwriter`, `pg_stat_archiver`, LSN rate | ✅ Gauges on Health Overview | **Complete** |
-| 12 | HOT Update Efficiency & Autovacuum Tuner | ✅ `n_tup_hot_upd` / `n_tup_upd` tracking | ✅ Table bloat column + fillfactor/scale advice | **Complete** |
+| 12 | Checkpoint Sync/Write & WAL Velocity | ✅ Checkpoints on every version, `pg_stat_archiver`, LSN rate | ✅ Tiles on Health, warnings for early checkpoints and failing archiving | **Complete** |
+| 12 | HOT Update Efficiency & Autovacuum Tuner | ✅ `n_tup_hot_upd` / `n_tup_upd` tracking | ✅ Column and advice in a table's details | **Complete** |
 | — | Data Retention | ✅ Tier-based (Free=1d, Pro=30d, Team=90d) | — | **Complete** |
 | 13 | GUC Configuration Advisor | ✅ 19 settings | ✅ Config page | **Complete** |
 | 13 | AI Query Optimizer | ✅ Gemini / OpenAI / heuristic | ✅ Modal on Queries + Plans | **Complete** |
@@ -1616,11 +1608,9 @@ Found by comparing this spec with commit `5683a7c`. The Slack endpoint, Stripe b
 | Onboarding wizard drops the organization name | `apps/web/src/app/onboarding/page.tsx` | The name is never saved. No page links to the wizard |
 | Rollups do not work | `collector/rollup-collector.ts`, `packages/db/drizzle/` | Nothing schedules them and no migration creates `metric_rollups` |
 | `/pricing` is not a public route | `apps/web/src/middleware.ts` | Signed-out visitors are sent to sign-in |
-| PgBouncer connection cannot be configured | `routes/databases.ts` | The Pooler page stays empty unless the column is set by hand |
 | Trial data is purged after 1 day | `collector/retention.ts` | Retention ignores trial status |
 | Generic plans are never used | `lib/explain-executor.ts` | `safeQuery` rejects `PREPARE`, so plans rely on substituted values |
 | Deleting a database leaves its PagerDuty incidents open | `routes/databases.ts` | No `resolve` event is sent |
-| `pool_exhaustion` cannot be turned on in the UI | `alerting/default-rules.ts` | It needs an API call, and a PgBouncer connection, which cannot be configured either |
 | Alerts continue without a paid plan | `alerting/engine.ts` | Rules keep alerting after a trial ends or a plan is downgraded |
 | Summary may be slow with many databases | `routes/summary.ts` | `db_health_snapshots` and `replication_snapshots` have no index by database and time |
 | Two alert types never fire | `alerting/fingerprint.ts` | `invalid_indexes` and `checkpoint_sync_stall` have no emitter |

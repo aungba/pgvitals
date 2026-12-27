@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { autovacuum, health, healthTables, pooler, poolerHistory, replicaHistory, replicas, slots, tableSizes, tableXids } from "./health-data";
 import { alertSettings, alertsBetween, eventHistory, insightsBetween, overviewAt, queriesBetween, schemaEventsBetween, sessionsOf, snapshotsBetween, summary, trendsBetween } from "./sample-data";
 
 export const MOCK_DB_ID = "00000000-0000-0000-0000-000000000001";
@@ -7,20 +8,16 @@ export const OTHER_DB_ID = "00000000-0000-0000-0000-000000000002";
 /** What the API sends for a database it has just started to watch, by the end of the address. */
 const EMPTY_RESPONSES: Record<string, unknown> = {
   "/index-recommendations": { recommendations: [] },
-  "/vacuum-stats": { tables: [], capturedAt: null },
-  "/health": { current: null, history: [] },
-  "/cache-hit": { tables: [], capturedAt: null },
-  "/disk-growth": { tables: [], history: [], capturedAt: null },
-  "/xid-per-table": { freezeMaxAge: 200_000_000, tables: [] },
-  "/replication": { replicas: [], capturedAt: null },
-  "/replication/history": { history: [] },
-  "/replication/slots": { slots: [], capturedAt: null },
   "/queries/plan-tracked": { queryids: [] },
-  "/pooler": { pools: [] },
-  "/pooler/history": { history: [] },
   "/api/org": { org: { id: "org-1", name: "Mock Org", planTier: "pro", createdAt: "2026-01-01T00:00:00Z" } },
   "/api/org/members": { members: [] },
   "/api/invitations": { invitations: [] },
+};
+
+/** Health and Pooler, by the end of the address. */
+const HEALTH_RESPONSES: Record<string, () => unknown> = {
+  "/health": health, "/vacuum-stats": healthTables, "/autovacuum/starvation": autovacuum, "/xid-per-table": tableXids, "/disk-growth": tableSizes,
+  "/replication": replicas, "/replication/history": replicaHistory, "/replication/slots": slots, "/pooler": pooler, "/pooler/history": poolerHistory,
 };
 
 export async function setupApiMocks(page: Page) {
@@ -79,6 +76,9 @@ export async function setupApiMocks(page: Page) {
     if (path === `/api/databases/${MOCK_DB_ID}/log-insights`) return json(insightsBetween(url.searchParams));
     if (path === `/api/databases/${MOCK_DB_ID}/error-stats`) return json(eventHistory(url.searchParams));
     if (path === `/api/databases/${MOCK_DB_ID}/schema-events`) return json(schemaEventsBetween(url.searchParams));
+
+    const healthPart = HEALTH_RESPONSES[path.replace(`/api/databases/${MOCK_DB_ID}`, "")];
+    if (healthPart && method === "GET") return json(healthPart());
 
     // 3. GET /api/databases/:id/query-stats/status
     if (path === `/api/databases/${MOCK_DB_ID}/query-stats/status`) {

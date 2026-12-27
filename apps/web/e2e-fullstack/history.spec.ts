@@ -34,7 +34,7 @@ test.describe("Historical data", () => {
     expect(snapshots.at(-1)?.connectionCount).toBe(20);
   });
 
-  test("table growth is recorded and forecast on the Health page", async ({ page, stack }) => {
+  test("table growth is recorded and shown on the Health page", async ({ page, stack }) => {
     const id = await stack.addDatabase("growth-db");
     const recorded = async () =>
       Number(
@@ -54,8 +54,7 @@ test.describe("Historical data", () => {
     await expect.poll(recorded, { timeout: 20_000 }).toBe(1);
 
     await page.goto(`/databases/${id}/health`);
-    await page.getByRole("button", { name: /Storage/ }).click();
-    await expect(page.getByText("Disk Growth Forecast")).toBeVisible();
-    await expect(page.getByRole("row", { name: /e2e_orders.*KB\/d/ })).toBeVisible();
+    await page.getByRole("button", { name: "Storage" }).click();
+    await expect(page.getByRole("row", { name: /e2e_orders.*\+.* KB\/day/ })).toBeVisible();
   });
 });

@@ -22,6 +22,7 @@ export function Panel({
   width = 330,
   grow = 1,
   flush = false,
+  id,
   children,
 }: {
   title: string;
@@ -32,10 +33,12 @@ export function Panel({
   grow?: number;
   /** No padding, for tables and lists that touch the edges. */
   flush?: boolean;
+  /** For links to this panel. */
+  id?: string;
   children: ReactNode;
 }) {
   return (
-    <section className={styles.panel} style={{ flex: `${grow} 1 min(${width}px, 100%)` }}>
+    <section id={id} className={styles.panel} style={{ flex: `${grow} 1 min(${width}px, 100%)` }}>
       <div className={styles.head}>
         <h2>{title}</h2>
         {aside && <div className={styles.aside}>{aside}</div>}

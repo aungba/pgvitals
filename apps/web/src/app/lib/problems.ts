@@ -1,6 +1,6 @@
 import type { FindingStep } from "../components/ui/Finding";
 import type { Problem, Session } from "./api";
-import { formatBytes, formatDuration, formatNumber, plural } from "./format";
+import { formatBytes, formatDuration, formatMs, formatNumber, plural } from "./format";
 import { countStates, isOpenTransaction } from "./sessions";
 
 /* ===================================================================
@@ -249,7 +249,7 @@ function replication({ details: d }: Problem): Text {
       { label: "Where", value: replica, note: str(d.client_addr) || undefined },
       { label: "Still to copy", value: formatBytes(num(d.byte_lag)) },
     ],
-    more: { label: "Open Health", segment: "/health" },
+    more: { label: "Open Health", segment: "/health?tab=replication" },
   };
 }
 
@@ -269,7 +269,7 @@ function slot({ type, details: d }: Problem): Text {
         note: "Only if you don't need this replica or consumer any more. Otherwise start it again.",
       },
     }),
-    more: { label: "Open Health", segment: "/health" },
+    more: { label: "Open Health", segment: "/health?tab=replication" },
   };
 }
 
@@ -291,8 +291,8 @@ function poolExhaustion({ details: d }: Problem): Text {
   return {
     title: str(d.pool_name) ? `The pool ${str(d.pool_name)} is full` : "A connection pool is full",
     steps: [
-      { label: "What we saw", value: `${plural(num(d.cl_waiting), "client")} waiting`, note: "For a connection from PgBouncer" },
-      { label: "Where", value: str(d.pool_name) },
+      { label: "What we saw", value: `${plural(num(d.cl_waiting), "client")} waiting`, note: num(d.max_wait_ms) ? `The first one for ${formatMs(num(d.max_wait_ms))}` : "For a connection from PgBouncer" },
+      { label: "Where", value: str(d.pool_name), note: str(d.user_name) ? `User ${str(d.user_name)}` : undefined },
       { label: "Why", value: `${num(d.sv_active)} of its connections are busy`, note: `${num(d.sv_idle)} free` },
     ],
     more: { label: "Open Pooler", segment: "/pooler" },

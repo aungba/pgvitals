@@ -44,7 +44,7 @@ export const ALERT_TYPES: Record<string, AlertTypeInfo> = {
     name: "CPU Pressure", unit: "% of the cores",
     description: "Queries need this share of the CPU cores over 6 checks. An estimate: PostgreSQL doesn't report CPU use.",
   },
-  pool_exhaustion: { name: "Pool Exhaustion", description: "Clients wait for a connection from PgBouncer." },
+  pool_exhaustion: { name: "Pool Exhaustion", unit: "clients", description: "This many clients wait for one PgBouncer pool. Needs the address of PgBouncer, on the Pooler page." },
 };
 
 export const alertName = (type: string) =>

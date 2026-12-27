@@ -1,0 +1,41 @@
+.form {
+  display: grid;
+  gap: 8px;
+}
+
+.form label {
+  display: grid;
+  gap: 3px;
+  font-weight: 600;
+}
+
+.form input {
+  width: 100%;
+  height: 32px;
+  padding: 0 9px;
+  background: var(--c-panel);
+  border: 1px solid var(--c-control);
+  border-radius: var(--c-radius-small);
+  color: var(--c-text);
+  font-family: var(--font-code);
+  font-size: 12px;
+}
+
+.form input:focus-visible {
+  outline: 2px solid var(--c-focus);
+}
+
+.form p {
+  color: var(--c-muted);
+}
+
+.form p.works {
+  color: var(--c-link);
+  font-weight: 600;
+}
+
+@media (pointer: coarse) {
+  .form input {
+    height: 42px;
+  }
+}

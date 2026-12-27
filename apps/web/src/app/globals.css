@@ -641,13 +641,6 @@ h4 { font-size: 1.1rem; }
   background: var(--row-hover);
 }
 
-.alert-severity-dot {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-}
-
 /* ---------- Toggle Switch ---------- */
 .toggle-switch {
   position: relative;
@@ -922,152 +915,6 @@ h4 { font-size: 1.1rem; }
    Health & Vacuum Advisor — Enhanced UI
    =================================================================== */
 
-/* ---------- Health Tabs ---------- */
-.health-tabs {
-  display: flex;
-  gap: var(--space-xs);
-  margin-bottom: var(--space-lg);
-  border-bottom: 1px solid var(--border);
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-}
-
-.health-tab {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: var(--space-sm) var(--space-md);
-  font-size: 0.82rem;
-  font-weight: 500;
-  color: var(--text-muted);
-  background: none;
-  border: none;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: color var(--transition-fast);
-  border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
-}
-
-.health-tab:hover {
-  color: var(--text-secondary);
-}
-
-.health-tab[data-active="true"] {
-  color: var(--brand);
-  border-bottom-color: var(--brand);
-  font-weight: 600;
-}
-
-.health-tab-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: var(--radius-full);
-  font-size: 0.68rem;
-  font-weight: 700;
-  line-height: 1;
-}
-
-.health-tab-badge[data-severity="critical"] {
-  background: var(--signal-critical-dim);
-  color: var(--signal-critical);
-}
-
-.health-tab-badge[data-severity="warning"] {
-  background: var(--signal-warning-dim);
-  color: var(--signal-warning);
-}
-
-/* ---------- Health Score Ring ---------- */
-.health-score-banner {
-  display: flex;
-  align-items: center;
-  gap: var(--space-lg);
-  padding: var(--space-lg) var(--space-xl);
-  margin-bottom: var(--space-lg);
-  background: var(--surface);
-  background-image: var(--gradient-surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
-}
-
-.health-score-ring {
-  position: relative;
-  width: 80px;
-  height: 80px;
-  flex-shrink: 0;
-}
-
-.health-score-ring svg {
-  transform: rotate(-90deg);
-}
-
-.health-score-ring-value {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-}
-
-.health-score-ring-number {
-  font-size: 1.5rem;
-  font-weight: 800;
-  font-family: var(--font-mono);
-  line-height: 1;
-}
-
-.health-score-ring-label {
-  font-size: 0.6rem;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  margin-top: 2px;
-}
-
-.health-score-details {
-  flex: 1;
-  min-width: 0;
-}
-
-.health-score-title {
-  font-size: 1rem;
-  font-weight: 700;
-  margin-bottom: 4px;
-}
-
-.health-score-summary {
-  font-size: 0.82rem;
-  color: var(--text-secondary);
-  line-height: 1.5;
-}
-
-.health-score-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: var(--space-sm);
-}
-
-.health-score-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  border-radius: var(--radius-full);
-  font-size: 0.72rem;
-  font-weight: 600;
-  background: var(--surface-alt);
-  color: var(--text-secondary);
-}
-
 /* ---------- Table Toolbar (Search + Filters) ---------- */
 .table-toolbar {
   display: flex;
@@ -1167,70 +1014,6 @@ h4 { font-size: 1.1rem; }
   color: var(--brand);
 }
 
-/* ---------- Expandable Row ---------- */
-.expandable-row {
-  cursor: pointer;
-  transition: background var(--transition-fast);
-}
-
-.expandable-row:hover {
-  background: var(--row-hover);
-}
-
-.expand-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  border-radius: var(--radius-sm);
-  font-size: 0.7rem;
-  color: var(--text-muted);
-  transition: transform var(--transition-fast), color var(--transition-fast);
-  flex-shrink: 0;
-}
-
-.expand-icon[data-expanded="true"] {
-  transform: rotate(90deg);
-  color: var(--brand);
-}
-
-.expanded-detail {
-  background: var(--surface-alt);
-  animation: fadeIn 200ms ease-out both;
-}
-
-.expanded-detail td {
-  padding: 0 !important;
-}
-
-.expanded-detail-inner {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: var(--space-md);
-  padding: var(--space-md) var(--space-lg);
-}
-
-.detail-item {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.detail-item-label {
-  font-size: 0.7rem;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  font-weight: 600;
-}
-
-.detail-item-value {
-  font-size: 0.82rem;
-  font-family: var(--font-mono);
-  color: var(--text-primary);
-}
-
 /* ---------- Copy Button ---------- */
 .copy-btn {
   display: inline-flex;
@@ -1260,48 +1043,8 @@ h4 { font-size: 1.1rem; }
   background: var(--signal-healthy-dim);
 }
 
-/* ---------- Scan Ratio Bar ---------- */
-.scan-ratio-bar {
-  display: flex;
-  height: 6px;
-  border-radius: var(--radius-full);
-  overflow: hidden;
-  background: var(--surface-alt);
-}
-
-.scan-ratio-bar-idx {
-  background: var(--signal-healthy);
-  transition: width var(--transition-base);
-}
-
-.scan-ratio-bar-seq {
-  background: var(--signal-warning);
-  transition: width var(--transition-base);
-}
-
-/* ---------- Bloat Estimation Badge ---------- */
-.bloat-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  border-radius: var(--radius-full);
-  font-size: 0.72rem;
-  font-weight: 600;
-  font-family: var(--font-mono);
-}
-
 /* ---------- Responsive: Card Layout for Tables ---------- */
 @media (max-width: 768px) {
-  .health-score-banner {
-    flex-direction: column;
-    text-align: center;
-    padding: var(--space-md);
-  }
-
-  .health-score-chips {
-    justify-content: center;
-  }
 
   .table-toolbar {
     flex-direction: column;
@@ -1316,10 +1059,6 @@ h4 { font-size: 1.1rem; }
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
     padding-bottom: 2px;
-  }
-
-  .expanded-detail-inner {
-    grid-template-columns: repeat(2, 1fr);
   }
 
   /* Card-based layout for data tables on mobile */
