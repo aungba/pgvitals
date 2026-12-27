@@ -121,6 +121,7 @@ async function measureSessions(id: string, slots: Slots): Promise<Base> {
     db.select({ snapshotId: t.snapshotId, pid: t.pid, by: t.blockingPid }).from(t).where(and(mine, sql`${t.blockingPid} IS NOT NULL`)),
   ]);
   const slotOfSnapshot = new Map(picked.map((p) => [p.id, p.slot]));
+  const timeOfSnapshot = new Map(picked.map((p) => [p.id, p.timestamp.getTime()]));
   const during = (index: number) => index >= slots.start && index <= slots.end;
 
   // A slot with a check but none of a service's sessions has zero of them
@@ -149,7 +150,14 @@ async function measureSessions(id: string, slots: Slots): Promise<Base> {
     });
 
   for (const { app, rows } of apps.filter((a) => most(a.rows, (r) => r.open) > 0).sort((a, b) => most(b.rows, (r) => r.open) - most(a.rows, (r) => r.open)).slice(0, 3)) {
-    result.series.push(series(slots, `open ${app ?? ""}`, "Open, idle transactions", app ?? "Unknown service", "", points(rows, (r) => r.open), 1));
+    const line = points(rows, (r) => r.open);
+    // They are only counted after 5 seconds, but say since when they have been idle
+    for (const r of rows.filter((x) => x.open > 0)) {
+      const seenAt = slotOfSnapshot.get(r.snapshotId)!;
+      const began = slotOf(slots, timeOfSnapshot.get(r.snapshotId)! - (r.longest ?? 0) * 1000);
+      for (let i = Math.max(0, began); i < seenAt; i++) if (line[i] === 0) line[i] = 1;
+    }
+    result.series.push(series(slots, `open ${app ?? ""}`, "Open, idle transactions", app ?? "Unknown service", "", line, 1));
     const seen = rows.filter((r) => during(slotOfSnapshot.get(r.snapshotId)!));
     const top = seen.reduce((a, b) => (b.open > a.open ? b : a));
     const item: OpenTransactions = {

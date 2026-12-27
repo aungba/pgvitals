@@ -104,6 +104,8 @@ function stepsOf(facts: Facts, causes: Cause[]): Step[] {
   const { slots, series, schema, startedAt, endedAt, problems } = facts;
   const changes: (Omit<Step, "role"> & { key: string })[] = series.flatMap((s) => {
     if (s.result.state !== "changed") return [];
+    // Only the transactions that matter, not each one that was open at the time
+    if (s.key.startsWith("open ") && !causes.some((c) => c.id === `open_transactions ${s.key.slice(5)}` && c.verdict !== "ruled_out")) return [];
     const { index, peak, direction } = s.result.change;
     const text = stepText(s, peak, direction === "up");
     return text ? [{ key: s.key.split(" ")[0], at: timeOf(slots, index).toISOString(), text }] : [];
@@ -122,7 +124,7 @@ function stepsOf(facts: Facts, causes: Cause[]): Step[] {
   const first = Object.values(problems).filter((p) => p.confirmed).sort((a, b) => a.firstSeen.localeCompare(b.firstSeen))[0];
   return [
     ...ordered.slice(0, MAX_STEPS).map(({ key: _, ...s }, i): Step => ({ ...s, role: i === 0 ? "first" : "effect" })),
-    ...(first ? [{ at: startedAt.toISOString(), role: "noticed" as const, text: titleOfProblem(first) }] : []),
+    ...(first ? [{ at: startedAt.toISOString(), role: "noticed" as const, text: titleOfProblem(first, Object.values(problems)) }] : []),
     ...(endedAt ? [{ at: endedAt.toISOString(), role: "ended" as const, text: "It is over" }] : []),
   ].sort((a, b) => a.at.localeCompare(b.at));
 }
@@ -148,6 +150,7 @@ export function judge(facts: Facts): Analysis {
   const causes = found
     .sort((a, b) => RANK[a.verdict] - RANK[b.verdict] || supports(b) - supports(a))
     // What ended needs no first aid, and the sessions it names are gone
+    .map((c) => (c.verdict === "ruled_out" ? { ...c, now: undefined, later: undefined } : c))
     .map((c) => (facts.endedAt && c.now?.sql?.includes("pg_terminate_backend") ? { ...c, now: undefined } : c));
   const [top] = causes;
   const cause = top && (top.verdict === "likely" || top.verdict === "possible") ? top : null;

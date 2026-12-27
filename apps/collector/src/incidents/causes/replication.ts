@@ -29,7 +29,7 @@ export function slotCauses(facts: Facts): Cause[] {
   const drop = {
     title: "Start the reader again",
     text: "The WAL is removed once it has caught up. Only if the reader is gone for good, drop the slot instead. It then can't continue where it stopped:",
-    sql: `SELECT pg_drop_replication_slot(${literal(name)});`,
+    sql: `-- Only if the reader is gone for good\nSELECT pg_drop_replication_slot(${literal(name)});`,
   };
   const later = {
     title: "Limit the damage next time",

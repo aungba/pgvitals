@@ -82,10 +82,36 @@ describe("sessions and connections", () => {
     expect(judge({ ...outage, endedAt: START }).cause!.now).toBeUndefined();
     expect(judge({ ...outage, endedAt: START }).cause!.later).toBeDefined();
   });
+  it("who holds the lock stays the cause when connections drifted before, or a pool is full", () => {
+    const f = facts(["blocking_chain_long", "pool_exhaustion"], {
+      series: [
+        series("open orders", 0, 7, 58), series("open other", 0, 1, 58), series("waiting", 0, 3, 58), series("connections", 14, 25, 48, 5),
+        series("connections orders", 0, 11, 58, 3), series("connections web", 0, 4, 58, 3), ...flat,
+      ],
+      openTransactions: [{ ...stuck, sessions: 7 }, { ...stuck, app: "other", sessions: 1, longestSeconds: 9, pids: [9] }],
+      blocker: { ...blocker, openTransaction: true, waiting: 3 },
+      services: [{ app: "orders", connections: 11, idle: 4, before: 0 }, { app: "web", connections: 4, idle: 3, before: 0 }],
+    });
+    const { cause, causes, steps } = judge(f);
+    expect(cause).toMatchObject({ id: "open_transactions orders", verdict: "likely", why: "7 of its sessions ran a query and never committed. One of them, 7, holds a lock that 3 other sessions need." });
+    expect(causes.filter((c) => c.id.startsWith("connections"))).toEqual([]);
+    expect(steps.map((s) => s.text)).not.toContain("other leaves transactions open");
+  });
+  it("shares of the new connections don't add up to more than all", () => {
+    const worker = { app: "worker", connections: 40, idle: 0, before: 0 };
+    expect(verdicts(facts(["connection_exhaustion"], {
+      services: [worker, { ...worker, app: "web" }],
+      series: [series("connections", 30, 60, 57, 5), series("connections worker", 0, 40, 57, 3), series("connections web", 0, 40, 57, 3), ...flat],
+    }))).toMatchObject({ "connections worker": "possible", "connections web": "possible" });
+  });
   it("open transactions that began after the trouble aren't its cause", () => {
     expect(verdicts(facts(["connection_exhaustion"], {
       series: [series("open orders", 0, 12, 70), series("connections", 30, 85, 50, 5), ...flat], openTransactions: [stuck],
     }))).toMatchObject({ "open_transactions orders": "ruled_out" });
+    // Nobody should end sessions that aren't the cause
+    expect(judge(facts(["connection_exhaustion"], {
+      series: [series("open orders", 0, 12, 70), series("connections", 30, 85, 50, 5)], openTransactions: [stuck],
+    })).causes.find((c) => c.id === "open_transactions orders")!.now).toBeUndefined();
   });
   it("names with quotes can't break out of the SQL", () => {
     const f = { ...outage, openTransactions: [{ ...stuck, app: "x'; DROP TABLE t; --", user: 'a"b' }] };
@@ -172,7 +198,7 @@ describe("replication", () => {
   const burst = series("wal", 10, 400, 58);
 
   it("a slot without a reader", () => {
-    expect(judge(about("slot", { slot, series: [steady] }))).toMatchObject({ cause: { id: "reader", now: { sql: "SELECT pg_drop_replication_slot('cdc');" } }, causes: [{}, { id: "writes", verdict: "ruled_out" }] });
+    expect(judge(about("slot", { slot, series: [steady] }))).toMatchObject({ cause: { id: "reader", now: { sql: "-- Only if the reader is gone for good\nSELECT pg_drop_replication_slot('cdc');" } }, causes: [{}, { id: "writes", verdict: "ruled_out" }] });
   });
   it("a reader that is too slow, or a burst of writes", () => {
     expect(verdicts(about("slot", { slot: { ...slot, active: true }, series: [steady] }))).toEqual({ slow_reader: "likely", writes: "ruled_out" });

@@ -9,6 +9,8 @@ const waiting = (n: number) => `${plural(n, "session")} ${n === 1 ? "waits" : "w
 
 const blocked = (p: IncidentProblem) => Math.max(p.most, Number(p.details.blocked_count) || 0);
 
+const isQueue = (p: IncidentProblem) => p.ruleType === "lock_queue_storm" || p.ruleType === "blocking_chain_long";
+
 const TITLES: Record<string, (p: IncidentProblem) => string> = {
   connection_exhaustion: () => "Connections are running out",
   monitoring_failure: () => "PG Vitals can't reach this database",
@@ -29,15 +31,14 @@ const TITLES: Record<string, (p: IncidentProblem) => string> = {
 /** The first one names the incident, unless another is more severe. */
 const ORDER = Object.keys(TITLES);
 
-export const titleOfProblem = (p: IncidentProblem) => (TITLES[p.ruleType]?.(p) ?? p.title).slice(0, 512);
+/** @param all the problems it happened with. Two of them count waiting sessions, but not all of the same ones */
+export const titleOfProblem = (p: IncidentProblem, all: IncidentProblem[] = []) =>
+  (isQueue(p) ? waiting(Math.max(...[p, ...all.filter(isQueue)].map(blocked))) : TITLES[p.ruleType]?.(p) ?? p.title).slice(0, 512);
 
 export function titleOf(problems: IncidentProblem[]): string {
   const rank = (p: IncidentProblem) => ORDER.indexOf(p.ruleType) + 1 || ORDER.length + 1;
   const [first] = [...problems].sort(
     (a, b) => Number(b.severity === "critical") - Number(a.severity === "critical") || rank(a) - rank(b)
   );
-  // Both count waiting sessions, but not all of the same ones
-  const queue = problems.filter((p) => p.ruleType === "lock_queue_storm" || p.ruleType === "blocking_chain_long");
-  if (queue.includes(first)) return waiting(Math.max(...queue.map(blocked)));
-  return titleOfProblem(first);
+  return titleOfProblem(first, problems);
 }

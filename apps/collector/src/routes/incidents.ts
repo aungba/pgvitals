@@ -40,7 +40,10 @@ const problemList = (problems: unknown) =>
   Object.values(problems as IncidentProblems)
     .filter((p) => p.confirmed)
     .sort((a, b) => a.firstSeen.localeCompare(b.firstSeen))
-    .map(({ current: _, confirmed: __, ...p }) => ({ ...p, title: titleOfProblem(p as never) }));
+    .map((p, _, all) => {
+      const { current, confirmed, ...shown } = p;
+      return { ...shown, title: titleOfProblem(p, all) };
+    });
 
 export default async function incidentRoutes(app: FastifyInstance): Promise<void> {
   hideErrors(app, "Failed to load incidents");

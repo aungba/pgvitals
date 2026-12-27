@@ -191,7 +191,7 @@ pgvitals/
 │   │   │       ├── explain-executor.ts # EXPLAIN with parameter handling
 │   │   │       └── slack-blocks.ts   # Terminate-button Slack payload (unused, see §13)
 │   │   ├── tests-integration/        # Vitest tests on a real Postgres (199 tests, 18 files)
-│   │   ├── tests/                    # Vitest unit tests (284 tests, 24 files)
+│   │   ├── tests/                    # Vitest unit tests (286 tests, 24 files)
 │   │   │   ├── encryption.test.ts
 │   │   │   ├── redact-query.test.ts
 │   │   │   ├── fingerprint.test.ts
@@ -1604,7 +1604,7 @@ pnpm dev                          # Start collector (3001) + web (3000)
 | — | Email Alerting | ✅ Nodemailer SMTP + HTML templates | ✅ SMTP config form + test button | **Complete** |
 | — | Query Text Redaction | ⚠️ Sessions redacted, hints and alerts not | — | **Partial** |
 | — | Plan-based Feature Gating | ⚠️ Not on replication, logs, pooler, config or AI routes | — | **Partial** |
-| — | Test Suite | ✅ Vitest (520 unit tests, 199 integration tests) | ✅ Playwright (81 mocked, 27 full-stack) | **Complete** |
+| — | Test Suite | ✅ Vitest (522 unit tests, 199 integration tests) | ✅ Playwright (81 mocked, 27 full-stack) | **Complete** |
 
 > [!IMPORTANT]
 > Status here means the feature works end to end, not only that code exists. §13 explains each Partial, Broken or Not working entry.

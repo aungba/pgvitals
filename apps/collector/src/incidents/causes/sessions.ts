@@ -10,16 +10,26 @@ import { duration, ident, literal, ms, num, plural, service, shortSql } from "..
 /** Same slot or the next: checks that far apart can't tell which came first. */
 const SAME_TIME = 1;
 const has = (facts: Facts, ...rules: string[]) => rules.some((r) => facts.problems[r]);
-const connectionsMatter = (facts: Facts) => has(facts, "connection_exhaustion", "connection_hog", "connection_spike", "pool_exhaustion");
+/** Those of the server. A full pool of PgBouncer says nothing about them. */
+const connectionsMatter = (facts: Facts) => has(facts, "connection_exhaustion", "connection_hog", "connection_spike");
 const key = (app: string | null) => app ?? "";
 
-interface Effect { index: number; text: string }
+/** How many connections were added. Some services can grow while others shrink, so the total alone isn't enough. */
+function growth(facts: Facts): number {
+  const added = (series: string) => {
+    const change = changeOf(facts, series);
+    return change?.direction === "up" ? change.peak - change.before : 0;
+  };
+  return Math.max(added("connections"), facts.services.reduce((sum, s) => sum + added(`connections ${key(s.app)}`), 0));
+}
+
+interface Effect { series: string; index: number; text: string }
 
 /** What suffered. A cause has to begin before these, or with them. */
 function effects(facts: Facts): Effect[] {
   const at = (series: string, text: (peak: number) => string) => {
     const change = changeOf(facts, series);
-    return change?.direction === "up" ? [{ index: change.index, text: text(change.peak) }] : [];
+    return change?.direction === "up" ? [{ series, index: change.index, text: text(change.peak) }] : [];
   };
   return [
     ...at("connections", () => "connections started to climb"),
@@ -47,15 +57,15 @@ function openTransactions(facts: Facts): Cause[] {
     if (mine) evidence.push({ kind: "for", text: `Session ${blocker!.pid}, which ${plural(blocker!.waiting, "other session waits", "other sessions wait")} for, is one of them.` });
 
     // How much of the growth in connections these sessions explain
-    const total = changeOf(facts, "connections");
     const own = changeOf(facts, `connections ${key(o.app)}`);
-    const grown = total?.direction === "up" ? total.peak - total.before : 0;
-    const share = grown > 0 && change ? (change.peak - change.before) / grown : 0;
+    const grown = growth(facts);
+    const share = connectionsMatter(facts) && grown > 0 && change ? (change.peak - change.before) / grown : 0;
     if (share >= 0.5) {
       evidence.push({ kind: "for", text: `They keep their connections. ${name} went from ${num(own?.before ?? 0)} to ${num(own?.peak ?? o.sessions)}, which is most of the increase.` });
     }
 
-    const effect = effects(facts)[0];
+    // Who holds the lock is known. Then it only has to come before the waiting, not before everything else
+    const effect = effects(facts).find((e) => !mine || e.series === "waiting");
     let inTime = true;
     if (change && effect) {
       inTime = change.index <= effect.index + SAME_TIME;
@@ -71,17 +81,14 @@ function openTransactions(facts: Facts): Cause[] {
 
     const onlyThis = !locked(facts) && !connectionsMatter(facts) && !has(facts, "cpu_pressure");
     const likely = inTime && (mine || share >= 0.5 || onlyThis);
-    const results = [
-      ...(share >= 0.5 || connectionsMatter(facts) ? ["keep their connections"] : []),
-      ...(mine ? [`one of them, ${blocker!.pid}, holds a lock that ${plural(blocker!.waiting, "other session needs", "other sessions need")}`] : []),
-    ];
+    const holds = mine && `holds a lock that ${plural(blocker!.waiting, "other session needs", "other sessions need")}.`;
     return {
       id: `open_transactions ${key(o.app)}`,
       title: `${name} leaves transactions open`,
       verdict: likely ? "likely" : inTime ? "possible" : "ruled_out",
       why: o.sessions === 1
-        ? `One of its sessions ran a query and never committed. ${mine ? `It holds a lock that ${plural(blocker!.waiting, "other session needs", "other sessions need")}.` : "It keeps its connection and its locks, and VACUUM can't clean up behind it."}`
-        : `${o.sessions} of its sessions ran a query and never committed. They ${results.length ? results.join(", and ") : "keep their connections and locks"}.`,
+        ? `One of its sessions ran a query and never committed. ${holds ? `It ${holds}` : "It keeps its connection and its locks, and VACUUM can't clean up behind it."}`
+        : `${o.sessions} of its sessions ran a query and never committed. ${holds ? `${share >= 0.5 ? "They keep their connections, and one" : "One"} of them, ${blocker!.pid}, ${holds}` : "They keep their connections and locks."}`,
       evidence,
       now: {
         title: o.sessions === 1 ? "End the stuck transaction" : "End the stuck transactions",
@@ -150,8 +157,7 @@ function lockHolder(facts: Facts): Cause[] {
 
 function moreConnections(facts: Facts, explained: Set<string>): Cause[] {
   if (!connectionsMatter(facts)) return [];
-  const total = changeOf(facts, "connections");
-  const grown = total?.direction === "up" ? total.peak - total.before : 0;
+  const grown = growth(facts);
   const causes: Cause[] = [];
   for (const s of facts.services) {
     const change = changeOf(facts, `connections ${key(s.app)}`);
@@ -291,9 +297,9 @@ export function sessionCauses(facts: Facts): Cause[] {
     ...otherDatabases(facts),
     ...(pool ? [{
       id: "pool", title: `The pool ${pool.details.pool_name ?? ""} of PgBouncer is too small`, verdict: "possible" as const,
-      why: `${pool.details.cl_waiting} clients waited while all ${pool.details.sv_active} connections of the pool were busy.`,
+      why: `${plural(Number(pool.details.cl_waiting), "client")} waited because every connection of the pool was busy.`,
       evidence: [
-        { kind: "for" as const, text: `${pool.details.sv_active} connections were busy and ${pool.details.sv_idle} were free.` },
+        { kind: "for" as const, text: `Busy connections: ${pool.details.sv_active}. Free ones: ${pool.details.sv_idle}.` },
         { kind: "unknown" as const, text: "Whether the pool is too small, or something above keeps its connections busy. A larger pool doesn't help against locks." },
       ],
     }] : []),
