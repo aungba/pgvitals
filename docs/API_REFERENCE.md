@@ -93,7 +93,12 @@ PG Vitals exposes a fully documented REST and Server-Sent Events (SSE) API built
 | :--- | :--- | :--- |
 | `GET` | `/api/databases/:id/hints` | What the checks noticed from `from` to `to` (both required), one row per problem |
 | `GET` | `/api/databases/:id/alerts` | List alerts (`status=active\|resolved`, `from`, `to`, `limit`, `offset`). Answers `{ alerts, total }` |
-| `GET` | `/api/databases/:id/alerts/:alertId` | One alert |
+| `GET` | `/api/databases/:id/alerts/:alertId` | One alert. `incidentId` names its incident |
+| `GET` | `/api/databases/:id/incidents` | Incidents that were open in a period (`from`, `to`, `status=open\|ended`), open ones first. Answers `{ incidents, complete }` |
+| `GET` | `/api/databases/:id/incidents/:incidentId` | One incident: `incident`, `alerts`, `notes`, and `analysis` with the causes, the steps and the numbers over time. Times in texts are `{{ISO 8601}}` |
+| `POST` | `/api/databases/:id/incidents/:incidentId/acknowledge` | Stops reminders. `DELETE` undoes it |
+| `POST` | `/api/databases/:id/incidents/:incidentId/notes` | Add a note (`body`, up to 4,000 characters) |
+| `DELETE` | `/api/databases/:id/incidents/:incidentId/notes/:noteId` | Delete your own note. Owners and admins can delete all |
 | `GET` | `/api/databases/:id/alert-rules` | Alert rules and channels. Saved secrets are only named, never sent |
 | `POST` | `/api/databases/:id/alert-rules` | Create or change a rule (`alertType`, `thresholdValue`, `cooldownMinutes`, `enabled`) |
 | `PUT` | `/api/databases/:id/alert-channels` | Set the channels. A secret that is missing or empty stays as saved, and `null` removes it |

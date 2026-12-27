@@ -32,7 +32,7 @@ export const QUESTIONS: Question[] = [
   {
     topic: "load",
     q: "How often does it check?",
-    a: "Connections, sessions and locks every 10 seconds. Queries, plans, indexes, replication, PgBouncer and server events every 5 minutes. Table sizes once an hour, and the schema once a day.",
+    a: "Connections, sessions and locks every 10 seconds. Queries, plans, indexes, the schema, replication, PgBouncer and server events every 5 minutes. Table sizes once an hour.",
   },
   {
     topic: "security",
@@ -92,7 +92,7 @@ export const QUESTIONS: Question[] = [
   {
     topic: "alerts",
     q: "Will it flood our channel?",
-    a: "Alerts of the same type share one message: 47 stuck sessions send one, not 47. You get another when it gets worse, or when the cooldown is over, 15 minutes by default.",
+    a: "Problems that belong together share one message: 47 stuck sessions that also block others and use up the connections send one, not 49. You get another when it gets worse, or when the cooldown is over, 15 minutes by default.",
   },
   {
     topic: "trouble",

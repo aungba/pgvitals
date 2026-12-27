@@ -470,7 +470,7 @@ ANALYZE "public"."orders";`} /></div>
           Located at <code>/databases/[id]/schema</code>. Lists tables, columns and indexes that were created, dropped or changed, by day. For a changed column type or index, it shows what it was before.
         </p>
         <p>
-          PG Vitals compares the schema once a day. The time shown is when the change was found, so it can be up to a day older. Changes appear once the schema was seen twice.
+          PG Vitals compares the schema every 5 minutes. The time shown is when the change was found, so it can be up to 5 minutes older. Changes appear once the schema was seen twice.
         </p>
 
         <h3>Did a change slow things down?</h3>
@@ -578,8 +578,8 @@ ANALYZE "public"."orders";`} /></div>
 
         <h3>Channels</h3>
         <ul>
-          <li><strong>Slack</strong>: messages with the cause and a link to the alert.</li>
-          <li><strong>PagerDuty</strong>: one incident per alert type, closed when the problem is gone.</li>
+          <li><strong>Slack</strong>: messages with what was seen, the likely cause and a link.</li>
+          <li><strong>PagerDuty</strong>: one incident for problems that belong together, closed when they are gone.</li>
           <li><strong>Microsoft Teams</strong>: a card in a channel.</li>
           <li><strong>Email</strong>: through your own SMTP server.</li>
           <li><strong>Webhook</strong>: JSON to your own address, signed with HMAC-SHA256 so that you can check where it came from.</li>
@@ -600,7 +600,7 @@ ANALYZE "public"."orders";`} /></div>
           <li>Only owners and admins can change these.</li>
         </ol>
         <p>
-          Alerts of the same type share one message, so 47 stuck sessions send one, not 47. You get another when it gets worse, or when the cooldown is over (15 minutes by default). PagerDuty gets one incident per alert type.
+          Problems that belong together are one incident and share one message: 47 stuck sessions that also block others and use up the connections send one, not 49. You get another when it changes from warning to critical, or when the cooldown is over (15 minutes by default). An incident ends once its problems are gone for 5 minutes, so one that comes and goes doesn&apos;t send a message each time.
         </p>
       </>
     ),

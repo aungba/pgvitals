@@ -32,8 +32,8 @@ const WATCHES: { name: string; text: string; topic: string }[] = [
 ];
 
 const CHANNELS = [
-  ["Slack", "The cause, and a link to the alert"],
-  ["PagerDuty", "One incident per kind of alert, closed when it is over"],
+  ["Slack", "What was seen, and the likely cause"],
+  ["PagerDuty", "One incident for related problems, closed when it is over"],
   ["Microsoft Teams", "A card in a channel"],
   ["Email", "Through your own SMTP server"],
   ["Webhook", "Signed JSON to your own address"],
@@ -113,7 +113,7 @@ export default function Landing() {
         <div>
           <h2>It tells you once, with the cause</h2>
           <p>
-            47 stuck sessions send one message, not 47. You get another when it gets worse. Each one links to the alert, and from there you can open the sessions of that moment, even hours later.
+            47 stuck sessions send one message, not 47, also when they block others and use up the connections. You get another when it gets worse. Each one names the likely cause when the data shows it.
           </p>
           <p>A new database starts with the alerts that most servers need. You choose the limits.</p>
         </div>

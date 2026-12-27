@@ -41,8 +41,8 @@ PG Vitals normally keeps at most two connections open, runs its checks in read-o
 
 ### How often does PG Vitals check?
 - **Connections, sessions, locks**: every 10 seconds (`POLLING_INTERVAL_MS`)
-- **Queries, plans, indexes, vacuum, replication, PgBouncer, server events**: every 5 minutes (`QUERY_STATS_INTERVAL_MS`)
-- **Table sizes**: once an hour. **Schema**: once a day
+- **Queries, plans, indexes, schema, vacuum, replication, PgBouncer, server events**: every 5 minutes (`QUERY_STATS_INTERVAL_MS`)
+- **Table sizes**: once an hour
 
 ---
 
@@ -111,14 +111,14 @@ Yes. Enter the address of its admin console on the Pooler page. PG Vitals reads 
 ## 6. Alerting & Integrations
 
 ### Which alert channels are supported?
-- **Slack**: a message with the cause and a link to the alert
-- **PagerDuty**: one incident per kind of alert, closed when the problem is gone
+- **Slack**: a message with what was seen, the likely cause and a link
+- **PagerDuty**: one incident for problems that belong together, closed when they are gone
 - **Microsoft Teams**: a card in a channel
 - **Email**: through your own SMTP server
 - **Webhook**: JSON, signed with HMAC-SHA256
 
 ### Can I end a session from Slack?
-No. The message links to the alert, and the app gives you the SQL to run. The endpoint for Slack buttons exists but is switched off unless `SLACK_SIGNING_SECRET` is set, and no message has a button.
+No. The message links to the incident, and the app gives you the SQL to run. The endpoint for Slack buttons exists but is switched off unless `SLACK_SIGNING_SECRET` is set, and no message has a button.
 
 ---
 

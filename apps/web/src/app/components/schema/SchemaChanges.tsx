@@ -48,7 +48,7 @@ export default function SchemaChanges({ dbId }: { dbId: string }) {
       <section className={layout.bar} aria-label="Period and filters">
         <PeriodPicker period={period} onChange={(next) => change(periodParams(next))} />
         <p className={layout.hint}>
-          Compared once a day{checkedAt && `, last at ${formatTime(checkedAt)}, ${formatDay(checkedAt)}`}. A change can be up to a day older than the time shown.
+          Compared every 5 minutes{checkedAt && `, last at ${formatTime(checkedAt)}, ${formatDay(checkedAt)}`}. A change can be up to 5 minutes older than the time shown.
         </p>
         <div className={layout.find}>
           <input type="search" placeholder="Search tables, columns, indexes" aria-label="Search schema changes" value={search} onChange={(e) => setSearch(e.target.value)} />

@@ -175,7 +175,9 @@ pgvitals/
 │   │   │   │   ├── fingerprint.ts    # Alert deduplication fingerprints
 │   │   │   │   ├── notifier.ts       # Slack webhook sender
 │   │   │   │   ├── email-notifier.ts # Email SMTP sender (Nodemailer)
+│   │   │   │   ├── message.ts        # What every channel says about an alert
 │   │   │   │   └── webhook-notifier.ts # PagerDuty, Teams, generic webhook senders
+│   │   │   ├── incidents/            # Groups problems, measures what changed, judges causes (§6.6b)
 │   │   │   ├── middleware/
 │   │   │   │   ├── auth.ts           # Clerk JWT verification + dev fallback
 │   │   │   │   └── plan-limits.ts    # Plan-based feature gating
@@ -188,8 +190,8 @@ pgvitals/
 │   │   │       ├── redact-query.ts   # Query text literal & comment redaction (PII)
 │   │   │       ├── explain-executor.ts # EXPLAIN with parameter handling
 │   │   │       └── slack-blocks.ts   # Terminate-button Slack payload (unused, see §13)
-│   │   ├── tests-integration/        # Vitest tests on a real Postgres (182 tests, 17 files)
-│   │   ├── tests/                    # Vitest unit tests (244 tests, 22 files)
+│   │   ├── tests-integration/        # Vitest tests on a real Postgres (199 tests, 18 files)
+│   │   ├── tests/                    # Vitest unit tests (284 tests, 24 files)
 │   │   │   ├── encryption.test.ts
 │   │   │   ├── redact-query.test.ts
 │   │   │   ├── fingerprint.test.ts
@@ -270,6 +272,7 @@ pgvitals/
 │       │       ├── organizations.ts   # orgs, users, monitored_databases
 │       │       ├── monitoring.ts      # snapshots, sessions_snapshot, root_cause_hints
 │       │       ├── alerting.ts        # alerts, alert_rules
+│       │       ├── incidents.ts       # incidents, incident_notes
 │       │       ├── query-performance.ts # query_stats, explain_captures
 │       │       ├── index-advisor.ts   # index_recommendations
 │       │       ├── vacuum-health.ts   # table_bloat_stats, db_health_snapshots, table_size_history
@@ -279,7 +282,7 @@ pgvitals/
 │       │       ├── query-plans.ts     # query_plan_snapshots
 │       │       ├── pooler.ts          # pooler_snapshots
 │       │       └── rollups.ts         # metric_rollups (5m, 1h, 1d pre-aggregated metrics)
-│       ├── drizzle/                   # SQL migrations (20 files, 19 journaled)
+│       ├── drizzle/                   # SQL migrations (23 files, 22 journaled)
 │       ├── drizzle.config.ts
 │       ├── package.json
 │       └── tsconfig.json
@@ -408,6 +411,8 @@ erDiagram
 |-------|---------|
 | `root_cause_hints` | Heuristic-generated root-cause diagnostics |
 | `alerts` | Fired alert instances (with resolve tracking) |
+| `incidents` | Problems that belong together, with their worst measurements, likely cause and activity |
+| `incident_notes` | What the team wrote about an incident |
 | `alert_rules` | Per-database alert configuration (thresholds, channels) |
 | `explain_captures` | On-demand EXPLAIN plan captures with warnings |
 | `index_recommendations` | Unused/missing index suggestions |
@@ -466,7 +471,7 @@ erDiagram
 
 ### 5.5 Migrations
 
-22 SQL files in `drizzle/`, 21 of them in the Drizzle journal:
+23 SQL files in `drizzle/`, 22 of them in the Drizzle journal:
 
 | Migration | Content |
 |-----------|---------|
@@ -494,6 +499,7 @@ erDiagram
 | `0019_query_periods.sql` | Per-check query columns. `calls` becomes `bigint`, which rewrites `query_stats` and locks it meanwhile (about 1 s for 860,000 rows in a test) |
 | `0020_pooler_and_checks.sql` | Pool user and longest wait in `pooler_snapshots`, `check_status` in `monitored_databases` |
 | `0021_hint_indexes.sql` | Two indexes on `root_cause_hints`: by database and time, and by snapshot |
+| `0022_incidents.sql` | `incidents`, `incident_notes`, and `alerts.incident_id`. Only adds |
 
 The `migrate.ts` script runs Drizzle migrations **then** creates six TimescaleDB hypertables idempotently via raw SQL. The other five are created inside migrations `0008`, `0009` and `0011`.
 
@@ -560,14 +566,13 @@ collectSnapshot() → evaluateRules() → evaluateAlerts()
 ```
 collectQueryStats() → analyzeIndexes() → collectVacuumHealth()
   → analyzeQuerySuggestions() → collectReplicationLag() → collectReplicationSlots()
-  → collectLogInsights()
-  → collectPlanSnapshots() → collectPoolerStats()
+  → collectLogInsights() → collectSchemaDiff()
+  → collectPlanSnapshots() → collectPoolerStats() → refreshCauses()
 ```
 
 **Daily jobs** (24h cycle):
 ```
 purgeOldData() — tier-based retention (Free=1d, Pro=30d, Team=90d)
-collectSchemaDiff() — DDL change detection for all active databases
 ```
 
 Each failed connection poll goes to the alerting engine as `monitoring_failure`, which alerts once the failures in a row reach the rule's threshold (3 by default). If the server refused the connection because no slots are left (SQLSTATE `53300`), it also raises `connection_exhaustion` at once. `rollup-collector.ts` is not part of any cycle.
@@ -653,13 +658,13 @@ Each rule generates `GeneratedHint` objects that are:
    - Skip it if its value is below the rule's threshold. Hints without a value have no adjustable threshold: plan regressions, stalled slots, a replica that is not streaming, and a slot whose WAL is `unreserved` or `lost`
    - If no open alert has its fingerprint → insert one. Every alert is stored and shown separately
    - If the open alert was a warning and is now critical → update it
-5. Send at most one message per alert type. It describes the most severe alert and says how many more there are. It is sent when:
-   - the type had no open alerts before this check
-   - or an alert is critical and no critical one was sent within the cooldown
-   - or the rule's cooldown has passed since the type's last message, counting alerts that have since resolved
-6. Resolve open alerts that this check raised earlier and no longer detects. Alerts whose rule was turned off are resolved too. A PagerDuty incident closes when the last alert of its type resolves
+5. Add the problems to incidents (`src/incidents/track.ts`, §6.6b), and send at most one message per incident. It describes the most severe alert, says how many more there are, and names the likely cause if it is found within 5 seconds. It is sent when:
+   - the incident gets its first alert
+   - or it changes from warning to critical
+   - or the rule's cooldown has passed since its last message, and nobody acknowledged it
+6. Resolve open alerts that this check raised earlier and no longer detects. Alerts whose rule was turned off are resolved too. A PagerDuty incident closes when ours ends. Those opened before incidents existed (`{alertType}:{dbId}`) still close with their last alert
 
-Steps 1–5 are in `evaluateHintsForDb()`. Step 6 runs only when the caller names the check that completed, because each check may only resolve its own alerts:
+All of it is in `evaluateHintsForDb()`. Step 6 runs only when the caller names the check that completed, because each check may only resolve its own alerts:
 
 | Check | Interval | Alerts it resolves |
 |-------|----------|--------------------|
@@ -669,9 +674,22 @@ Steps 1–5 are in `evaluateHintsForDb()`. Step 6 runs only when the caller name
 | `plans` | 5min | Plan regressions |
 | `pooler` | 5min | `pool_exhaustion` |
 
-Channels (`alerting/channels.ts`) can be switched off and keep their settings. Alerts are not sent to one that is off, but its open PagerDuty incidents still close. The API never returns a secret (webhook addresses, routing key, SMTP password, signing secret), only the names of those that are set. Messages link to `/alerts?alert=<id>`.
+Channels (`alerting/channels.ts`) can be switched off and keep their settings. Alerts are not sent to one that is off, but its open PagerDuty incidents still close. The API never returns a secret (webhook addresses, routing key, SMTP password, signing secret), only the names of those that are set. Messages link to `/incidents?incident=<id>`.
 
 `alertSource()` maps a fingerprint to its check. A check that could not run returns `null` and resolves nothing. `info` hints never become alerts.
+
+#### 6.6b Incidents (`src/incidents/`)
+
+| File | What it does |
+|------|--------------|
+| `groups.ts` | Which problems share an incident: `sessions` (transactions, locks, connections, CPU, PgBouncer), `plan:{queryid}`, `replica:{name}`, `slot:{name}`, `unreachable` |
+| `track.ts` | Opens one when a problem is seen in two checks in a row or raises an alert. Ends it after 5 quiet minutes, or at the next check for 5-minute checks. A failed check ends nothing. The database allows one open incident per group |
+| `measure.ts` | Reads the numbers around it: 80 slots from an hour before the start (longer for long ones), the busiest check of each |
+| `series.ts` | Finds where a number left its normal range, which comes from the first half of the time before |
+| `causes/` | Judges each possible cause: `likely`, `possible`, `ruled_out` or `unknown`, with evidence. A cause must begin before its effect |
+| `analyze.ts` | Puts it together: cause, strength, order of changes, rows for the chart, and what can't be seen |
+
+The cause is saved when an incident opens, changes or ends, and after each 5-minute job while it is open. Texts have times as `{{ISO}}`, so that each reader sees their own time zone. SQL that ends sessions checks the service and state again, and isn't offered once the incident is over. Causes that need query data say so on plans without it; incidents about plans are hidden there.
 
 #### Fingerprinting (`src/alerting/fingerprint.ts`)
 
@@ -722,6 +740,7 @@ Generates unique strings per alert type:
 **Generic Webhook:**
 - Sends JSON POST to any HTTP endpoint
 - `alert_count` is the number of alerts the message covers
+- `incident` has its `id`, `title`, `started_at`, `reason` (`new`, `worse`, `reminder`) and `likely_cause`, or is null
 - Optional HMAC-SHA256 signature via `X-PgVitals-Signature: sha256=<hex>` header
 - Retries once on 5xx responses
 - User-Agent: `PgVitals-Alert/1.0`
@@ -729,7 +748,7 @@ Generates unique strings per alert type:
 **PagerDuty:**
 - Posts to PagerDuty Events API v2 (`events.pagerduty.com/v2/enqueue`)
 - Maps alert severity to PagerDuty severity (critical/warning/error/info)
-- Sets `routing_key`, `dedup_key` (`{alertType}:{dbId}`, one incident per type and database), `source`, `component`
+- Sets `routing_key`, `dedup_key` (`incident:{incidentId}`), `source`, `component`
 - Sends `trigger` when an alert fires (a reminder updates the same incident) and `resolve` when it clears
 - Retries once on 5xx, 429 or a network error
 
@@ -872,6 +891,7 @@ Runs every 5 minutes. Each part can fail without stopping the others.
 - Determines tier per monitored database via org → plan lookup
 - Uses `getLimits()`, so an active trial keeps 30 days
 - If the plans can't be read, nothing is deleted
+- An open incident stays, and so does the newest copy of the schema
 - Not purged: `metric_rollups`
 - Purges from 20 tables, listed in `PURGED`:
   1. `sessions_snapshot` → 2. `snapshots` → 3. `root_cause_hints` → 4. `alerts` (resolved only) → 5. `query_stats` → 6. `explain_captures` → 7. `index_recommendations` (dismissed only) → 8. `table_bloat_stats` → 9. `db_health_snapshots` → 10. `query_suggestions` → 11. `table_size_history` → 12. `replication_snapshots` → 13. `log_insights` → 14. `db_error_stats` → 15. `query_plan_snapshots` → 16. `pooler_snapshots` → 17. `schema_events` → 18. `schema_snapshots` → 19. `replication_slot_snapshots` → 20. `autovacuum_starvation_events`
@@ -939,14 +959,14 @@ The address is tried before it is saved, has to end in `/pgbouncer`, and is neve
 Detects DDL changes (CREATE/DROP table/column/index) via periodic schema diffing:
 
 1. Queries `information_schema.columns` and `pg_indexes` for current schema state
-2. Stores structured snapshot in `schema_snapshots` table
+2. Stores a structured snapshot in `schema_snapshots` if it differs from the newest one
 3. Diffs against previous snapshot detecting:
    - Table additions/removals (`create_table`, `drop_table`)
    - Column additions/removals (`add_column`, `drop_column`)
    - Index additions/removals (`create_index`, `drop_index`)
    - Changed column types or nullability (`alter_column`) and index definitions (`alter_index`), with the form before and after. The length of a `varchar` is not compared
 4. Generates `schema_events` records for each detected change
-5. Runs daily (not per-poll) to minimize overhead
+5. Runs every 5 minutes. A copy is stored only when something changed, and `details.since` in an event is the last check that still saw the old state
 
 ### 6.17 Replication Slot Sentinel
 
@@ -1222,6 +1242,10 @@ Rules:
 | `PUT` | `/api/databases/:id/alert-rules/:ruleId` | Update specific rule |
 | `DELETE` | `/api/databases/:id/alert-rules/:ruleId` | Delete rule |
 | `POST` | `/api/databases/:id/alert-rules/test` | Send a test to one channel (`{channel, config}`), owners and admins only |
+| `GET` | `/api/databases/:id/incidents` | Incidents open in a period (`?from=&to=&status=open\|ended`), up to 500 |
+| `GET` | `/api/databases/:id/incidents/:incidentId` | One incident with its alerts, notes and `analysis` (§6.6b). `analysis` is null if the data couldn't be read |
+| `POST`, `DELETE` | `/api/databases/:id/incidents/:incidentId/acknowledge` | Stop reminders, or undo it. Every member |
+| `POST`, `DELETE` | `/api/databases/:id/incidents/:incidentId/notes[/:noteId]` | Write a note, or delete it: your own, or any as owner or admin |
 | `PATCH` | `/api/alerts/:id/feedback` | Submit alert feedback (`useful` or `not_useful`) |
 
 ### Query Performance
@@ -1580,7 +1604,7 @@ pnpm dev                          # Start collector (3001) + web (3000)
 | — | Email Alerting | ✅ Nodemailer SMTP + HTML templates | ✅ SMTP config form + test button | **Complete** |
 | — | Query Text Redaction | ⚠️ Sessions redacted, hints and alerts not | — | **Partial** |
 | — | Plan-based Feature Gating | ⚠️ Not on replication, logs, pooler, config or AI routes | — | **Partial** |
-| — | Test Suite | ✅ Vitest (463 unit tests, 169 integration tests) | ✅ Playwright (81 mocked, 27 full-stack) | **Complete** |
+| — | Test Suite | ✅ Vitest (520 unit tests, 199 integration tests) | ✅ Playwright (81 mocked, 27 full-stack) | **Complete** |
 
 > [!IMPORTANT]
 > Status here means the feature works end to end, not only that code exists. §13 explains each Partial, Broken or Not working entry.

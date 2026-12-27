@@ -246,7 +246,7 @@ Located at: `/databases/[id]/schema`
 
 - Lists tables, columns and indexes that were created, dropped or changed, by day, with search and a type filter.
 - For a changed column type or index definition, shows what it was before.
-- The schema is compared once a day, so a change can be up to a day older than the time shown.
+- The schema is compared every 5 minutes, so a change can be up to 5 minutes older than the time shown.
 
 ---
 
@@ -255,9 +255,9 @@ Located at: `/databases/[id]/schema`
 Located at: `/databases/[id]/alerts`
 
 ### 10.1 Supported Notification Channels
-- **Slack**, **Microsoft Teams**: messages with the cause and a link to the alert.
+- **Slack**, **Microsoft Teams**: messages with what was seen, the likely cause and a link to the incident.
 - **Email (SMTP)**: the same as an HTML email.
-- **PagerDuty**: one incident per alert type (Events API v2), closed when the problem is gone.
+- **PagerDuty**: one incident for problems that belong together (Events API v2), closed when they are gone.
 - **Webhook**: JSON POST, signed with HMAC-SHA256 when a secret is set.
 
 Each channel has its own test and can be switched off without losing its settings. Saved addresses, keys and passwords are never shown again; leave a field empty to keep what is saved. Only owners and admins can change rules and channels.
@@ -280,7 +280,15 @@ Each channel has its own test and can be switched off without losing its setting
 | CPU Pressure (off by default) | Queries need more CPU cores than there are |
 | Pool Exhaustion (off by default) | Clients wait for a connection from PgBouncer |
 
-### 10.3 History
+### 10.3 When Messages Are Sent
+Problems that affect each other are one **incident**: open transactions, blocking, connections, CPU and PgBouncer. Each query with a worse plan, each replica or slot, and a database that can't be reached has its own.
+
+- One message when an incident raises its first alert, with the likely cause if the data shows one.
+- Another when it changes from warning to critical, or as a reminder after the cooldown (15 minutes by default). Acknowledging the incident stops reminders.
+- An incident ends when its problems are gone for 5 minutes, or at the next check for those checked every 5 minutes. If they are back sooner, it goes on without a new message.
+- Problems whose alert is off never send a message.
+
+### 10.4 History
 - Open alerts are listed first, then those of the chosen period that are over, with how long they lasted.
 - An alert's details show the cause, what was measured, the fix, and links to that moment and the queries around it.
 

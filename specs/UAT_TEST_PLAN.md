@@ -87,7 +87,7 @@ pnpm db:seed
 | TC-015 | Sessions table sorting | 1. Click column headers | Rows re-sort by clicked column | ⬜ | |
 | TC-016 | Sessions filtering | 1. Choose a state, or search | Only matching sessions | ⬜ | Automated: `now.spec.ts` |
 | TC-017 | Who holds the connections | 1. Choose Service, User, then Client | Bars with the number of connections of each | ⬜ | |
-| TC-018 | Schema change markers | 1. Make a DDL change on monitored DB<br>2. Wait for next daily collection<br>3. Check "Connections over time" | A line marks the change, and the legend names it | ⬜ | |
+| TC-018 | Schema change markers | 1. Make a DDL change on monitored DB<br>2. Wait 5 minutes<br>3. Check "Connections over time" | A line marks the change, and the legend names it | ⬜ | |
 
 ---
 
@@ -167,7 +167,7 @@ pnpm db:seed
 | ID | Test Case | Steps | Expected Result | Status | Notes |
 |----|-----------|-------|----------------|--------|-------|
 | TC-080 | Server events page | 1. Navigate to `/databases/[id]/logs`<br>2. Cause a deadlock and wait for two checks | The deadlock is counted, charted and listed, with advice and links to that moment | ⬜ | Automated: `event-pages.spec.ts`, `tests-integration/events.test.ts` |
-| TC-081 | Schema change page | 1. Change a column type on the monitored DB<br>2. Wait for the next daily check<br>3. Navigate to `/databases/[id]/schema` | The change is listed with the type before and after, and when it was found | ⬜ | Automated: `event-pages.spec.ts`, `tests-integration/events.test.ts` |
+| TC-081 | Schema change page | 1. Change a column type on the monitored DB<br>2. Wait 5 minutes<br>3. Navigate to `/databases/[id]/schema` | The change is listed with the type before and after, and when it was found | ⬜ | Automated: `event-pages.spec.ts`, `tests-integration/events.test.ts` |
 | TC-082 | Plans page | 1. Navigate to `/databases/[id]/plans` and choose a query<br>2. Click "Save a plan now"<br>3. Drop an index it uses and save again<br>4. Look at the tree, the list and what changed | The page says that the plan got worse, why, and what helps. Each step shows its own cost | ⬜ | Automated: `advice-pages.spec.ts`, `e2e-fullstack/advice.spec.ts` |
 | TC-083 | PgBouncer setup | 1. Open `/databases/[id]/pooler` as an owner<br>2. Enter the address of a normal database, then of PgBouncer, and save<br>3. Remove it | The first is refused with the reason. The second shows the pools, and the address isn't shown again. After removing, the form is back | ⬜ | Automated: `e2e-fullstack/health.spec.ts`, `tests-integration/pooler.test.ts` |
 | TC-085 | Config page | 1. Navigate to `/databases/[id]/config`<br>2. Enter the memory and cores, and click "Get advice"<br>3. Choose where the server runs<br>4. Reload | First only the current settings. Then advice, as `ALTER SYSTEM` or as values for a managed database. Risky changes are off. The description is remembered | ⬜ | Automated: `advice-pages.spec.ts`, `e2e-fullstack/advice.spec.ts` |
@@ -250,7 +250,7 @@ pnpm db:seed
 | TC-133 | CPU pressure alert | 1. On the Alerts page, enter the CPU cores and save "CPU Pressure"<br>2. Run more busy queries at once than there are cores for over a minute | Alert and hint name the most common query; resolves when the load stops | ⬜ | Compare with the hosting provider's CPU graph. Automated: `alerts.spec.ts` |
 | TC-134 | New database alerts by default | 1. Add a database on a trial, Pro or Team plan<br>2. Open its Alerts page | 9 recommended alerts are on; Stalled Replication Slot, Connection Spike and CPU Pressure are off; a notice says alerts only show in the dashboard | ⬜ | Automated: `alerts.spec.ts`, `tests-integration/default-alerts.test.ts` |
 | TC-135 | Turn on recommended alerts | 1. Open the Alerts page of a database added before this version<br>2. Click "Turn on recommended alerts" | Only missing alerts are added; saved rules, including ones turned off, don't change | ⬜ | Automated: `alerts.spec.ts`, `tests-integration/default-alerts.test.ts` |
-| TC-136 | One message for many alerts | 1. Save a Slack URL<br>2. Leave several sessions idle in transaction past the threshold, all found by the same check | One Slack message with the number of other alerts; each alert is listed in the alert history | ⬜ | Slack itself is faked in `tests-integration/alerting.test.ts` |
+| TC-136 | One message for many alerts | 1. Save a Slack URL<br>2. Leave several sessions idle in transaction past the threshold | One Slack message with the number of other alerts; each alert is listed in the alert history | ⬜ | Slack itself is faked in `tests-integration/alerting.test.ts` |
 | TC-137 | Replication, WAL and lock queue thresholds | 1. Change the threshold of each rule<br>2. Cause a value on each side of it | Alerts only from the saved threshold | ⬜ | Replica lag needs a real replica. Automated: `tests-integration/alert-thresholds.test.ts` |
 | TC-138 | Queries in a chosen period | 1. Choose Custom, enter From and To, Apply<br>2. Reload | Only queries from that period, with its numbers; the period stays | ⬜ | Automated: `query-periods.spec.ts` |
 | TC-139 | Queries around an alert | 1. Open an alert and click "Queries at this time" | The Queries page shows 30 minutes either side of the alert | ⬜ | Automated: `query-periods.spec.ts` |
@@ -260,6 +260,10 @@ pnpm db:seed
 | TC-143 | Clients waiting for PgBouncer | 1. Turn on "Pool Exhaustion"<br>2. Open more transactions than the pool has connections | The Pooler page shows who waits and for how long, and one alert fires. It resolves when nobody waits | ⬜ | Automated: `tests-integration/pooler.test.ts` |
 | TC-144 | Members can't change PgBouncer | 1. Sign in as a member<br>2. Open the Pooler page | The pools can be seen, the address can't be set, changed or removed | ⬜ | Automated: `health-pages.spec.ts`, `tests-integration/pooler.test.ts` |
 | TC-145 | Slots and replicas that are gone | 1. Create a replication slot and wait for a check<br>2. Drop it and wait again | It is listed with the SQL to drop it, then no longer listed | ⬜ | Automated: `tests-integration/health.test.ts` |
+| TC-146 | One incident and one message for related problems | 1. Turn on the recommended alerts and a webhook<br>2. Leave transactions of one service open, so that others wait and connections run out<br>3. Wait for two checks | One message with the service as the likely cause. All alerts have the same incident | ⬜ | Automated: `tests-integration/incidents.test.ts` |
+| TC-147 | An incident ends | 1. End the stuck transactions with the SQL of the incident<br>2. Wait 5 minutes | Only those sessions end. The incident is over, and its PagerDuty incident is closed | ⬜ | Automated: `tests-integration/incidents.test.ts`, `tests-integration/alerting.test.ts` |
+| TC-148 | A dropped index explains a worse plan | 1. Drop an index that a busy query uses<br>2. Wait two 5-minute checks | An incident says "Its index was dropped", between which checks, with the SQL to create it again | ⬜ | Automated: `tests-integration/incidents.test.ts` |
+| TC-149 | Acknowledge and write notes | 1. As a member, acknowledge an incident and add a note<br>2. As another member, try to delete the note<br>3. As an admin, delete it | Reminders stop, but not the message that it got worse. Only the author, owners and admins can delete a note | ⬜ | Automated: `tests-integration/incidents.test.ts`, `tests-integration/alerting.test.ts` |
 
 ---
 
@@ -272,7 +276,7 @@ pnpm db:seed
 | DB Registration | 5 | | | | |
 | Dashboard & Monitoring | 9 | | | | |
 | Root-Cause Hints | 7 | | | | |
-| Alerting | 11 | | | | |
+| Alerting | 15 | | | | |
 | Query Performance | 7 | | | | |
 | Index Advisor | 6 | | | | |
 | Vacuum & Health | 5 | | | | |
@@ -282,7 +286,7 @@ pnpm db:seed
 | UI / UX | 14 | | | | |
 | Retention & Security | 4 | | | | |
 | Spec 5 Extended Features (Phase 11) | 22 | | | | |
-| **TOTAL** | **109** | | | | |
+| **TOTAL** | **113** | | | | |
 
 ### Approval
 

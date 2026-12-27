@@ -78,6 +78,7 @@ pgvitals/
 │   │   ├── src/
 │   │   │   ├── alerting/       # Multi-channel notification engine (Slack, PagerDuty, Email)
 │   │   │   ├── collector/      # Metric polling workers (connections, queries, bloat, replication)
+│   │   │   ├── incidents/      # Groups problems into incidents, finds their cause
 │   │   │   ├── lib/            # LRU connection pool, encryption, query sanitizer, broadcaster
 │   │   │   ├── middleware/     # Clerk authentication, plan tier limits, CORS
 │   │   │   ├── routes/         # REST endpoints & SSE streaming handlers
@@ -123,7 +124,14 @@ Evaluates 7 heuristic diagnostic rules on every snapshot:
 6. **`micro_query_lock_storm`**: High-frequency row contention storms.
 7. **`lock_queue_storm`**: Cascading lock queues behind a root blocker session.
 
-### 3.5 Time-Series Storage & Hypertables (`packages/db`)
+### 3.5 Incidents (`apps/collector/src/incidents`)
+Turns the problems of all checks into incidents, and looks for their cause. It only uses what is already collected with SQL, so it works the same on RDS, Azure, DigitalOcean and on-premises.
+1. **Track** (`track.ts`): problems that affect each other share one. It opens when a problem is seen twice or raises an alert.
+2. **Measure** (`measure.ts`): reads at most 80 points per number, from an hour before the start.
+3. **Find changes** (`series.ts`): when each number left the range it had before.
+4. **Judge** (`causes/`): each possible cause is likely, possible, ruled out or unknown, with its evidence. Without enough evidence there is no cause.
+
+### 3.6 Time-Series Storage & Hypertables (`packages/db`)
 Metrics are stored in TimescaleDB hypertables partitioned by time:
 - `connection_snapshots`: High-frequency active session and pool states.
 - `metric_rollups`: Pre-aggregated 5-minute, 1-hour, and 1-day metric averages for instant multi-month trend analysis.
@@ -131,7 +139,7 @@ Metrics are stored in TimescaleDB hypertables partitioned by time:
 - `index_recommendations`: Unused, invalid, redundant, and bloated index telemetry.
 - `vacuum_health_snapshots`: Dead tuple counts, bloat ratios, XID ages, and autovacuum worker saturation.
 
-### 3.6 Secret Encryption & Query Redaction (`apps/collector/src/lib/encryption.ts`)
+### 3.7 Secret Encryption & Query Redaction (`apps/collector/src/lib/encryption.ts`)
 - **AES-256-GCM** authenticated encryption for database connection strings.
 - Query sanitization engine that redacts SQL comments, JSON credentials, and array literals prior to saving query logs.
 
