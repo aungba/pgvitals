@@ -9,7 +9,7 @@
 
 .table th,
 .table td {
-  padding: 7px 8px;
+  padding: 5px 8px;
   border-bottom: 1px solid var(--c-line-soft);
   text-align: left;
   vertical-align: middle;
@@ -27,12 +27,12 @@
 
 .table th:first-child,
 .table td:first-child {
-  padding-left: 14px;
+  padding-left: 12px;
 }
 
 .table th:last-child,
 .table td:last-child {
-  padding-right: 14px;
+  padding-right: 12px;
 }
 
 .table tbody tr:last-child > * {

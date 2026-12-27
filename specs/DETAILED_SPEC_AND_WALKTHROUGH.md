@@ -207,7 +207,7 @@ pgvitals/
 │       │   ├── page.tsx              # Dashboard home — database cards
 │       │   ├── styles/tokens.css     # Colors and fonts of the redesign
 │       │   ├── globals.css           # Styles of pages not redesigned yet
-│       │   ├── fonts/                # Hanken Grotesk, IBM Plex Mono
+│       │   ├── fonts/                # Figtree, IBM Plex Mono
 │       │   ├── design/               # Preview of the shared components (404 in production)
 │       │   ├── lib/
 │       │   │   ├── api.ts            # Type-safe API client (all endpoints)
@@ -215,7 +215,7 @@ pgvitals/
 │       │   │   ├── timeView.ts       # Range and moment of the time bar
 │       │   │   └── useChartColors.ts # Theme-aware chart color hook
 │       │   ├── components/
-│       │   │   ├── shell/               # Header, database switcher, account menu
+│       │   │   ├── shell/               # Sidebar, database switcher, account menu
 │       │   │   ├── ui/                  # Shared components of the redesign
 │       │   │   ├── ConnectionGauge.tsx  # SVG radial gauge
 │       │   │   ├── ConnectionChart.tsx  # Time-series connection chart
@@ -251,8 +251,8 @@ pgvitals/
 │       │       ├── billing/page.tsx     # Billing management
 │       │       └── team/page.tsx        # Organization & team settings
 │       ├── src/middleware.ts           # Clerk route protection
-│       ├── tests/                      # Vitest unit tests (90 tests, 3 files)
-│       ├── e2e/                        # Playwright tests, mocked API (19 tests, 6 files)
+│       ├── tests/                      # Vitest unit tests (110 tests, 3 files)
+│       ├── e2e/                        # Playwright tests, mocked API (20 tests, 6 files)
 │       ├── e2e-fullstack/              # Playwright tests, real stack (20 tests, 7 files)
 │       ├── package.json
 │       ├── next.config.ts
@@ -329,8 +329,8 @@ pgvitals/
 | **Frontend** | Next.js | 15 | React framework + App Router |
 | **Styling** | Vanilla CSS | — | Custom design system with CSS variables |
 | **Charts** | Recharts | 2.x | Area charts, reference lines, tooltips + custom SVG gauges |
-| **Testing** | Vitest | 4.1 | Unit tests (315 tests in 25 files) |
-| **E2E Testing** | Playwright | 1.62 | 19 tests with a mocked API, 20 against a real collector, Postgres and Redis |
+| **Testing** | Vitest | 4.1 | Unit tests (335 tests in 25 files) |
+| **E2E Testing** | Playwright | 1.62 | 20 tests with a mocked API, 20 against a real collector, Postgres and Redis |
 | **Auth** | Clerk | `@clerk/nextjs` 7, `@clerk/backend` 3 | Sign-in, JWT verification |
 | **Billing** | Stripe | 22 | Checkout, portal, webhooks |
 | **Server State** | TanStack React Query | 5 | Client data fetching and cache |
@@ -1105,10 +1105,10 @@ Replication and log insights are meant to be Pro+, but their routes do not enfor
 
 | Component | Purpose |
 |-----------|---------|
-| `shell/Header` | Logo, database switcher, menu groups and account menu |
+| `shell/Header` | Sidebar with the logo, database switcher, menu groups and account menu; rows at the top of a narrow window |
 | `shell/DatabaseSwitcher` | Goes to another database on the same page; also "All databases" and "Add database" |
 | `shell/AccountMenu` | Plan, billing, team, theme, docs, website and sign out |
-| `shell/SectionNav` | Second row with the pages of the current group |
+| `shell/SectionNav` | Pages of the current group, under it in the sidebar |
 | `ui/*` | `Button`, `Panel`, `StatStrip`, `Tag`, `Table`, `SegmentedControl`, `Legend`, `CodeBlock`, `Menu`, loading, empty and error states, chart styles. All of them are shown on `/design` |
 | `ui/TimeBar` | Chooses the range and moment a page shows, over a chart of connection use. Not on a real page yet |
 | `ConnectionGauge` | SVG radial gauge showing connection utilization % with stacked pool composition bar, active/idle/idle-in-txn breakdown, and headroom capacity metrics |
@@ -1134,21 +1134,23 @@ Replication and log insights are meant to be Pro+, but their routes do not enfor
 | `LandingPage`, `PublicNav`, `PublicFooter` | Public site |
 | `CodeCard`, `Logo` | Code block with copy button; brand mark |
 
-### 7.4 Header and Menu
+### 7.4 Sidebar and Menu
 
 The menu of a database is defined once, in `lib/navigation.ts`:
 
-| Group | Pages in the second row |
-|-------|-------------------------|
+| Group | Pages under it |
+|-------|----------------|
 | Now | none |
 | Queries | Queries, Plans |
 | Tune | Hints, Indexes, Config |
 | Health | Health, Pooler |
 | Events | Alerts, Logs, Schema |
 
-- A group opens its first page. The second row goes away as the redesign merges the pages of a group.
+- A group opens its first page, and shows its pages while one of them is open. That list goes away as the redesign merges the pages.
+- The sidebar can be minimized to icons. Hovering or focusing an icon then shows its name and pages. The choice is kept in `localStorage` key `pgvitals-sidebar`.
+- Outside a database, the menu shows Databases, Team and Billing.
 - Menus close on Escape, on a chosen link, and when focus or a click goes elsewhere.
-- Up to 900 px wide, the groups move to their own row, which scrolls sideways.
+- Up to 900 px wide, the sidebar becomes rows at the top: logo, switcher and account, then the groups, then the pages. The rows scroll sideways.
 - Signing out clears the data kept in the browser's memory.
 
 ### 7.5 Query Suggestions Panel
@@ -1448,22 +1450,26 @@ User fills form on /databases/new
 
 ### 10.1 Color Palette
 
-The app is being redesigned from `specs/redesign-mockup/`. The colors are in `styles/tokens.css`, with one block per theme. New code uses these `--c-` names. The old names in `globals.css` (`--bg`, `--surface`, `--brand`…) point to them until the last old page is gone.
+The app is being redesigned. `specs/redesign-mockup/` shows what each screen contains. Its look was replaced by the "Studio" look: colorful tiles, a connection ring, a blocking tree and a wide dark chart. The preview page `/design` (not in production) shows that look with every shared component. Text is 13 px and gaps are 10 px, to keep screens compact.
+
+The colors are in `styles/tokens.css`, with one block per theme. New code uses these `--c-` names. The old names in `globals.css` (`--bg`, `--surface`, `--brand`…) point to them until the last old page is gone.
 
 | Token | Light | Dark | Usage |
 |-------|-------|------|-------|
-| `--c-page` / `--c-panel` | `#EDF0F6` / `#FFFFFF` | `#0E1420` / `#161E2E` | Page and panels |
-| `--c-text` / `--c-muted` | `#131A2B` / `#4F5B73` | `#E8EDFA` / `#A3B0CA` | Text |
-| `--c-line` / `--c-control` | `#D9DFEA` / `#BAC4D6` | `#2A3650` / `#455473` | Lines and control borders |
-| `--c-header` / `--c-button` | `#1B3FBF` | `#1A2F80` / `#3F62D6` | Header, main buttons |
-| `--c-link` / `--c-selected` | `#1B3FBF` / `#E3E9FB` | `#9DB2F5` / `#22315C` | Links, selected rows |
-| `--c-warning` / `--c-critical` | `#E8710A` / `#C4201D` | `#FF9A3D` / `#F0625E` | Problems, always together with words |
+| `--c-page` / `--c-panel` | `#F3F2F7` / `#FFFFFF` | `#12111A` / `#1C1B27` | Page and panels |
+| `--c-text` / `--c-muted` | `#1B1A26` / `#5C5A6E` | `#EEEDF6` / `#AAA7BF` | Text |
+| `--c-line` / `--c-control` | `#E4E2EC` / `#C3C0D0` | `#302E40` / `#514E68` | Lines and control borders |
+| `--c-ink` / `--c-button` | `#1B1A26` / `#2F5BFF` | `#2F2D42` / `#3D63F5` | Database switcher and SQL, main buttons |
+| `--c-tile-blue`, `-yellow`, `-coral`, `-mint` | `#E4EBFF`, `#FFF0C2`, `#FFE2D6`, `#D9F5E6` | `#222B52`, `#3A3115`, `#45271E`, `#17382A` | Tinted tiles |
+| `--c-series-1` to `-4` | `#2F5BFF`, `#F2592A`, `#E5A800`, `#BECAF4` | `#6C8CFF`, `#FF7D4F`, `#F0BC2E`, `#434C7C` | Sessions: active, open transaction, waiting, idle |
+| `--c-link` / `--c-selected` | `#2148D8` / `#E4EBFF` | `#9DB3FF` / `#26305C` | Links, selected rows |
+| `--c-warning` / `--c-critical` | `#F2592A` / `#C9281C` | `#FF8A5C` / `#FF6B5E` | Problems, always together with words |
 
 `apps/web/tests/contrast.test.ts` checks that text has a contrast of at least 4.5:1 in both themes.
 
 ### 10.2 Typography
 
-- **Text:** Hanken Grotesk (400 to 700)
+- **Text:** Figtree (400 to 800)
 - **Code:** IBM Plex Mono (400, 500)
 - Both are in `src/app/fonts/` and served by the app, so the browser doesn't contact Google
 
@@ -1523,7 +1529,7 @@ pnpm dev                          # Start collector (3001) + web (3000)
 | `pnpm build` | All | Build all packages |
 | `pnpm lint` | All | Lint all packages |
 | `pnpm typecheck` | All | Type-check all packages |
-| `pnpm test` | All | Run Vitest test suite (315 tests) |
+| `pnpm test` | All | Run Vitest test suite (335 tests) |
 | `pnpm test:watch` | All | Run Vitest in watch mode |
 | `pnpm test:e2e` | Web | Run Playwright tests (needs a built web app) |
 | `pnpm test:e2e:ui` | Web | Run Playwright in UI mode |
@@ -1587,7 +1593,7 @@ pnpm dev                          # Start collector (3001) + web (3000)
 | — | Email Alerting | ✅ Nodemailer SMTP + HTML templates | ✅ SMTP config form + test button | **Complete** |
 | — | Query Text Redaction | ⚠️ Sessions redacted, hints and alerts not | — | **Partial** |
 | — | Plan-based Feature Gating | ⚠️ Not on replication, logs, pooler, config or AI routes | — | **Partial** |
-| — | Test Suite | ✅ Vitest (315 tests, 25 files) | ✅ Playwright (19 mocked, 20 full-stack) | **Complete** |
+| — | Test Suite | ✅ Vitest (335 tests, 25 files) | ✅ Playwright (20 mocked, 20 full-stack) | **Complete** |
 
 > [!IMPORTANT]
 > Status here means the feature works end to end, not only that code exists. §13 explains each Partial, Broken or Not working entry.

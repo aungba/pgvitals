@@ -26,23 +26,24 @@ const TEXT = [
   ...["page", "panel", "hover", "track", "selected"].map((bg) => ["text", bg]),
   ...["page", "panel", "hover", "track"].map((bg) => ["muted", bg]),
   ...["page", "panel", "hover", "selected"].map((bg) => ["link", bg]),
-  ["header-text", "header"],
-  ["header-text", "header-deep"],
+  ...["blue", "yellow", "coral", "mint"].flatMap((tile) => [["text", `tile-${tile}`], ["muted", `tile-${tile}`]]),
+  ["warning-text", "tile-coral"],
+  ["ink-text", "ink"],
+  ...["wide-text", "wide-muted", "wide-hot"].map((text) => [text, "wide"]),
   ["button-text", "button"],
   ["text", "warning-bg"],
   ["warning-text", "warning-bg"],
   ["warning-text", "panel"],
   ["critical-text", "panel"],
   ["critical-on", "critical"],
-  ["code-text", "code-bg"],
 ];
 // Outlines and chart colors need 3:1
 const SHAPES = [
   ["focus", "panel"],
-  ["header-accent", "header"],
   ["bar", "panel"],
   ["bar-hot", "panel"],
   ["series-1", "panel"],
+  ["series-2", "panel"],
   ["warning", "panel"],
 ];
 

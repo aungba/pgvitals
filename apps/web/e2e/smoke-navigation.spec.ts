@@ -25,6 +25,8 @@ test.describe("Header and menu", () => {
     await expect(page).toHaveTitle(/PG Vitals/i);
     await expect(page.getByRole("button", { name: "Switch database, current: All databases" })).toBeVisible();
     await expect(page.getByRole("navigation", { name: "Database" })).toHaveCount(0);
+    await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Billing" }).click();
+    await expect.poll(() => pathOf(page)).toBe("/settings/billing");
   });
 
   test("every database page is reachable from the menu", async ({ page }) => {
@@ -32,7 +34,8 @@ test.describe("Header and menu", () => {
     const menu = page.getByRole("navigation", { name: "Database", exact: true });
 
     for (const [group, pages] of Object.entries(GROUPS)) {
-      await menu.getByRole("link", { name: group, exact: true }).click();
+      // The first one: Queries and Health are also the name of a page in the list
+      await menu.getByRole("link", { name: group, exact: true }).first().click();
       const row = page.getByRole("navigation", { name: `${group} pages` });
       if (pages.length === 1) {
         await expect.poll(() => pathOf(page)).toBe(home);
@@ -44,9 +47,51 @@ test.describe("Header and menu", () => {
         await row.getByRole("link", { name, exact: true }).click();
         await expect.poll(() => pathOf(page)).toBe(`${home}/${name.toLowerCase()}`);
         await expect(row.getByRole("link", { name, exact: true })).toHaveAttribute("aria-current", "page");
-        await expect(menu.locator("[aria-current]")).toHaveText(group);
+        await expect(menu.locator("> div > [aria-current]")).toHaveText(group);
       }
     }
+  });
+
+  test("the menu can be minimized, and stays so", async ({ page }) => {
+    await page.goto(`${home}/indexes`);
+    const menu = page.getByRole("navigation", { name: "Database", exact: true });
+    const width = async () => (await page.getByRole("banner").boundingBox())!.width;
+    expect(await width()).toBeGreaterThan(150);
+
+    await page.getByRole("button", { name: "Minimize menu" }).click();
+    expect(await width()).toBeLessThan(60);
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Expand menu" })).toBeVisible();
+    expect(await width()).toBeLessThan(60);
+
+    // Every page is still one click away, also for groups that are not open
+    const pages = page.getByRole("navigation", { name: "Events pages" });
+    const panel = pages.locator("../..");
+    await expect(panel).toHaveCSS("opacity", "0");
+    await menu.getByRole("link", { name: "Events", exact: true }).hover();
+    await pages.getByRole("link", { name: "Logs" }).click();
+    await expect.poll(() => pathOf(page)).toBe(`${home}/logs`);
+    await page.mouse.move(700, 600);
+    await expect(panel).toHaveCSS("opacity", "0");
+
+    // And by keyboard
+    await page.getByRole("button", { name: /^Switch database/ }).focus();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("navigation", { name: "Queries pages" }).getByRole("link", { name: "Queries" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await expect.poll(() => pathOf(page)).toBe(`${home}/plans`);
+
+    // A phone has its own layout, where it changes nothing
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByRole("button", { name: "Expand menu" })).toBeHidden();
+    await expect(page.getByRole("navigation", { name: "Queries pages" })).toBeVisible();
+    await page.setViewportSize({ width: 1280, height: 720 });
+
+    await page.getByRole("button", { name: "Expand menu" }).click();
+    expect(await width()).toBeGreaterThan(150);
   });
 
   test("switching database keeps the page", async ({ page }) => {

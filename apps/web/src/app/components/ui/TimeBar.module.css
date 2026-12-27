@@ -2,9 +2,11 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 6px 20px;
+  padding: 6px 12px;
   background: var(--c-panel);
-  border-bottom: 1px solid var(--c-line);
+  border: 1px solid var(--c-line);
+  border-radius: var(--c-radius);
+  box-shadow: var(--c-shadow);
   color: var(--c-text);
   font-size: 13px;
   line-height: 1.45;
@@ -17,6 +19,7 @@
 
 .past .moment span,
 .past .ticks {
+  margin-top: 2px;
   color: var(--c-warning-text);
 }
 
@@ -28,7 +31,7 @@
 }
 
 .moment {
-  flex: 0 0 210px;
+  flex: 0 0 200px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -55,7 +58,7 @@
 
 .track {
   position: relative;
-  height: 34px;
+  height: 30px;
   border-radius: 3px;
 }
 
@@ -66,7 +69,7 @@
 
 .bars {
   position: absolute;
-  inset: 8px 0 0;
+  inset: 7px 0 0;
   display: flex;
   align-items: flex-end;
   gap: 1px;
@@ -75,6 +78,7 @@
 .bars i {
   flex: 1;
   min-width: 0;
+  border-radius: 2px 2px 0 0;
   background: var(--c-bar);
 }
 
@@ -168,7 +172,7 @@
   padding: 0 8px;
   background: var(--c-panel);
   border: 1px solid var(--c-control);
-  border-radius: 5px;
+  border-radius: var(--c-radius-small);
 }
 
 .custom input:focus-visible {

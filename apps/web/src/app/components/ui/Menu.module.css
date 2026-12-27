@@ -17,15 +17,10 @@
   background: var(--c-panel);
   color: var(--c-text);
   border: 1px solid var(--c-control);
-  border-radius: 6px;
+  border-radius: var(--c-radius);
   box-shadow: 0 8px 24px rgba(10, 15, 25, 0.22);
   font-size: 13px;
   line-height: 1.45;
-}
-
-.end {
-  left: auto;
-  right: 0;
 }
 
 .item {
@@ -33,9 +28,9 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  min-height: 34px;
+  min-height: 32px;
   padding: 4px 10px;
-  border-radius: 4px;
+  border-radius: var(--c-radius-small);
   color: var(--c-text);
   font-size: 13px;
   text-align: left;

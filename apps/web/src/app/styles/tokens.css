@@ -1,87 +1,106 @@
 /* Colors, fonts and sizes of the redesign. The old variables in globals.css
    point here, and go away with the last old page. */
 :root {
-  --c-page: #EDF0F6;
+  --c-page: #F3F2F7;
   --c-panel: #FFFFFF;
-  --c-hover: #F6F8FC;
-  --c-track: #E3E8F2;
-  --c-line: #D9DFEA;
-  --c-line-soft: #E6EAF2;
-  --c-control: #BAC4D6;
-  --c-text: #131A2B;
-  --c-muted: #4F5B73;
-  --c-link: #1B3FBF;
-  --c-link-hover: #122C8A;
-  --c-selected: #E3E9FB;
-  --c-focus: #E8710A;
-
-  --c-header: #1B3FBF;
-  --c-header-deep: #16339C;
-  --c-header-text: #FFFFFF;
-  --c-header-accent: #FF9A3D;
-  --c-button: #1B3FBF;
+  --c-hover: #F8F7FB;
+  --c-track: #ECEAF3;
+  --c-line: #E4E2EC;
+  --c-line-soft: #EEECF4;
+  --c-control: #C3C0D0;
+  --c-text: #1B1A26;
+  --c-muted: #5C5A6E;
+  --c-link: #2148D8;
+  --c-link-hover: #1735A6;
+  --c-selected: #E4EBFF;
+  --c-focus: #F2592A;
+  --c-button: #2F5BFF;
   --c-button-text: #FFFFFF;
 
-  --c-warning: #E8710A;
-  --c-warning-bg: #FFE3C7;
-  --c-warning-text: #7A3600;
-  --c-critical: #C4201D;
+  /* Dark in both themes: the database switcher, SQL and the wide chart */
+  --c-ink: #1B1A26;
+  --c-ink-text: #FFFFFF;
+  --c-wide: #171A38;
+  --c-wide-text: #FFFFFF;
+  --c-wide-muted: #B9C0E6;
+  --c-wide-hot: #FF9A80;
+
+  /* Tinted tiles. Text and muted text are readable on all of them. */
+  --c-tile-blue: #E4EBFF;
+  --c-tile-yellow: #FFF0C2;
+  --c-tile-coral: #FFE2D6;
+  --c-tile-mint: #D9F5E6;
+
+  --c-warning: #F2592A;
+  --c-warning-bg: #FFE2D6;
+  --c-warning-text: #8A2E0C;
+  --c-critical: #C9281C;
   --c-critical-on: #FFFFFF;
-  --c-critical-text: #A31515;
+  --c-critical-text: #B02015;
 
-  --c-code-bg: #131A2B;
-  --c-code-text: #E8EDFA;
+  /* Sessions: active, open transaction, waiting, idle */
+  --c-series-1: #2F5BFF;
+  --c-series-2: #F2592A;
+  --c-series-3: #E5A800;
+  --c-series-4: #BECAF4;
+  /* The time bar: "after" is the part past the viewed moment */
+  --c-bar: #7089EE;
+  --c-bar-after: #D3DBF8;
+  --c-bar-hot: #F2592A;
+  --c-bar-hot-after: #FAC3AF;
 
-  /* Charts: "after" is the part of the time bar past the viewed moment */
-  --c-series-1: #1B3FBF;
-  --c-series-2: #E8710A;
-  --c-series-3: #B7C4EE;
-  --c-bar: #6F89DE;
-  --c-bar-after: #CDD6EF;
-  --c-bar-hot: #C4201D;
-  --c-bar-hot-after: #E9A3A1;
+  /* Compact: 13 px text, small gaps */
+  --c-gap: 10px;
+  --c-radius: 12px;
+  --c-radius-small: 8px;
+  --c-shadow: 0 1px 2px rgba(27, 26, 38, 0.05);
 
-  --font-ui: var(--font-hanken), system-ui, sans-serif;
+  --font-ui: var(--font-figtree), system-ui, sans-serif;
   --font-code: var(--font-plex-mono), ui-monospace, Menlo, monospace;
 
   color-scheme: light;
 }
 
 [data-theme="dark"] {
-  --c-page: #0E1420;
-  --c-panel: #161E2E;
-  --c-hover: #1C2638;
-  --c-track: #232F47;
-  --c-line: #2A3650;
-  --c-line-soft: #222D43;
-  --c-control: #455473;
-  --c-text: #E8EDFA;
-  --c-muted: #A3B0CA;
-  --c-link: #9DB2F5;
-  --c-link-hover: #C3D0FA;
-  --c-selected: #22315C;
-  --c-focus: #FF9A3D;
+  --c-page: #12111A;
+  --c-panel: #1C1B27;
+  --c-hover: #242332;
+  --c-track: #2C2A3C;
+  --c-line: #302E40;
+  --c-line-soft: #282636;
+  --c-control: #514E68;
+  --c-text: #EEEDF6;
+  --c-muted: #AAA7BF;
+  --c-link: #9DB3FF;
+  --c-link-hover: #C4D1FF;
+  --c-selected: #26305C;
+  --c-focus: #FF8A5C;
+  --c-button: #3D63F5;
 
-  --c-header: #1A2F80;
-  --c-header-deep: #132362;
-  --c-button: #3F62D6;
+  --c-ink: #2F2D42;
 
-  --c-warning: #FF9A3D;
-  --c-warning-bg: #4A2A0C;
-  --c-warning-text: #FFC48F;
-  --c-critical: #F0625E;
-  --c-critical-on: #2A0605;
-  --c-critical-text: #FF9C98;
+  --c-tile-blue: #222B52;
+  --c-tile-yellow: #3A3115;
+  --c-tile-coral: #45271E;
+  --c-tile-mint: #17382A;
 
-  --c-code-bg: #0A0F19;
+  --c-warning: #FF8A5C;
+  --c-warning-bg: #45271E;
+  --c-warning-text: #FFB99E;
+  --c-critical: #FF6B5E;
+  --c-critical-on: #2B0502;
+  --c-critical-text: #FF9E94;
 
-  --c-series-1: #7F9BF0;
-  --c-series-2: #FF9A3D;
-  --c-series-3: #3F4F80;
-  --c-bar: #6F89DE;
-  --c-bar-after: #2F3D66;
-  --c-bar-hot: #F0625E;
-  --c-bar-hot-after: #6E3438;
+  --c-series-1: #6C8CFF;
+  --c-series-2: #FF7D4F;
+  --c-series-3: #F0BC2E;
+  --c-series-4: #434C7C;
+  --c-bar: #6C82DC;
+  --c-bar-after: #30375C;
+  --c-bar-hot: #FF7D4F;
+  --c-bar-hot-after: #6B3A2A;
+
+  --c-shadow: none;
 
   color-scheme: dark;
 }

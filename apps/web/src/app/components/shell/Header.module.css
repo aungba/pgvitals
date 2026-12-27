@@ -1,74 +1,68 @@
 .header {
-  position: relative;
+  position: sticky;
+  top: 0;
   z-index: 60;
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0 20px;
-  min-height: 48px;
-  padding: 0 20px;
-  background: var(--c-header);
-  color: var(--c-header-text);
+  flex-direction: column;
+  gap: 8px;
+  height: 100vh;
+  height: 100dvh;
+  padding: 12px 0 10px 10px;
+  color: var(--c-text);
   font-size: 13px;
   line-height: 1.45;
 }
 
 .header a:focus-visible,
 .header button:focus-visible {
-  outline: 2px solid var(--c-header-accent);
+  outline: 2px solid var(--c-focus);
   outline-offset: -2px;
+}
+
+.top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--c-radius-small);
+  color: var(--c-muted);
+}
+
+.toggle:hover {
+  background: var(--c-track);
+  color: var(--c-text);
 }
 
 .logo {
   display: flex;
   align-items: center;
-  gap: 9px;
-  min-height: 48px;
+  gap: 8px;
+  min-height: 28px;
+  padding: 0 6px;
+  border-radius: var(--c-radius-small);
   font-size: 15px;
-  font-weight: 700;
-}
-
-.nav {
-  position: relative;
-  display: flex;
-  gap: 2px;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.nav a {
-  display: flex;
-  align-items: center;
-  min-height: 48px;
-  padding: 0 12px;
-  border-top: 3px solid transparent;
-  border-bottom: 3px solid transparent;
-  font-weight: 500;
-}
-
-.nav a:hover {
-  background: var(--c-header-deep);
-}
-
-.nav a[aria-current] {
-  border-bottom-color: var(--c-header-accent);
-  font-weight: 700;
-}
-
-.account {
-  margin-left: auto;
+  font-weight: 800;
+  letter-spacing: -0.02em;
 }
 
 .switcher {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
-  max-width: 260px;
+  width: 100%;
   min-height: 32px;
   padding: 0 10px;
-  background: var(--c-header-deep);
-  border-radius: 5px;
-  color: var(--c-header-text);
+  background: var(--c-ink);
+  border-radius: var(--c-radius-small);
+  color: var(--c-ink-text);
   font-size: 13px;
   font-weight: 600;
 }
@@ -79,21 +73,144 @@
   white-space: nowrap;
 }
 
+.switcher b {
+  display: none;
+}
+
 .switcher svg {
   flex: none;
 }
 
+.nav {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.group {
+  flex: none;
+}
+
+.flyout {
+  display: none;
+}
+
+.group > a {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: var(--c-radius-small);
+  color: var(--c-muted);
+  font-weight: 600;
+}
+
+.group > a:hover {
+  background: var(--c-track);
+  color: var(--c-text);
+}
+
+.group > a[aria-current] {
+  background: var(--c-panel);
+  box-shadow: var(--c-shadow);
+  color: var(--c-text);
+}
+
+.group > a[aria-current] svg {
+  color: var(--c-link);
+}
+
+/* The pages of the current group, under it */
+.pages {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  margin: 0 0 4px 17px;
+  padding-left: 8px;
+  border-left: 1px solid var(--c-control);
+}
+
+.pages a,
+.flyoutPages a,
+.pagesRow a {
+  display: flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  color: var(--c-muted);
+  font-weight: 500;
+}
+
+.pages a:hover,
+.flyoutPages a:hover,
+.pagesRow a:hover {
+  color: var(--c-text);
+}
+
+.pages a[aria-current],
+.flyoutPages a[aria-current],
+.pagesRow a[aria-current] {
+  background: var(--c-selected);
+  color: var(--c-link);
+  font-weight: 600;
+}
+
+.pagesRow {
+  display: none;
+}
+
+.account {
+  margin-top: auto;
+}
+
+.accountButton {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 6px;
+  border-radius: var(--c-radius-small);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+}
+
+.accountButton:hover {
+  background: var(--c-track);
+}
+
+.accountName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .avatar {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 5px;
-  background: var(--c-header-text);
-  color: #1B3FBF;
-  font-size: 12px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--c-selected);
+  color: var(--c-link);
+  font-size: 11px;
   font-weight: 700;
+}
+
+/* At the bottom of the bar, so it opens upwards */
+.account .accountPanel {
+  top: auto;
+  bottom: calc(100% + 6px);
 }
 
 .menuNote {
@@ -117,80 +234,179 @@
   padding: 4px 10px;
 }
 
-/* The second row: the pages of the current group */
-.section {
-  display: flex;
-  gap: 4px;
-  padding: 0 20px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  background: var(--c-panel);
-  border-bottom: 1px solid var(--c-line);
-  font-size: 13px;
-}
+/* Minimized: icons only */
+@media (min-width: 901px) {
+  :global([data-sidebar="small"]) .header {
+    width: 44px;
+  }
 
-.section a {
-  padding: 8px 10px 6px;
-  border-bottom: 2px solid transparent;
-  color: var(--c-muted);
-  font-weight: 500;
-}
+  :global([data-sidebar="small"]) .top {
+    flex-direction: column;
+    gap: 6px;
+  }
 
-.section a:hover {
-  color: var(--c-text);
-}
+  :global([data-sidebar="small"]) .logo {
+    padding: 0;
+  }
 
-.section a[aria-current] {
-  border-bottom-color: var(--c-link);
-  color: var(--c-link);
-  font-weight: 600;
-}
+  :global([data-sidebar="small"]) .logo span,
+  :global([data-sidebar="small"]) .switcher span,
+  :global([data-sidebar="small"]) .switcher svg,
+  :global([data-sidebar="small"]) .accountName,
+  :global([data-sidebar="small"]) .pages {
+    display: none;
+  }
 
-.section a:focus-visible {
-  outline: 2px solid var(--c-focus);
-  outline-offset: -2px;
+  :global([data-sidebar="small"]) .switcher {
+    justify-content: center;
+    padding: 0;
+    font-size: 12px;
+    text-transform: uppercase;
+  }
+
+  :global([data-sidebar="small"]) .switcher b {
+    display: block;
+  }
+
+  /* The panels next to the icons must not be cut off */
+  :global([data-sidebar="small"]) .nav {
+    overflow: visible;
+  }
+
+  :global([data-sidebar="small"]) .group {
+    position: relative;
+  }
+
+  :global([data-sidebar="small"]) .group > a {
+    justify-content: center;
+    padding: 0;
+  }
+
+  /* Still read by screen readers */
+  :global([data-sidebar="small"]) .group > a span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  :global([data-sidebar="small"]) .accountButton {
+    justify-content: center;
+    padding: 0;
+  }
+
+  /* Closed is see-through, not display: none, or the focus could not move into it.
+     The padding bridges the gap, so the pointer can cross it. */
+  .flyout {
+    display: block;
+    opacity: 0;
+    pointer-events: none;
+    position: absolute;
+    top: 0;
+    left: 100%;
+    z-index: 1;
+    padding-left: 8px;
+  }
+
+  .group:hover > .flyout,
+  .group:has(:focus-visible) > .flyout {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .flyout > div {
+    min-width: 132px;
+    padding: 5px;
+    background: var(--c-panel);
+    border: 1px solid var(--c-control);
+    border-radius: var(--c-radius);
+    box-shadow: 0 8px 24px rgba(10, 15, 25, 0.18);
+  }
+
+  .flyout strong {
+    display: block;
+    padding: 1px 9px 2px;
+    font-weight: 700;
+  }
 }
 
 @media (max-width: 900px) {
   .header {
-    gap: 0 10px;
-    padding: 0 12px;
+    position: relative;
+    flex-flow: row wrap;
+    align-items: center;
+    gap: 4px 8px;
+    height: auto;
+    padding: 8px 10px 0;
   }
 
-  .logo span {
+  .toggle {
     display: none;
   }
 
   .logo {
-    min-width: 32px;
+    padding: 0 2px;
+  }
+
+  .logo span,
+  .accountName {
+    display: none;
+  }
+
+  .switcherBox {
+    min-width: 0;
   }
 
   .switcher {
-    max-width: min(260px, calc(100vw - 130px));
-    min-height: 36px;
+    max-width: min(260px, calc(100vw - 110px));
+    min-height: 38px;
   }
 
-  .avatar {
-    width: 36px;
-    height: 36px;
+  .account {
+    margin: 0 0 0 auto;
   }
 
-  .nav {
-    order: 1;
-    flex: 1 0 100%;
-    margin: 0 -12px;
+  .accountButton {
+    min-height: 38px;
     padding: 0 4px;
   }
 
-  .nav a {
-    min-height: 44px;
+  .avatar {
+    width: 30px;
+    height: 30px;
   }
 
-  .section {
-    padding: 0 6px;
+  .account .accountPanel {
+    top: calc(100% + 6px);
+    bottom: auto;
+    left: auto;
+    right: 0;
   }
 
-  .section a {
-    padding: 11px 10px 9px;
+  .nav,
+  .pagesRow {
+    order: 1;
+    flex: 1 0 100%;
+    display: flex;
+    flex-direction: row;
+    gap: 2px;
+    margin: 0 -10px;
+    padding: 0 10px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .group > a {
+    gap: 6px;
+    min-height: 40px;
+  }
+
+  .pages {
+    display: none;
+  }
+
+  .pagesRow a {
+    min-height: 40px;
   }
 }

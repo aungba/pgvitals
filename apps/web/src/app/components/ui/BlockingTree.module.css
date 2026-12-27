@@ -1,0 +1,74 @@
+.tree {
+  --line: var(--c-warning);
+  font-size: 13px;
+}
+
+.tree div > code,
+.tree li code {
+  font-family: var(--font-code);
+  font-size: 12px;
+}
+
+.root,
+.tree li > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  padding: 3px 10px;
+  border-radius: var(--c-radius-small);
+  background: var(--c-track);
+}
+
+.root {
+  background: var(--c-warning-bg);
+  color: var(--c-warning-text);
+  font-weight: 700;
+}
+
+.tree span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree time {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.tree ul {
+  list-style: none;
+  padding-left: 26px;
+}
+
+.tree li {
+  position: relative;
+  padding-top: 5px;
+}
+
+/* From the session above, around the corner, to this one */
+.tree li::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -13px;
+  width: 13px;
+  height: 19px;
+  border: solid var(--line);
+  border-width: 0 0 2px 2px;
+  border-bottom-left-radius: 8px;
+}
+
+/* On to the next one */
+.tree li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -13px;
+  width: 2px;
+  background: var(--line);
+}

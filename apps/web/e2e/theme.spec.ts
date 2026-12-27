@@ -20,7 +20,7 @@ test.describe("Theme", () => {
 
     await choose(page, "Dark");
     await expect(html).toHaveAttribute("data-theme", "dark");
-    await expect(page.locator("body")).toHaveCSS("background-color", "rgb(14, 20, 32)");
+    await expect(page.locator("body")).toHaveCSS("background-color", "rgb(18, 17, 26)");
     await page.reload();
     await expect(html).toHaveAttribute("data-theme", "dark");
   });

@@ -1,7 +1,7 @@
 .screen {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--c-gap);
   color: var(--c-text);
   font-size: 13px;
   line-height: 1.45;
@@ -18,7 +18,7 @@
 .row {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: var(--c-gap);
 }
 
 .panel {
@@ -27,7 +27,9 @@
   min-width: 0;
   background: var(--c-panel);
   border: 1px solid var(--c-line);
-  border-radius: 6px;
+  border-radius: var(--c-radius);
+  box-shadow: var(--c-shadow);
+  overflow: hidden;
 }
 
 .head {
@@ -35,9 +37,8 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 12px;
-  min-height: 37px;
-  padding: 4px 14px;
-  border-bottom: 1px solid var(--c-line);
+  min-height: 34px;
+  padding: 6px 12px 2px;
 }
 
 .head h2 {
@@ -57,7 +58,7 @@
 }
 
 .body {
-  padding: 12px 14px;
+  padding: 4px 12px 10px;
 }
 
 .flush {

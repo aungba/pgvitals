@@ -202,14 +202,15 @@ pnpm db:seed
 |----|-----------|-------|----------------|--------|-------|
 | TC-110 | Dark mode | 1. Open the account menu<br>2. Choose Dark<br>3. Reload | All pages are dark, also after the reload | ⬜ | Automated: `theme.spec.ts` |
 | TC-111 | System theme | 1. Choose System in the account menu<br>2. Change the theme of the computer | The app follows without a reload | ⬜ | Automated: `theme.spec.ts` |
-| TC-112 | Switch database | 1. Open Tune > Config of a database<br>2. Choose another database in the header | Config opens for the other database | ⬜ | Automated: `smoke-navigation.spec.ts` |
-| TC-113 | Account menu | 1. Click the button at the top right | Shows the plan, Billing, Team, theme, Docs, Website and Sign out | ⬜ | |
+| TC-112 | Switch database | 1. Open Tune > Config of a database<br>2. Choose another database in the sidebar | Config opens for the other database | ⬜ | Automated: `smoke-navigation.spec.ts` |
+| TC-113 | Account menu | 1. Click Account at the bottom of the sidebar (top right on a phone) | Shows the plan, Billing, Team, theme, Docs, Website and Sign out | ⬜ | |
 | TC-114 | Menu by keyboard | 1. Tab to the database switcher<br>2. Press Enter, then Escape | Opens and closes, and focus returns to the button | ⬜ | Automated: `smoke-navigation.spec.ts` |
 | TC-115 | Responsive layout | 1. Resize browser to mobile width | Layout adjusts, no horizontal overflow | ⬜ | |
 | TC-116 | Auto-refresh | 1. Open database detail<br>2. Wait 10+ seconds | Data refreshes without manual reload | ⬜ | |
-| TC-117 | Navigation between pages | 1. Click every menu group and every page in the second row | All pages load without errors | ⬜ | Automated: `smoke-navigation.spec.ts` |
+| TC-117 | Navigation between pages | 1. Click every menu group and every page under it | All pages load without errors | ⬜ | Automated: `smoke-navigation.spec.ts` |
 | TC-118 | 404 handling | 1. Navigate to `/databases/invalid-uuid` | Graceful error or redirect (not crash) | ⬜ | |
 | TC-119 | Billing page | 1. Navigate to `/settings/billing` | Billing page loads (placeholder if Stripe not configured) | ⬜ | Automated: `billing.spec.ts` |
+| TC-119a | Minimize the sidebar | 1. Click the button next to the logo<br>2. Point at an icon<br>3. Reload | Only icons show, a panel lists the pages, and it stays minimized | ⬜ | Automated: `smoke-navigation.spec.ts` |
 
 ---
 

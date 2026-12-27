@@ -3,13 +3,13 @@
   gap: 2px;
   padding: 2px;
   background: var(--c-track);
-  border-radius: 6px;
+  border-radius: 9px;
 }
 
 .bar button {
-  min-height: 28px;
+  min-height: 26px;
   padding: 0 9px;
-  border-radius: 4px;
+  border-radius: 7px;
   color: var(--c-muted);
   font-size: 12px;
   font-weight: 600;

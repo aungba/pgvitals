@@ -6,12 +6,13 @@ import "./globals.css";
 import AppShell from "./components/AppShell";
 import AuthTokenProvider from "./components/AuthTokenProvider";
 import QueryProvider from "./components/QueryProvider";
+import { SIDEBAR_SCRIPT } from "./lib/sidebarScript";
 import { THEME_SCRIPT } from "./lib/themeScript";
 
-const hanken = localFont({
-  src: "./fonts/HankenGrotesk.woff2",
-  weight: "400 700",
-  variable: "--font-hanken",
+const figtree = localFont({
+  src: "./fonts/Figtree.woff2",
+  weight: "300 900",
+  variable: "--font-figtree",
 });
 const plexMono = localFont({
   src: [
@@ -41,9 +42,9 @@ export default function RootLayout({
 }) {
   return (
     <ClerkProvider>
-      <html lang="en" className={`${hanken.variable} ${plexMono.variable}`} suppressHydrationWarning>
+      <html lang="en" className={`${figtree.variable} ${plexMono.variable}`} suppressHydrationWarning>
         <head>
-          <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+          <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT + SIDEBAR_SCRIPT }} />
         </head>
         <body>
           <AuthTokenProvider>

@@ -8,7 +8,7 @@ export default function Menu({
   label,
   trigger,
   triggerClassName,
-  align = "start",
+  panelClassName = "",
   onOpen,
   children,
 }: {
@@ -16,7 +16,8 @@ export default function Menu({
   label: string;
   trigger: ReactNode;
   triggerClassName?: string;
-  align?: "start" | "end";
+  /** To open somewhere else than below, at the left. */
+  panelClassName?: string;
   onOpen?: () => void;
   children: ReactNode;
 }) {
@@ -61,7 +62,7 @@ export default function Menu({
       </button>
       {open && (
         <div
-          className={`${styles.panel} ${align === "end" ? styles.end : ""}`}
+          className={`${styles.panel} ${panelClassName}`}
           onClick={(e) => {
             if ((e.target as Element).closest("a")) setOpen(false);
           }}

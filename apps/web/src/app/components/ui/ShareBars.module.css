@@ -1,0 +1,31 @@
+.bars {
+  list-style: none;
+}
+
+.bars li {
+  display: grid;
+  grid-template-columns: minmax(0, 104px) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 25px;
+}
+
+.bars span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bars i {
+  display: flex;
+  height: 12px;
+  overflow: hidden;
+  background: var(--c-track);
+  border-radius: 6px;
+}
+
+.bars strong {
+  min-width: 26px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}

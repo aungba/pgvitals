@@ -1,6 +1,7 @@
 /* Shared look of the Recharts charts: <XAxis {...chartAxis} />, and so on. */
 
-export const chartSeries = ["var(--c-series-1)", "var(--c-series-2)", "var(--c-series-3)"];
+/** Sessions: active, open transaction, waiting, idle. */
+export const chartSeries = ["var(--c-series-1)", "var(--c-series-2)", "var(--c-series-3)", "var(--c-series-4)"];
 
 export const chartAxis = {
   stroke: "var(--c-line)",
@@ -14,7 +15,7 @@ export const chartTooltip = {
   contentStyle: {
     background: "var(--c-panel)",
     border: "1px solid var(--c-control)",
-    borderRadius: 5,
+    borderRadius: 8,
     color: "var(--c-text)",
     fontSize: 12,
     padding: "6px 10px",

@@ -4,7 +4,6 @@ import React from "react";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@clerk/nextjs";
 import Header from "./shell/Header";
-import SectionNav from "./shell/SectionNav";
 import ScrollToTop from "./ScrollToTop";
 import InvitationBanner from "./InvitationBanner";
 
@@ -38,14 +37,13 @@ export default function AppShell({ children }: AppShellProps) {
   }
 
   return (
-    <>
+    <div className="app-shell">
       <Header />
-      <SectionNav />
       <main className="main-content">
         <InvitationBanner />
         {children}
         <ScrollToTop />
       </main>
-    </>
+    </div>
   );
 }

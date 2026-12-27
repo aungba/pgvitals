@@ -1,33 +1,38 @@
 .strip {
-  display: flex;
-  flex-wrap: wrap;
-  background: var(--c-panel);
-  border: 1px solid var(--c-line);
-  border-radius: 6px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: var(--c-gap);
 }
 
 .strip > div {
-  flex: 1 1 130px;
-  padding: 8px 14px;
+  position: relative;
+  min-width: 0;
+  padding: 7px 12px 8px;
+  background: var(--c-panel);
+  border: 1px solid var(--c-line);
+  border-radius: var(--c-radius);
+  box-shadow: var(--c-shadow);
 }
 
 .strip dt,
 .strip span {
   color: var(--c-muted);
   font-size: 12px;
+  font-weight: 500;
 }
 
 .strip dd {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 0 7px;
+  gap: 0 6px;
 }
 
 .strip strong {
-  font-size: 19px;
-  font-weight: 700;
-  line-height: 1.25;
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
 }
 
@@ -37,4 +42,33 @@
 
 .strip .critical {
   color: var(--c-critical-text);
+}
+
+/* In the corner, where it costs no height */
+.trend {
+  position: absolute;
+  top: 9px;
+  right: 12px;
+  width: 38%;
+  max-width: 76px;
+  height: 18px;
+}
+
+@media (max-width: 480px) {
+  .strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .strip > div:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+
+  /* Below the number: the corner is too small */
+  .trend {
+    position: static;
+    flex: 1 0 100%;
+    max-width: none;
+    height: 16px;
+    margin-top: 2px;
+  }
 }

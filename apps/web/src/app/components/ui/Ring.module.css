@@ -1,0 +1,52 @@
+.ring {
+  --c-ring-rest: var(--c-track);
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: 0 1 200px;
+  min-width: 180px;
+  padding: 10px;
+  background: var(--c-panel);
+  border: 1px solid var(--c-line);
+  border-radius: var(--c-radius);
+  box-shadow: var(--c-shadow);
+  color: var(--c-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* Close to the limit: the whole tile says so */
+.ring[data-tight] {
+  --c-ring-rest: var(--c-panel);
+  background: var(--c-tile-coral);
+  border-color: transparent;
+  color: var(--c-warning-text);
+}
+
+.ring svg {
+  width: 164px;
+  max-width: 100%;
+}
+
+.ring p {
+  position: absolute;
+  max-width: 84px; /* inside the ticks */
+  text-align: center;
+  line-height: 1.25;
+}
+
+.ring strong {
+  display: block;
+  color: var(--c-text);
+  font-size: 38px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 700px) {
+  .ring {
+    flex-basis: 100%;
+  }
+}

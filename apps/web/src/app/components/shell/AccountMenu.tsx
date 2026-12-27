@@ -43,17 +43,22 @@ export default function AccountMenu() {
   return (
     <Menu
       label="Account and settings"
-      align="end"
-      triggerClassName={styles.avatar}
+      panelClassName={styles.accountPanel}
+      triggerClassName={styles.accountButton}
       trigger={
-        initials ? (
-          initials.toUpperCase()
-        ) : (
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-            <circle cx="8" cy="5" r="3" />
-            <path d="M2 14c0-3.3 2.7-5 6-5s6 1.7 6 5z" />
-          </svg>
-        )
+        <>
+          <span className={styles.avatar}>
+            {initials ? (
+              initials.toUpperCase()
+            ) : (
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                <circle cx="8" cy="5" r="3" />
+                <path d="M2 14c0-3.3 2.7-5 6-5s6 1.7 6 5z" />
+              </svg>
+            )}
+          </span>
+          <span className={styles.accountName}>{user?.fullName ?? "Account"}</span>
+        </>
       }
     >
       {user && (
