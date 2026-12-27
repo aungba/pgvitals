@@ -19,7 +19,7 @@ test.describe("All databases", () => {
     await page.getByRole("columnheader", { name: "Connections" }).getByRole("button").click();
     await expect(names).toHaveText([/staging-replica/, /production-primary/]);
 
-    await page.getByRole("link", { name: "report-job left a transaction open" }).click();
+    await page.getByRole("link", { name: "report-job left a transaction open", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`${home}\\?problem=idle_in_transaction`));
     await expect(page.getByRole("heading", { name: "report-job left a transaction open" })).toBeVisible();
   });

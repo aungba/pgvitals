@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { Incident, IndexRecommendation, SettingAdvice } from "../src/app/lib/api";
+import type { Hint, IndexRecommendation, SettingAdvice } from "../src/app/lib/api";
 import { chosenOf, toAlterSystem, toConfFile, toParameterList, toProfile } from "../src/app/lib/config";
-import { addressOf, findIncident, toCsv } from "../src/app/lib/hints";
+import { addressOf, findHint, toCsv } from "../src/app/lib/hints";
 import { toSql, totalFreed } from "../src/app/lib/indexAdvice";
 import { comparePlans, flatten, parametersOf, parsePlan, toParameters } from "../src/app/lib/plans";
 
@@ -59,7 +59,7 @@ describe("plans", () => {
 });
 
 describe("hints", () => {
-  const incident = (values: Partial<Incident> = {}): Incident => ({
+  const incident = (values: Partial<Hint> = {}): Hint => ({
     id: "1", problem: "p", type: "x", ruleType: "x", severity: "warning", title: "T", description: "D", details: {}, checks: 3, ongoing: false,
     firstSeen: "2026-12-01T10:00:00.000Z", lastSeen: "2026-12-01T10:05:00.000Z", ...values,
   });
@@ -73,9 +73,9 @@ describe("hints", () => {
   it("keeps the chosen incident while it goes on", () => {
     const address = addressOf(incident());
     const later = [incident({ id: "9", firstSeen: "2026-12-01T12:00:00Z", lastSeen: "2026-12-01T12:01:00Z" }), incident({ id: "2", lastSeen: "2026-12-01T11:00:00Z" })];
-    expect(findIncident(later, address)?.id).toBe("2");
-    expect(findIncident(later, null)).toBeUndefined();
-    expect(findIncident([incident({ problem: "other" })], address)).toBeUndefined();
+    expect(findHint(later, address)?.id).toBe("2");
+    expect(findHint(later, null)).toBeUndefined();
+    expect(findHint([incident({ problem: "other" })], address)).toBeUndefined();
   });
 });
 

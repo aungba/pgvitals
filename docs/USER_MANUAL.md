@@ -20,7 +20,7 @@ Welcome to the **PG Vitals User Manual**. This guide provides complete documenta
 12. [Autovacuum Starvation & Worker Contention Sentinel](#12-autovacuum-starvation--worker-contention-sentinel)
 13. [Remote Remediation & Slack ChatOps](#13-remote-remediation--slack-chatops)
 14. [Production DBA Sentinel Suite](#14-production-dba-sentinel-suite)
-15. [Root Cause Hints & Incident Audit Logs](#15-root-cause-hints--incident-audit-logs)
+15. [Incidents & Root Causes](#15-incidents--root-causes)
 16. [Teams, Roles & Subscription Billing](#16-teams-roles--subscription-billing)
 17. [Developer API & Interactive OpenAPI Explorer](#17-developer-api--interactive-openapi-explorer)
 18. [UI/UX Navigation & Usability Enhancements](#18-uiux-navigation--usability-enhancements)
@@ -350,11 +350,24 @@ Summary of automated protections operating across polling cycles:
 
 ---
 
-## 15. Root Cause Hints & Incident Audit Logs
+## 15. Incidents & Root Causes
 
-Located at: `/databases/[id]/hints`. Problems that are open now are on `/databases/[id]`.
+### 15.1 The Incidents page
+Located at: `/databases/[id]/incidents`. Problems that affect each other are one incident ([10.3](#103-when-messages-are-sent)). You also get here from a problem on Now or All databases, from an alert, and from every message.
 
-### 15.1 Automated Root Cause Detection Rules
+- **The list** has open incidents first, then those that ended in the chosen period.
+- **Likely cause** says why it happened and how strong the evidence is, what to do now, and what to do later so that it doesn't come back. If the evidence doesn't fit one cause, it says "No clear cause" and shows what changed first.
+- **What changed, in order** has one row of bars for each number, with its value before. Drag across the chart, or use the arrow keys, to compare any moment. **Open the sessions** shows that moment on Now.
+- **Causes we checked** lists the evidence for and against each one, and what is unknown.
+- **Take this incident** tells your team that you are on it, and stops reminders. You still get a message if it gets worse.
+- **Activity and notes** has what happened, who got a message, and what your team wrote. You can delete your own notes; owners and admins can delete all.
+- **Copy report** copies the whole incident as Markdown, for a ticket or a review.
+
+PG Vitals can't see new releases, your server's CPU and disk, or PostgreSQL's logs. The page says which of these could matter. Write it down as a note if you know.
+
+Check the SQL before you run it: ending a session undoes what it hasn't committed.
+
+### 15.2 Automated Root Cause Detection Rules
 PG Vitals continuously evaluates 8 heuristic diagnostic rules during every collection cycle:
 - **Idle in Transaction (`idle_in_transaction_long`)**: Surfaces sessions holding idle transactions $> 300\text{s}$.
 - **Connection Hog (`connection_hog`)**: Detects a single client application consuming $> 70\%$ of available connections.
@@ -365,13 +378,14 @@ PG Vitals continuously evaluates 8 heuristic diagnostic rules during every colle
 - **Lock Queue Storm (`lock_queue_storm`)**: Alerts on cascading lock queues ($\ge 2$ sessions queued behind a root blocker).
 - **CPU Pressure (`cpu_pressure`)**: More queries run than the server has CPU cores, over 6 checks. Enter the cores on the Alerts page to turn it on.
 
-### 15.2 The Hints page
+### 15.3 The Hints page
+Located at: `/databases/[id]/hints`. It keeps everything that the rules noticed, also what was too short for an incident.
 - Choose a period, a severity, or search for a service, SQL or session.
 - Each problem is one row with when it was first and last seen, however many checks noticed it.
 - A row opens the cause, the measurements, the SQL that helps, and a link to that moment on Now.
 - **Save as CSV** and **JSON** save what you see, for a report.
 
-### 15.3 Settings that suit your server
+### 15.4 Settings that suit your server
 Located at: `/databases/[id]/config`
 
 - The page shows your current settings. PostgreSQL can't say how much memory its server has, so advice starts after you enter it.

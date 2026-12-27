@@ -1,8 +1,9 @@
-import { and, desc, eq, gt, inArray, isNull, lte, or } from "drizzle-orm";
-import { alerts, db, rootCauseHints } from "@pgvitals/db";
+import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, lte, or } from "drizzle-orm";
+import { alerts, db, incidents, rootCauseHints } from "@pgvitals/db";
 import { generateFingerprint, hintToAlertType } from "../alerting/fingerprint.js";
 import type { GeneratedHint } from "../collector/rules-engine.js";
 import { config } from "../config.js";
+import { groupOf } from "../incidents/groups.js";
 
 /* ===================================================================
    Problems — what was wrong at a moment: the alerts that were open, and
@@ -21,6 +22,8 @@ export interface Problem {
   details: Record<string, unknown>;
   /** When its alert fired. Null for a hint without an alert. */
   since: Date | null;
+  /** The incident it belongs to. Null while it is too new for one. */
+  incidentId: string | null;
 }
 
 /** Enough for every group of problems; one stuck pool can cause hundreds of the same. */
@@ -35,7 +38,8 @@ export async function problemsAt(
   at?: Date
 ): Promise<Problem[]> {
   const moment = at && (snapshot ? new Date(snapshot.timestamp.getTime() + EVALUATION_MS) : at);
-  const [open, hints] = await Promise.all([
+  const i = incidents;
+  const [open, hints, going] = await Promise.all([
     db.select().from(alerts)
       .where(and(
         eq(alerts.monitoredDbId, monitoredDbId),
@@ -53,7 +57,15 @@ export async function problemsAt(
           ))
           .limit(MAX_PER_DATABASE)
       : [],
+    db.select({ id: i.id, group: i.groupKey }).from(i)
+      .where(and(
+        eq(i.monitoredDbId, monitoredDbId),
+        isNotNull(i.openedAt),
+        moment ? and(lte(i.startedAt, moment), or(isNull(i.endedAt), gte(i.endedAt, snapshot?.timestamp ?? moment))) : isNull(i.endedAt)
+      )),
   ]);
+  const incidentOf = new Map(going.map((g) => [g.group, g.id]));
+  const found = hints.map((h) => ({ ...h, metadata: (h.metadata ?? {}) as Record<string, unknown> }) as (typeof hints)[number] & GeneratedHint);
 
   const problems = new Map<string, Problem>();
   for (const a of open) {
@@ -65,13 +77,13 @@ export async function problemsAt(
       description: a.rootCauseHint,
       details: (a.details ?? {}) as Record<string, unknown>,
       since: a.firedAt,
+      incidentId: a.incidentId,
     });
   }
-  for (const h of hints) {
-    const details = (h.metadata ?? {}) as Record<string, unknown>;
+  for (const h of found) {
     // The fingerprint is unknown:… for rules without an alert type, so two of those need the hint's id
     const known = hintToAlertType(h.ruleType);
-    const key = known ? generateFingerprint(monitoredDbId, { ...h, metadata: details } as GeneratedHint) : h.id;
+    const key = known ? generateFingerprint(monitoredDbId, h) : h.id;
     const alert = problems.get(key);
     // An alert keeps the measurements it fired with. The hint has those of this moment.
     problems.set(key, {
@@ -80,8 +92,9 @@ export async function problemsAt(
       severity: h.severity as Problem["severity"],
       title: h.title,
       description: h.description,
-      details,
+      details: h.metadata,
       since: alert?.since ?? null,
+      incidentId: alert?.incidentId ?? incidentOf.get(groupOf(h, found)) ?? null,
     });
   }
   return [...problems.values()].sort(

@@ -3,8 +3,9 @@ import { setupApiMocks, MOCK_DB_ID, OTHER_DB_ID } from "./helpers/mock-api";
 
 const GROUPS = {
   Now: [""],
+  Incidents: ["Incidents", "Hints"],
   Queries: ["Queries", "Plans"],
-  Tune: ["Hints", "Indexes", "Config"],
+  Tune: ["Indexes", "Config"],
   Health: ["Health", "Pooler"],
   Events: ["Alerts", "Server events", "Schema"],
 };
@@ -76,9 +77,8 @@ test.describe("Header and menu", () => {
 
     // And by keyboard
     await page.getByRole("button", { name: /^Switch database/ }).focus();
-    await page.keyboard.press("Tab");
-    await page.keyboard.press("Tab");
-    await page.keyboard.press("Tab");
+    // Now, Incidents with its two pages, and Queries with its first one
+    for (let i = 0; i < 6; i++) await page.keyboard.press("Tab");
     await expect(page.getByRole("navigation", { name: "Queries pages" }).getByRole("link", { name: "Queries" })).toBeFocused();
     await page.keyboard.press("Tab");
     await page.keyboard.press("Enter");

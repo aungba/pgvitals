@@ -117,6 +117,11 @@ Yes. Enter the address of its admin console on the Pooler page. PG Vitals reads 
 - **Email**: through your own SMTP server
 - **Webhook**: JSON, signed with HMAC-SHA256
 
+### How does PG Vitals find the cause of a problem?
+It compares each number with the hour before: connections and open transactions of each service, waiting sessions, queries, dead rows, WAL and replicas. A cause must have started before its effect, and needs direct evidence to be called likely. The Incidents page shows the evidence for and against every cause it checked. If none fits, it says so.
+
+It only uses SQL, so it works the same on AWS RDS, Azure, DigitalOcean and your own servers. It can't see new releases, the server's CPU and disk, or PostgreSQL's logs.
+
 ### Can I end a session from Slack?
 No. The message links to the incident, and the app gives you the SQL to run. The endpoint for Slack buttons exists but is switched off unless `SLACK_SIGNING_SECRET` is set, and no message has a button.
 

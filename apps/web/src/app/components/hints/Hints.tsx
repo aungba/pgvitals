@@ -2,9 +2,9 @@
 
 import { useMemo, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { getIncidents, type Incident } from "../../lib/api";
+import { getHints, type Hint } from "../../lib/api";
 import { formatDay, formatDuration, formatTime, plural } from "../../lib/format";
-import { RULES, addressOf, describeIncident, durationOf, findIncident, ruleName, toCsv } from "../../lib/hints";
+import { RULES, addressOf, describeHint, durationOf, findHint, ruleName, toCsv } from "../../lib/hints";
 import { parsePagePeriod, periodDates, periodParams } from "../../lib/pagePeriod";
 import { useApiToken } from "../../lib/useApiToken";
 import { usePageParams } from "../../lib/usePageParams";
@@ -42,7 +42,7 @@ export default function Hints({ dbId }: { dbId: string }) {
   const chosen = params.get("hint");
   const [search, setSearch] = useState("");
   const [all, setAll] = useState(false);
-  const { sorted, header } = useSort<{ hint: Incident; title: string }, "title" | "severity" | "rule" | "duration" | "time">(
+  const { sorted, header } = useSort<{ hint: Hint; title: string }, "title" | "severity" | "rule" | "duration" | "time">(
     {
       title: (r) => r.title, severity: (r) => RANK[r.hint.severity], rule: (r) => ruleName(r.hint.ruleType),
       duration: (r) => durationOf(r.hint), time: (r) => Date.parse(r.hint.lastSeen),
@@ -52,21 +52,21 @@ export default function Hints({ dbId }: { dbId: string }) {
 
   const list = useQuery({
     queryKey: ["hints", dbId, period],
-    queryFn: () => getIncidents(dbId, periodDates(period)),
+    queryFn: () => getHints(dbId, periodDates(period)),
     enabled: isReady,
     refetchInterval: period.range === "custom" ? false : 30_000,
     placeholderData: keepPreviousData,
   });
-  const incidents = useMemo(() => (list.data?.incidents ?? []).map((hint) => ({ hint, title: describeIncident(hint).title })), [list.data]);
+  const incidents = useMemo(() => (list.data?.incidents ?? []).map((hint) => ({ hint, title: describeHint(hint).title })), [list.data]);
   const text = search.trim().toLowerCase();
   const rows = sorted(incidents.filter(({ hint, title }) =>
     (rule === "all" || hint.ruleType === rule) &&
     (severity === "all" || hint.severity === severity) &&
     (!text || `${title} ${hint.title} ${hint.description} ${JSON.stringify(hint.details)}`.toLowerCase().includes(text))
   ));
-  const selected = findIncident(incidents.map((r) => r.hint), chosen);
+  const selected = findHint(incidents.map((r) => r.hint), chosen);
 
-  const count = (test: (hint: Incident) => boolean) => incidents.filter(({ hint }) => test(hint)).length;
+  const count = (test: (hint: Hint) => boolean) => incidents.filter(({ hint }) => test(hint)).length;
   const rules = [...new Set([...Object.keys(RULES), ...incidents.map(({ hint }) => hint.ruleType), ...(rule === "all" ? [] : [rule])])];
   const [most] = rules.map((r) => ({ r, n: count((h) => h.ruleType === r) })).sort((a, b) => b.n - a.n);
   const critical = count((h) => h.severity === "critical");

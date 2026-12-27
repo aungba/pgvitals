@@ -260,10 +260,13 @@ pnpm db:seed
 | TC-143 | Clients waiting for PgBouncer | 1. Turn on "Pool Exhaustion"<br>2. Open more transactions than the pool has connections | The Pooler page shows who waits and for how long, and one alert fires. It resolves when nobody waits | ⬜ | Automated: `tests-integration/pooler.test.ts` |
 | TC-144 | Members can't change PgBouncer | 1. Sign in as a member<br>2. Open the Pooler page | The pools can be seen, the address can't be set, changed or removed | ⬜ | Automated: `health-pages.spec.ts`, `tests-integration/pooler.test.ts` |
 | TC-145 | Slots and replicas that are gone | 1. Create a replication slot and wait for a check<br>2. Drop it and wait again | It is listed with the SQL to drop it, then no longer listed | ⬜ | Automated: `tests-integration/health.test.ts` |
-| TC-146 | One incident and one message for related problems | 1. Turn on the recommended alerts and a webhook<br>2. Leave transactions of one service open, so that others wait and connections run out<br>3. Wait for two checks | One message with the service as the likely cause. All alerts have the same incident | ⬜ | Automated: `tests-integration/incidents.test.ts` |
-| TC-147 | An incident ends | 1. End the stuck transactions with the SQL of the incident<br>2. Wait 5 minutes | Only those sessions end. The incident is over, and its PagerDuty incident is closed | ⬜ | Automated: `tests-integration/incidents.test.ts`, `tests-integration/alerting.test.ts` |
-| TC-148 | A dropped index explains a worse plan | 1. Drop an index that a busy query uses<br>2. Wait two 5-minute checks | An incident says "Its index was dropped", between which checks, with the SQL to create it again | ⬜ | Automated: `tests-integration/incidents.test.ts` |
-| TC-149 | Acknowledge and write notes | 1. As a member, acknowledge an incident and add a note<br>2. As another member, try to delete the note<br>3. As an admin, delete it | Reminders stop, but not the message that it got worse. Only the author, owners and admins can delete a note | ⬜ | Automated: `tests-integration/incidents.test.ts`, `tests-integration/alerting.test.ts` |
+| TC-149 | One incident and one message for related problems | 1. Turn on the recommended alerts and a webhook<br>2. Leave transactions of one service open, so that others wait and connections run out<br>3. Wait for two checks | One message with the service as the likely cause. All alerts have the same incident | ⬜ | Automated: `tests-integration/incidents.test.ts` |
+| TC-150 | An incident ends | 1. End the stuck transactions with the SQL of the incident<br>2. Wait 5 minutes | Only those sessions end. The incident is over, and its PagerDuty incident is closed | ⬜ | Automated: `tests-integration/incidents.test.ts`, `tests-integration/alerting.test.ts` |
+| TC-151 | A dropped index explains a worse plan | 1. Drop an index that a busy query uses<br>2. Wait two 5-minute checks | An incident says "Its index was dropped", between which checks, with the SQL to create it again | ⬜ | Automated: `tests-integration/incidents.test.ts` |
+| TC-152 | Acknowledge and write notes | 1. As a member, acknowledge an incident and add a note<br>2. As another member, try to delete the note<br>3. As an admin, delete it | Reminders stop, but not the message that it got worse. Only the author, owners and admins can delete a note | ⬜ | Automated: `tests-integration/incidents.test.ts`, `tests-integration/alerting.test.ts` |
+| TC-153 | From a problem to its cause | 1. Leave a transaction open that blocks another session<br>2. On Now, click "Why it happens, and what changed first"<br>3. Take the incident, write a note, copy the report<br>4. End the transaction and wait 5 minutes | The page names the service that left it open. The report has the cause, the SQL and the note. The incident ends, and no SQL to end sessions is left | ⬜ | Automated: `e2e-fullstack/incidents.spec.ts` |
+| TC-154 | Compare moments of an incident | 1. Open an incident<br>2. Drag across the chart, then use the arrow keys<br>3. Click "Open the sessions at …" | The numbers follow the line, beside those of before. Now opens at that moment | ⬜ | Automated: `e2e/incidents.spec.ts` |
+| TC-155 | No clear cause, or no data | 1. Open an incident without a clear cause<br>2. Stop the API and reload | It says "No clear cause" and what changed first. A failed request is an error, never "Nothing went wrong" | ⬜ | Automated: `e2e/incidents.spec.ts` |
 
 ---
 
@@ -276,7 +279,7 @@ pnpm db:seed
 | DB Registration | 5 | | | | |
 | Dashboard & Monitoring | 9 | | | | |
 | Root-Cause Hints | 7 | | | | |
-| Alerting | 15 | | | | |
+| Alerting | 11 | | | | |
 | Query Performance | 7 | | | | |
 | Index Advisor | 6 | | | | |
 | Vacuum & Health | 5 | | | | |
@@ -285,8 +288,8 @@ pnpm db:seed
 | Team Management | 7 | | | | |
 | UI / UX | 14 | | | | |
 | Retention & Security | 4 | | | | |
-| Spec 5 Extended Features (Phase 11) | 22 | | | | |
-| **TOTAL** | **113** | | | | |
+| Spec 5 Extended Features (Phase 11) | 29 | | | | |
+| **TOTAL** | **116** | | | | |
 
 ### Approval
 

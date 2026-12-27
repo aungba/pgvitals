@@ -254,9 +254,9 @@ pgvitals/
 │       │       ├── billing/page.tsx     # Billing management
 │       │       └── team/page.tsx        # Organization & team settings
 │       ├── src/middleware.ts           # Clerk route protection
-│       ├── tests/                      # Vitest unit tests (236 tests, 12 files)
-│       ├── e2e/                        # Playwright tests, mocked API (113 tests, 11 files)
-│       ├── e2e-fullstack/              # Playwright tests, real stack (29 tests, 9 files)
+│       ├── tests/                      # Vitest unit tests (247 tests, 13 files)
+│       ├── e2e/                        # Playwright tests, mocked API (124 tests, 12 files)
+│       ├── e2e-fullstack/              # Playwright tests, real stack (30 tests, 10 files)
 │       ├── package.json
 │       ├── next.config.ts
 │       └── tsconfig.json
@@ -333,8 +333,8 @@ pgvitals/
 | **Frontend** | Next.js | 15 | React framework + App Router |
 | **Styling** | Vanilla CSS | — | Custom design system with CSS variables |
 | **Charts** | Recharts | 2.x | Area charts, reference lines, tooltips + custom SVG gauges |
-| **Testing** | Vitest | 4.1 | Unit tests (480 tests in 34 files) |
-| **E2E Testing** | Playwright | 1.62 | 113 tests with a mocked API, 29 against a real collector, Postgres and Redis |
+| **Testing** | Vitest | 4.1 | Unit tests (533 tests in 37 files) |
+| **E2E Testing** | Playwright | 1.62 | 124 tests with a mocked API, 30 against a real collector, Postgres and Redis |
 | **Auth** | Clerk | `@clerk/nextjs` 7, `@clerk/backend` 3 | Sign-in, JWT verification |
 | **Billing** | Stripe | 22 | Checkout, portal, webhooks |
 | **Server State** | TanStack React Query | 5 | Client data fetching and cache |
@@ -1077,6 +1077,7 @@ Replication and log insights are meant to be Pro+, but their routes do not enfor
 | `/` | `page.tsx`, `components/Fleet.tsx` | All databases in one table, those with problems first: status, connections, last 24 hours, cache hit, replica lag and size. Below it, every open problem. A database that stopped sending data says "No data for 12 min". One request loads everything, every 10 seconds |
 | `/databases/new` | `databases/new/page.tsx` | SQL to prepare access (`lib/setupSql.ts`), and a form that tests the address before adding it |
 | `/databases/[id]` | `databases/[id]/page.tsx`, `components/now/` | Now: the state of one database, live or at a moment chosen on the time bar. See §7.7 |
+| `/databases/[id]/incidents` | `databases/[id]/incidents/page.tsx`, `components/incidents/` | Problems that belong together: a list for a period, and beside it the chosen one with its likely cause, SQL for now and later, a chart to compare any moment with the time before, the causes that were checked, activity and notes, and a report as Markdown (`lib/incidents.ts`). The chosen one (`?incident=`) is kept in the address, and opens also outside the period. An open one refreshes every 15 seconds |
 | `/databases/[id]/hints` | `databases/[id]/hints/page.tsx`, `components/hints/` | What the checks noticed in a period: one row per problem with when it was first and last seen, search, a severity filter, details with the SQL that helps, and CSV and JSON files. The open one (`?hint=`) is kept in the address |
 | `/databases/[id]/alerts` | `databases/[id]/alerts/page.tsx`, `components/alerts/` | Alert history of a period, open ones first, with details beside it; all rules in one table with one "Save changes"; one set of channels for the database. The filters and the open alert (`?alert=`) are kept in the address |
 | `/databases/[id]/queries` | `databases/[id]/queries/page.tsx`, `components/queries/` | Queries of a period (1h to 30d, custom, or since reset), compared with another one: "What got slower", suggestions, a table with search, filters and sorting, and the details of a query beside it. The period and the open query (`?query=`) are kept in the address. See §7.5 |
@@ -1110,6 +1111,7 @@ Replication and log insights are meant to be Pro+, but their routes do not enfor
 | `now/Now` | The page of one database. `Problems`, `Sessions`, `DatabaseMenu` and `stats` are its parts |
 | `queries/Queries` | The Queries page. `QueryBar`, `QueryTable`, `QueryDetails` and `Suggestions` are its parts |
 | `plans/Plans` | The Plans page. `QueryPlans`, `PlanViews`, `PlanTree`, `PlanSteps`, `PlanCompare` and `PastedPlan` are its parts |
+| `incidents/Incidents` | The Incidents page. `IncidentDetails`, `LikelyCause`, `Changes` and `Activity` are its parts |
 | `hints/Hints`, `indexes/Indexes`, `config/Config` | These pages, each with its details or form beside it |
 | `ai/AiAdvice` | Advice for one query, opened from Queries and Plans |
 | `alerts/Alerts` | The Alerts page. `AlertHistory`, `AlertDetails`, `Rules` and `Channels` are its parts |
@@ -1130,8 +1132,9 @@ The menu of a database is defined once, in `lib/navigation.ts`:
 | Group | Pages under it |
 |-------|----------------|
 | Now | none |
+| Incidents | Incidents, Hints |
 | Queries | Queries, Plans |
-| Tune | Hints, Indexes, Config |
+| Tune | Indexes, Config |
 | Health | Health, Pooler |
 | Events | Alerts, Server events (`/logs`), Schema |
 
@@ -1213,7 +1216,7 @@ Rules:
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `GET` | `/api/databases/summary` | Every database with its latest numbers, connection use of the last 24 hours, and open problems |
-| `GET` | `/api/databases/:id/overview` | Latest snapshot, or with `?at=` the nearest one within 15 minutes: use of the limit, health numbers, `stale`, and `problems` (open alerts, and hints that have no alert) |
+| `GET` | `/api/databases/:id/overview` | Latest snapshot, or with `?at=` the nearest one within 15 minutes: use of the limit, health numbers, `stale`, and `problems` (open alerts, and hints that have no alert, each with its `incidentId`) |
 | `GET` | `/api/databases/:id/trends` | Cache hit, commits, size and replica lag in about 60 points between `from` and `to`, with the deadlocks, temporary files and growth of that period |
 | `GET` | `/api/databases/:id/sessions` | Latest or historical session details (`?timestamp=` or `?snapshotId=`). Empty when no snapshot is within 15 minutes of the timestamp |
 | `GET` | `/api/databases/:id/live-sessions` | Real-time Server-Sent Events (SSE) stream for live active sessions & locks |

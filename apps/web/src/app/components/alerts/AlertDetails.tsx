@@ -93,6 +93,7 @@ export default function AlertDetails({
           )}
 
           <div className={layout.actions}>
+            {alert.incidentId && <LinkButton variant="primary" href={`/databases/${dbId}/incidents?incident=${alert.incidentId}`}>Find the cause</LinkButton>}
             <LinkButton href={`/databases/${dbId}?at=${encodeURIComponent(alert.firedAt)}`}>Open this moment</LinkButton>
             <LinkButton href={queriesAround(dbId, alert.firedAt)}>Queries at this time</LinkButton>
             {view.more && <LinkButton href={`/databases/${dbId}${view.more.segment}`}>{view.more.label}</LinkButton>}

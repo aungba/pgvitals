@@ -1,4 +1,4 @@
-import type { ConfigAdvice, Incident, IndexAdvice, IndexRecommendation, PlanSnapshot, SettingAdvice } from "../../src/app/lib/api";
+import type { ConfigAdvice, Hint, IndexAdvice, IndexRecommendation, PlanSnapshot, SettingAdvice } from "../../src/app/lib/api";
 
 const HOUR = 60 * 60_000;
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
@@ -27,19 +27,19 @@ export const planHistory = () => ({
 
 /* ---- Hints ---- */
 
-const incident = (values: Partial<Incident>): Incident => ({
+const hint = (values: Partial<Hint>): Hint => ({
   id: "h", problem: "p", type: "cpu_pressure", ruleType: "cpu_pressure", severity: "warning", title: "T", description: "D", details: {}, firstSeen: ago(3 * HOUR), lastSeen: ago(2 * HOUR), checks: 360, ongoing: false, ...values,
 });
-export const incidents = () => ({
+export const hints = () => ({
   complete: true,
   checkedAt: ago(4000),
   incidents: [
-    incident({
+    hint({
       id: "h1", problem: "p1", type: "idle_in_transaction", ruleType: "idle_in_transaction_long", firstSeen: ago(1.5 * HOUR), lastSeen: ago(4000), checks: 540, ongoing: true, title: "=Idle",
       description: "Session 4412 is idle in a transaction.", details: { pid: 4412, application_name: "report-job", duration_seconds: 5400, query_text: "SELECT * FROM orders WHERE id = $1" },
     }),
-    incident({ id: "h2", problem: "p2", severity: "critical", details: { average_on_cpu: 9.5, cpu_cores: 4, percent: 238, top_queries: "6x metabase: SELECT count(*) FROM orders" } }),
-    incident({ id: "h3", problem: "p3", type: "connection_spike", ruleType: "connection_spike", checks: 1, firstSeen: ago(9 * HOUR), lastSeen: ago(9 * HOUR), details: { previous_count: 8, current_count: 15, increase_percent: 88 } }),
+    hint({ id: "h2", problem: "p2", severity: "critical", details: { average_on_cpu: 9.5, cpu_cores: 4, percent: 238, top_queries: "6x metabase: SELECT count(*) FROM orders" } }),
+    hint({ id: "h3", problem: "p3", type: "connection_spike", ruleType: "connection_spike", checks: 1, firstSeen: ago(9 * HOUR), lastSeen: ago(9 * HOUR), details: { previous_count: 8, current_count: 15, increase_percent: 88 } }),
   ],
 });
 

@@ -107,6 +107,7 @@ export default function Fleet() {
                 <th scope="col">Database</th>
                 <th scope="col">What we saw</th>
                 <th scope="col" data-num>Open for</th>
+                <th scope="col">Cause</th>
               </tr>
             </thead>
             <tbody>
@@ -122,6 +123,11 @@ export default function Fleet() {
                     <td>{row.name}</td>
                     <td>{issue.steps[0]?.value ?? issue.text}</td>
                     <td data-num>{issue.since ? formatAge(now - Date.parse(issue.since)) : NONE}</td>
+                    <td>
+                      {issue.incidentId ? (
+                        <Link href={`/databases/${row.id}/incidents?incident=${issue.incidentId}`} className={styles.link} aria-label={`Open incident: ${issue.title}`}>Open incident</Link>
+                      ) : NONE}
+                    </td>
                   </tr>
                 ))}
             </tbody>

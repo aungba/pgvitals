@@ -21,9 +21,10 @@ export interface ProblemView {
   text?: string;
   /** When its alert fired. */
   since: string | null;
+  incidentId: string | null;
 }
 
-type Text = Omit<ProblemView, "key" | "severity" | "since">;
+type Text = Omit<ProblemView, "key" | "severity" | "since" | "incidentId">;
 
 const num = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : 0);
 const str = (value: unknown) => (typeof value === "string" ? value.trim() : "");
@@ -360,6 +361,7 @@ export function describeProblems(problems: Problem[], sessions: Session[] = []):
         key,
         severity: group.some((p) => p.severity === "critical") ? "critical" : "warning",
         since: dates[0] ?? null,
+        incidentId: group.find((p) => p.incidentId)?.incidentId ?? null,
         ...text,
       };
     })

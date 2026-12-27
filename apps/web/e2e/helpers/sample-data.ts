@@ -1,3 +1,5 @@
+import { OPEN } from "./incident-data";
+
 /* A database with a real-looking problem: a transaction left open blocks others.
    It started 20 minutes ago. Between 10 and 9 hours ago nothing was checked. */
 
@@ -18,7 +20,7 @@ const SESSIONS = [
   ...Array.from({ length: 8 }, (_, i) => session(4110 + i)),
 ];
 const problem = (id: string, type: string, severity: string, details: object) => ({
-  id, type, severity, title: type, description: type, details, since: new Date(Date.now() - PROBLEM_MINUTES * MINUTE).toISOString(),
+  id, type, severity, title: type, description: type, details, since: new Date(Date.now() - PROBLEM_MINUTES * MINUTE).toISOString(), incidentId: OPEN,
 });
 const problems = () => [
   problem("p1", "blocking_chain", "critical", { blocked_pid: 4102, blocking_pid: 4101, duration_seconds: 300 }),
@@ -85,7 +87,7 @@ export function alertsBetween(params: URLSearchParams) {
   const { from, to } = between(params);
   const more = { monitoredDbId: "db", fingerprint: "f", lastNotifiedAt: null, feedback: null, feedbackAt: null };
   const open = problems().map((p) => ({
-    ...more, id: p.id, alertType: p.type, severity: p.severity, rootCauseHint: null as string | null, details: p.details, firedAt: p.since, resolvedAt: null as string | null,
+    ...more, id: p.id, alertType: p.type, severity: p.severity, rootCauseHint: null as string | null, details: p.details, incidentId: p.incidentId, firedAt: p.since, resolvedAt: null as string | null,
   }));
   const over = Array.from({ length: 60 }, (_, i) => {
     const firedAt = Date.now() - (i + 1) * 120 * MINUTE;

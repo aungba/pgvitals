@@ -19,6 +19,14 @@ export interface NavGroup {
 export const NAV_GROUPS: NavGroup[] = [
   { label: "Now", icon: "M3 12h4l3-8 4 16 3-8h4", pages: [{ label: "Now", segment: "" }] },
   {
+    label: "Incidents",
+    icon: "M12 4 2.5 20h19zM12 10v5M12 17.5v.5",
+    pages: [
+      { label: "Incidents", segment: "/incidents" },
+      { label: "Hints", segment: "/hints" },
+    ],
+  },
+  {
     label: "Queries",
     icon: "M4 6h16M4 12h10M4 18h13",
     pages: [
@@ -30,7 +38,6 @@ export const NAV_GROUPS: NavGroup[] = [
     label: "Tune",
     icon: "M4 7h9m4 0h3M4 17h3m4 0h9M15 4v6M9 14v6",
     pages: [
-      { label: "Hints", segment: "/hints" },
       { label: "Indexes", segment: "/indexes" },
       { label: "Config", segment: "/config" },
     ],

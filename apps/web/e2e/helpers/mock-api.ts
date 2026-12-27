@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
-import { configAdvice, incidents, indexAdvice, planHistory, queryAdvice } from "./advice-data";
+import { configAdvice, hints, indexAdvice, planHistory, queryAdvice } from "./advice-data";
 import { autovacuum, health, healthTables, pooler, poolerHistory, replicaHistory, replicas, slots, tableSizes, tableXids } from "./health-data";
+import { incidentDetail, incidentList } from "./incident-data";
 import { alertSettings, alertsBetween, eventHistory, insightsBetween, overviewAt, queriesBetween, schemaEventsBetween, sessionsOf, snapshotsBetween, summary, trendsBetween } from "./sample-data";
 
 export const MOCK_DB_ID = "00000000-0000-0000-0000-000000000001";
@@ -207,7 +208,13 @@ export async function setupApiMocks(page: Page) {
       });
     }
 
-    if (path === `/api/databases/${MOCK_DB_ID}/hints`) return json(incidents());
+    if (path === `/api/databases/${MOCK_DB_ID}/hints`) return json(hints());
+    if (path === `/api/databases/${MOCK_DB_ID}/incidents`) return json(incidentList(url.searchParams));
+    const [, incidentId] = path.match(/\/incidents\/([^/]+)$/) ?? [];
+    if (incidentId) {
+      const found = incidentDetail(incidentId);
+      return found ? json(found) : route.fulfill({ status: 404, json: { error: "Incident not found" } });
+    }
 
     // 14. GET /api/databases/:id/sessions
     if (path.includes("/sessions")) {

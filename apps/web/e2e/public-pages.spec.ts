@@ -74,7 +74,7 @@ test.describe("Docs", () => {
     await page.goto("/docs");
     const links = page.getByRole("navigation", { name: "Topics" }).getByRole("link");
     const count = await links.count();
-    expect(count).toBe(15);
+    expect(count).toBe(16);
     for (let i = 0; i < count; i++) {
       await links.nth(i).click();
       await expect(links.nth(i)).toHaveAttribute("aria-current", "page");

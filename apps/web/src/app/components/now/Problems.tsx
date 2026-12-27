@@ -66,6 +66,7 @@ export default function Problems({
             {problem.fix.note}
           </p>
         )}
+        {problem.incidentId && <Link href={`/databases/${dbId}/incidents?incident=${problem.incidentId}`}>Why it happens, and what changed first</Link>}
         {problem.more && <Link href={`/databases/${dbId}${problem.more.segment}`}>{problem.more.label}</Link>}
         {problem.since && <span>Open for {formatAge((isPast ? moment : now) - Date.parse(problem.since))}</span>}
       </div>

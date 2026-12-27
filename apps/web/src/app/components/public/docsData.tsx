@@ -483,6 +483,39 @@ ANALYZE "public"."orders";`} /></div>
   },
 
   {
+    id: "incidents",
+    category: "Core Observability",
+    title: "Incidents and causes",
+    keywords: "incident root cause why outage timeline what changed evidence notes acknowledge report postmortem review",
+    content: (
+      <>
+        <h2>Incidents and causes</h2>
+        <p>
+          Located at <code>/databases/[id]/incidents</code>. Problems that affect each other are one incident: a service that leaves transactions open, the sessions it blocks, and the connections that run out. Every message links to its incident, and so do problems on Now and alerts.
+        </p>
+
+        <h3>What an incident shows</h3>
+        <ul>
+          <li><strong>Likely cause</strong>: why it happened, how strong the evidence is, and SQL to copy for now and for later. If no cause fits, it says so.</li>
+          <li><strong>What changed, in order</strong>: each number over time beside its value before. Drag across the chart, or use the arrow keys, to compare any moment.</li>
+          <li><strong>Causes we checked</strong>: the evidence for and against each one, and what is unknown.</li>
+          <li><strong>Activity and notes</strong>: what happened, who got a message, and what your team wrote.</li>
+        </ul>
+
+        <h3>During an outage</h3>
+        <ol>
+          <li>Click <strong>Take this incident</strong>, so your team knows that you are on it. Reminders stop, but you still get a message if it gets worse.</li>
+          <li>Read the cause and its evidence, then copy the SQL and run it yourself. PG Vitals doesn&apos;t change your database. Ending a session undoes what it hasn&apos;t committed.</li>
+          <li>Click <strong>Copy report</strong> for a ticket or a review. It is Markdown, with your notes.</li>
+        </ol>
+        <p>
+          PG Vitals only reads PostgreSQL. It can&apos;t see new releases, your server&apos;s CPU and disk, or PostgreSQL&apos;s logs, and the page says when one of these could matter.
+        </p>
+      </>
+    ),
+  },
+
+  {
     id: "hints-audit",
     category: "Core Observability",
     title: "Hints and Config",

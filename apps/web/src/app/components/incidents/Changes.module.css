@@ -1,0 +1,221 @@
+.steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
+  gap: 6px;
+  padding: 4px 12px 10px;
+  list-style: none;
+}
+
+.steps button {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  padding: 6px 10px 7px;
+  border: 1px solid var(--c-line);
+  border-radius: 9px;
+  text-align: left;
+}
+
+.steps button:hover {
+  background: var(--c-hover);
+}
+
+.steps button[aria-pressed="true"] {
+  background: var(--c-selected);
+  border-color: var(--c-link);
+}
+
+.steps button:focus-visible {
+  outline: 2px solid var(--c-focus);
+  outline-offset: 1px;
+}
+
+.steps span {
+  display: block;
+  color: var(--c-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.steps strong {
+  display: block;
+  font-weight: 650;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.head,
+.lane {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr) 190px;
+  align-items: center;
+  column-gap: 12px;
+  padding: 0 12px;
+}
+
+.head {
+  min-height: 26px;
+  border-top: 1px solid var(--c-line-soft);
+  color: var(--c-muted);
+  font-size: 12px;
+}
+
+.head strong {
+  color: var(--c-text);
+}
+
+.ticks {
+  display: flex;
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+}
+
+.lanes {
+  position: relative;
+}
+
+.lane {
+  min-height: 42px;
+  border-top: 1px solid var(--c-line-soft);
+}
+
+.name {
+  min-width: 0;
+  line-height: 1.3;
+}
+
+.name strong,
+.name span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.name strong {
+  font-weight: 650;
+}
+
+.name span {
+  color: var(--c-muted);
+  font-size: 12px;
+}
+
+.values {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: baseline;
+  gap: 8px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.values span {
+  color: var(--c-muted);
+}
+
+.lane .values strong {
+  font-weight: 500;
+}
+
+.lane .values strong[data-hot] {
+  color: var(--c-warning-text);
+  font-weight: 750;
+}
+
+.bars {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: 1px;
+  height: 32px;
+}
+
+.bars i {
+  flex: 1;
+  min-width: 0;
+  border-radius: 2px 2px 0 0;
+  background: var(--c-bar);
+}
+
+.bars i[data-after] {
+  background: var(--c-bar-after);
+}
+
+.bars i[data-hot] {
+  background: var(--c-bar-hot);
+}
+
+.bars i[data-hot][data-after] {
+  background: var(--c-bar-hot-after);
+}
+
+.bars i[data-gap] {
+  height: 2px;
+  background: var(--c-track);
+}
+
+.bars b {
+  position: absolute;
+  top: -5px;
+  bottom: -5px;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--c-text);
+}
+
+/* Over the bars of every lane. Invisible: the line in each lane shows where it is. */
+.lanes input {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 204px;
+  width: calc(100% - 418px);
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: ew-resize;
+  touch-action: pan-y;
+}
+
+.lanes:has(input:focus-visible) {
+  outline: 2px solid var(--c-focus);
+  outline-offset: -2px;
+}
+
+.hint {
+  padding: 7px 12px 9px;
+  border-top: 1px solid var(--c-line-soft);
+  color: var(--c-muted);
+  font-size: 12px;
+}
+
+/* The bars get a row of their own */
+@media (max-width: 760px) {
+  .head,
+  .lane {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 3px;
+    padding-block: 6px;
+  }
+
+  .values {
+    grid-template-columns: auto minmax(64px, auto);
+  }
+
+  .ticks,
+  .bars {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+
+  .ticks span:nth-child(even) {
+    display: none;
+  }
+
+  .lanes input {
+    left: 12px;
+    width: calc(100% - 24px);
+  }
+}

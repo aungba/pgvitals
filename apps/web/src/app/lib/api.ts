@@ -71,6 +71,8 @@ export interface Problem {
   description: string | null;
   details: Record<string, unknown>;
   since: string | null;
+  /** Null while it is too new for an incident. */
+  incidentId?: string | null;
 }
 
 export interface DatabaseSummary {
@@ -119,7 +121,7 @@ export interface SnapshotsResponse {
 }
 
 /** One problem that the checks saw, from the first to the last time. */
-export interface Incident {
+export interface Hint {
   /** Changes while the problem goes on. `problem` doesn't, also when it comes back. */
   id: string;
   problem: string;
@@ -366,8 +368,128 @@ export async function getSnapshots(
 }
 
 /** The newest first. `complete` is false when there were more. */
+export const getHints = (id: string, period: { from: string; to?: string }) =>
+  request<{ incidents: Hint[]; complete: boolean; checkedAt: string | null }>(`/api/databases/${id}/hints?${new URLSearchParams(period)}`);
+
+/* ---------- Incidents: problems that belong together ---------- */
+
+/** Texts of a cause and its analysis have times as {{ISO}}. */
+export interface IncidentSummary {
+  id: string;
+  severity: "warning" | "critical";
+  title: string;
+  startedAt: string;
+  endedAt: string | null;
+  lastSeenAt: string;
+  cause: { title: string; why: string; strength: "strong" | "partial"; at: string } | null;
+  acknowledgedAt: string | null;
+  acknowledgedBy: string | null;
+  kind: string;
+  /** The rules that saw a problem. */
+  problems: string[];
+}
+
+export interface IncidentProblem {
+  ruleType: string;
+  severity: "warning" | "critical";
+  title: string;
+  description: string;
+  firstSeen: string;
+  lastSeen: string;
+  /** How many there were at the latest check, and at most. */
+  count: number;
+  most: number;
+  over: boolean;
+}
+
+export interface IncidentActivity {
+  at: string;
+  kind: "opened" | "joined" | "worse" | "sent" | "reminded" | "acknowledged" | "unacknowledged" | "ended";
+  /** The rule that joined, the channels that got the message, or who acknowledged. */
+  text?: string;
+}
+
+export interface IncidentNote {
+  id: string;
+  author: string;
+  body: string;
+  createdAt: string;
+  canDelete: boolean;
+}
+
+export interface Advice {
+  title: string;
+  text: string;
+  sql?: string;
+}
+
+export interface IncidentCause {
+  id: string;
+  title: string;
+  verdict: "likely" | "possible" | "ruled_out" | "unknown";
+  why: string;
+  evidence: { kind: "for" | "against" | "unknown"; text: string }[];
+  now?: Advice;
+  later?: Advice;
+}
+
+export interface IncidentStep {
+  at: string;
+  /** It happened between then and `at`. */
+  since?: string;
+  role: "first" | "effect" | "noticed" | "ended";
+  text: string;
+}
+
+export interface IncidentLane {
+  key: string;
+  label: string;
+  source: string;
+  unit: "" | "ms" | "/min" | "%" | "bytes" | "MB/min" | "s";
+  points: (number | null)[];
+  /** The normal value, or null when there is too little data to know it. */
+  before: number | null;
+  /** The point where it left its normal range. */
+  changedAt: number | null;
+}
+
+export interface IncidentAnalysis {
+  from: string;
+  to: string;
+  /** The points where the incident starts and ends. */
+  start: number;
+  end: number;
+  cause: IncidentCause | null;
+  strength: "strong" | "partial" | null;
+  causes: IncidentCause[];
+  steps: IncidentStep[];
+  lanes: IncidentLane[];
+  /** What PG Vitals can't see, and what it would show. */
+  gaps: { name: string; text: string }[];
+}
+
+export interface IncidentResponse {
+  incident: Omit<IncidentSummary, "problems"> & { problems: IncidentProblem[]; activity: IncidentActivity[] };
+  alerts: { id: string; alertType: string; severity: "warning" | "critical"; firedAt: string; resolvedAt: string | null }[];
+  notes: IncidentNote[];
+  /** Null when the data for it couldn't be read. */
+  analysis: IncidentAnalysis | null;
+}
+
 export const getIncidents = (id: string, period: { from: string; to?: string }) =>
-  request<{ incidents: Incident[]; complete: boolean; checkedAt: string | null }>(`/api/databases/${id}/hints?${new URLSearchParams(period)}`);
+  request<{ incidents: IncidentSummary[]; complete: boolean }>(`/api/databases/${id}/incidents?${new URLSearchParams(period)}`);
+
+export const getIncident = (id: string, incidentId: string) =>
+  request<IncidentResponse>(`/api/databases/${id}/incidents/${encodeURIComponent(incidentId)}`);
+
+export const acknowledgeIncident = (id: string, incidentId: string, on: boolean) =>
+  request<{ incident: IncidentSummary }>(`/api/databases/${id}/incidents/${incidentId}/acknowledge`, { method: on ? "POST" : "DELETE" });
+
+export const addIncidentNote = (id: string, incidentId: string, body: string) =>
+  request<{ note: IncidentNote }>(`/api/databases/${id}/incidents/${incidentId}/notes`, { method: "POST", body: JSON.stringify({ body }) });
+
+export const deleteIncidentNote = (id: string, incidentId: string, noteId: string) =>
+  request<{ success: boolean }>(`/api/databases/${id}/incidents/${incidentId}/notes/${noteId}`, { method: "DELETE" });
 
 /* ---------- Alert Types ---------- */
 
@@ -384,6 +506,7 @@ export interface Alert {
   lastNotifiedAt: string | null;
   feedback: "useful" | "not_useful" | null;
   feedbackAt: string | null;
+  incidentId?: string | null;
 }
 
 export type ChannelName = "slack" | "email" | "pagerduty" | "teams" | "webhook";

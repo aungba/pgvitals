@@ -85,7 +85,7 @@ pgvitals/
 │   │   │   └── config.ts       # Centralized runtime configuration
 │   └── web/                    # Next.js 14 Web Dashboard
 │       └── src/
-│           ├── app/            # App Router pages (/databases, /hints, /queries, /indexes)
+│           ├── app/            # App Router pages (/databases, /incidents, /queries, /indexes)
 │           ├── components/     # UI components (charts, lock trees, diff visualizers)
 │           └── lib/            # API client and formatting utilities
 ├── packages/

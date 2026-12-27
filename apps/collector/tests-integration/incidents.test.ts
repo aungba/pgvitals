@@ -1,8 +1,8 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { alertRules, alerts, db, incidentNotes, incidents, schemaSnapshots } from "@pgvitals/db";
+import { alertRules, alerts, db, incidentNotes, incidents, schemaSnapshots, snapshots } from "@pgvitals/db";
 import { TARGET_DB_URL } from "../../web/e2e-fullstack/env.mjs";
 import { evaluateAlerts, evaluateHintsForDb } from "../src/alerting/engine.js";
 import { collectSnapshot } from "../src/collector/connection-collector.js";
@@ -15,6 +15,7 @@ import { collectSchemaDiff } from "../src/collector/schema-diff-collector.js";
 import { collectVacuumHealth } from "../src/collector/vacuum-health-collector.js";
 import { trackProblems } from "../src/incidents/track.js";
 import { globalClientPool } from "../src/lib/client-pool.js";
+import { problemsAt } from "../src/lib/problems.js";
 import { closeRedis } from "../src/lib/redis.js";
 import incidentRoutes from "../src/routes/incidents.js";
 import { clerkEmails, verified } from "./clerk-fake.js";
@@ -111,6 +112,13 @@ describe("real outages", () => {
       expect(sent.filter((s) => s.incident.reason === "new")).toHaveLength(1);
       expect(sent[0].incident).toMatchObject({ id: incident.id, likely_cause: { title: "orders-worker leaves transactions open" } });
       expect((await db.select().from(alerts).where(eq(alerts.monitoredDbId, dbId))).every((a) => a.incidentId === incident.id)).toBe(true);
+
+      // Each problem on Now leads to it, also one without an alert
+      const [latest] = await db.select().from(snapshots).where(eq(snapshots.monitoredDbId, dbId)).orderBy(desc(snapshots.timestamp)).limit(1);
+      const problems = await problemsAt(dbId, latest);
+      expect(problems.some((p) => p.since === null)).toBe(true);
+      expect([...new Set(problems.map((p) => p.incidentId))]).toEqual([incident.id]);
+      expect(await problemsAt(dbId, latest, latest.timestamp)).toEqual(problems);
 
       const { analysis } = await detail(incident.id);
       expect(analysis.steps[0]).toMatchObject({ role: "first" });

@@ -1,8 +1,8 @@
 "use client";
 
-import type { Incident } from "../../lib/api";
+import type { Hint } from "../../lib/api";
 import { formatDay, formatDuration, formatTime, plural } from "../../lib/format";
-import { describeIncident, durationOf, ruleName } from "../../lib/hints";
+import { describeHint, durationOf, ruleName } from "../../lib/hints";
 import { queriesAround } from "../../lib/queryPeriod";
 import { LinkButton } from "../ui/Button";
 import CodeBlock from "../ui/CodeBlock";
@@ -17,8 +17,8 @@ const readable = (key: string) => {
 };
 
 /** One problem: what was seen, why, and what to do. */
-export default function HintDetails({ dbId, hint, onClose }: { dbId: string; hint: Incident; onClose: () => void }) {
-  const { title, steps, fix, more, text } = describeIncident(hint);
+export default function HintDetails({ dbId, hint, onClose }: { dbId: string; hint: Hint; onClose: () => void }) {
+  const { title, steps, fix, more, text } = describeHint(hint);
   const values = Object.entries(hint.details).filter(([, v]) => ["string", "number", "boolean"].includes(typeof v) && v !== "");
   // Long ones are SQL or a list
   const long = values.filter(([, v]) => String(v).length > 40);

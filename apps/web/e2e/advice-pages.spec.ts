@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { test, expect, type Page } from "@playwright/test";
-import { badPlan, configAdvice, incidents, indexAdvice, queryAdvice } from "./helpers/advice-data";
+import { badPlan, configAdvice, hints, indexAdvice, queryAdvice } from "./helpers/advice-data";
 import { setupApiMocks, MOCK_DB_ID } from "./helpers/mock-api";
 
 const home = `/databases/${MOCK_DB_ID}`;
@@ -156,7 +156,7 @@ test.describe("Hints", () => {
     await expect(page.getByRole("link", { name: "Open this moment" })).toHaveAttribute("href", /\?at=/);
     await expect(page).toHaveURL(/hint=p1\./);
     // It goes on, so its latest hint is another one
-    const { incidents: [first, ...rest], ...others } = incidents();
+    const { incidents: [first, ...rest], ...others } = hints();
     await answer(page, "/hints", { ...others, incidents: [{ ...first, id: "new", lastSeen: new Date(Date.now() + 5000).toISOString() }, ...rest] });
     await page.reload();
     await expect(page.getByText("SELECT pg_terminate_backend(4412);")).toBeVisible();
@@ -315,7 +315,7 @@ test.describe("Config", () => {
 
 test("nothing scrolls the page sideways on a phone", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  const { incidents: [first] } = incidents();
+  const { incidents: [first] } = hints();
   for (const [path, name] of [
     ["plans?query=1001", "What changed"], ["plans?query=1001&view=tree", "Plan tree"], ["plans?query=1001&view=list", "Steps"],
     [`hints?hint=p1.${Date.parse(first.lastSeen) - 60_000}`, "Hints"], ["indexes?advice=orders_legacy", "Index advice"], ["config", "Settings"],

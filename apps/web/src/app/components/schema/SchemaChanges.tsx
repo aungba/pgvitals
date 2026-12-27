@@ -85,7 +85,7 @@ export default function SchemaChanges({ dbId }: { dbId: string }) {
               ? "No change matches your search and filter."
               : checkedAt
                 ? "No table, column or index changed in this period."
-                : "Waiting for the first comparison. Changes appear once PG Vitals has seen the schema twice, a day apart."}
+                : "Waiting for the first comparison. Changes appear once PG Vitals has seen the schema twice, 5 minutes apart."}
           </Empty>
         ) : (
           <Table label="Schema changes" minWidth={620}>
