@@ -151,7 +151,7 @@ describe("plan captures", () => {
       ANALYZE plan_test`);
   });
   beforeEach(async () => {
-    await db.insert(alertRules).values({ monitoredDbId: dbId, alertType: "monitoring_failure", thresholdValue: 1 });
+    await db.insert(alertRules).values({ monitoredDbId: dbId, alertType: "plan_regression", thresholdValue: 1 });
   });
   afterAll(async () => {
     await target`DROP TABLE plan_test`;

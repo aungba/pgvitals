@@ -23,12 +23,13 @@ export function hintToAlertType(
     replication_not_streaming: "replication_lag",
     monitoring_failure: "monitoring_failure",
     pool_exhaustion: "pool_exhaustion",
-    plan_regression: "monitoring_failure", // Plan regressions alert as monitoring_failure type
+    plan_regression: "plan_regression",
     wal_retention_risk: "wal_retention_risk",
     replication_slot_stalled: "replication_slot_stalled",
     invalid_indexes: "invalid_indexes",
     lock_queue_storm: "lock_queue_storm",
     checkpoint_sync_stall: "checkpoint_sync_stall",
+    cpu_pressure: "cpu_pressure",
   };
   return map[ruleType] ?? null;
 }
@@ -43,6 +44,7 @@ const SOURCE_BY_PREFIX: Record<string, AlertSource> = {
   conn_exhaust: "connections",
   conn_spike: "connections",
   lock_storm: "connections",
+  cpu_pressure: "connections",
   // Raised when collection fails, so a successful collection clears it
   monitor_fail: "connections",
   repl_lag: "replication",
@@ -110,6 +112,9 @@ export function generateFingerprint(
 
     case "checkpoint_sync_stall":
       return `checkpoint_sync:${monitoredDbId}`;
+
+    case "cpu_pressure":
+      return `cpu_pressure:${monitoredDbId}`;
 
     default:
       return `unknown:${monitoredDbId}:${hint.ruleType}`;

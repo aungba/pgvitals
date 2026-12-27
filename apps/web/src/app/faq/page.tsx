@@ -25,7 +25,7 @@ export default function FAQPage() {
     {
       category: "general",
       q: "How does PG Vitals differ from pgAdmin or general APMs like Datadog?",
-      a: "Unlike manual query tools (pgAdmin), PG Vitals continuously watches your database with 7 heuristic sentinel rules. Unlike general APMs (Datadog/New Relic) that only track high-level CPU/RAM, PG Vitals inspects deep PostgreSQL internals: circular lock waits, B-Tree index bloat, XID wraparound headroom, HOT update efficiency, and fsync checkpoint stalls, auto-generating non-blocking zero-downtime CONCURRENTLY DDL.",
+      a: "Unlike manual query tools (pgAdmin), PG Vitals continuously watches your database with 8 heuristic sentinel rules. Unlike general APMs (Datadog/New Relic) that only track high-level CPU/RAM, PG Vitals inspects deep PostgreSQL internals: circular lock waits, B-Tree index bloat, XID wraparound headroom, HOT update efficiency, and fsync checkpoint stalls, auto-generating non-blocking zero-downtime CONCURRENTLY DDL.",
     },
     {
       category: "performance",

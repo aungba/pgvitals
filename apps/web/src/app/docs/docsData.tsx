@@ -146,7 +146,7 @@ CREATE EXTENSION IF NOT EXISTS pg_stat_statements;`}
               <tr>
                 <td><strong>Radial Connection Gauge</strong></td>
                 <td>
-                  Visualizes active connections vs. <code>max_connections</code>. Displays <strong>Green</strong> (&lt; 80%), <strong>Amber Warning</strong> (≥ 80%), and <strong>Critical Red</strong> (≥ 90%).
+                  Visualizes connections to the whole server vs. <code>max_connections</code>. Displays <strong>Green</strong> (&lt; 80%), <strong>Amber Warning</strong> (≥ 80%), and <strong>Critical Red</strong> (≥ 90%).
                 </td>
               </tr>
               <tr>
@@ -817,10 +817,10 @@ reserve_pool_timeout = 5`}
       <div>
         <h2>🎯 Root Cause Hints & Incident Audit Logs</h2>
         <p>
-          Located at <code>/databases/[id]/hints</code> (with a live preview widget on <code>/databases/[id]</code>). Continuously evaluates <strong>7 heuristic diagnostic rules</strong> during every collection cycle to instantly identify the operational root cause of database degradation.
+          Located at <code>/databases/[id]/hints</code> (with a live preview widget on <code>/databases/[id]</code>). Continuously evaluates <strong>8 heuristic diagnostic rules</strong> during every collection cycle to instantly identify the operational root cause of database degradation.
         </p>
 
-        <h3>The 7 Automated Heuristic Rules</h3>
+        <h3>The 8 Automated Heuristic Rules</h3>
         <div className="docs-table-wrap">
           <table className="docs-table">
             <thead>
@@ -848,13 +848,18 @@ reserve_pool_timeout = 5`}
               </tr>
               <tr>
                 <td><code>connection_exhaustion</code></td>
-                <td>Total connections &gt; 80%</td>
-                <td>Approaching <code>max_connections</code> ceiling; incoming client queries will soon be rejected.</td>
+                <td>Server at ≥ 80% of its limit</td>
+                <td>Approaching the <code>max_connections</code> ceiling, counted across every database on the server; new connections will soon be refused.</td>
               </tr>
               <tr>
                 <td><code>connection_spike</code></td>
                 <td>&gt; 50% surge between cycles</td>
                 <td>Sudden traffic spike or application server restart opening massive connection pools simultaneously.</td>
+              </tr>
+              <tr>
+                <td><code>cpu_pressure</code></td>
+                <td>Running queries ≥ CPU cores, over 6 checks</td>
+                <td>More queries want CPU than there are cores. An estimate from sessions that aren't waiting; enter your CPU cores on the Alerts page to turn it on.</td>
               </tr>
               <tr>
                 <td><code>micro_query_lock_storm</code></td>
@@ -935,7 +940,7 @@ reserve_pool_timeout = 5`}
         <ol>
           <li>Navigate to <code>/databases/[id]/alerts</code> and click <strong>"Add Notification Channel"</strong>.</li>
           <li>Select <strong>Slack Webhook</strong> and paste your Slack Incoming Webhook URL.</li>
-          <li>Configure built-in alert triggers (e.g. <code>connection_spike &gt; 85%</code>, <code>lock_queue_storm</code>, <code>xid_wraparound_risk</code>).</li>
+          <li>Configure built-in alert triggers (e.g. Connection Exhaustion at 80%, CPU Pressure, Monitoring Failure). Each one is off until you save it.</li>
           <li>Click <strong>"Send Test Alert"</strong> to verify that your channel receives the payload.</li>
           <li>Save the channel to enable automated monitoring.</li>
         </ol>

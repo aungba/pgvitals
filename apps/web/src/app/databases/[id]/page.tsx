@@ -278,7 +278,8 @@ export default function DatabaseDetailPage() {
   if (!database) return null;
 
   const snap = overview?.snapshot;
-  const current = snap?.connectionCount ?? 0;
+  const current = overview?.utilization?.connectionCount ?? 0;
+  const elsewhere = Math.max(0, current - (snap?.connectionCount ?? 0));
   const max = snap?.maxConnections ?? 100;
   const utilizationPercent = overview?.utilization?.percent ?? 0;
   const utilizationLabel =
@@ -463,7 +464,7 @@ export default function DatabaseDetailPage() {
           value={current}
           icon="🔗"
           color="var(--brand)"
-          subtitle={`of ${max.toLocaleString()} max`}
+          subtitle={`of ${max.toLocaleString()} max${elsewhere > 0 ? `, ${elsewhere.toLocaleString()} in other databases` : ""}`}
         />
         <StatsCard
           label="Active"
@@ -589,6 +590,7 @@ export default function DatabaseDetailPage() {
               idle: snap?.idleCount ?? 0,
               idleInTxn: (snap?.idleInTxnCount ?? 0) + (snap?.idleInTxnAbortedCount ?? 0),
               idleInTxnAborted: snap?.idleInTxnAbortedCount ?? 0,
+              elsewhere,
             }}
             showBreakdown={true}
           />

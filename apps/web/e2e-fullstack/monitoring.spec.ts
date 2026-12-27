@@ -17,7 +17,8 @@ test.describe("Monitoring a real database", () => {
     await page.waitForURL("/");
     await expect(page.locator(".db-card", { hasText: "orders-db" })).toBeVisible();
 
-    await stack.targetDb`SELECT sum(total) AS e2e_marker FROM e2e_orders WHERE customer_id = ${7}`;
+    // The page lists the top 50 by total time, including the collector's own queries, so take a while
+    await stack.targetDb`SELECT sum(total) AS e2e_marker FROM e2e_orders, pg_sleep(0.2) WHERE customer_id = ${7}`;
 
     const [{ id }] = await stack.listDatabases();
     await expect(async () => {

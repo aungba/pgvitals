@@ -55,6 +55,7 @@ export default async function monitoringRoutes(app: FastifyInstance): Promise<vo
             idleInTxnCount: snapshots.idleInTxnCount,
             idleInTxnAbortedCount: snapshots.idleInTxnAbortedCount,
             maxConnections: snapshots.maxConnections,
+            serverConnectionCount: snapshots.serverConnectionCount,
           })
           .from(snapshots)
           .where(eq(snapshots.monitoredDbId, id))
@@ -119,10 +120,12 @@ export default async function monitoringRoutes(app: FastifyInstance): Promise<vo
           });
         }
 
+        // max_connections covers the whole server. Older snapshots only have this database's count.
+        const usedConnections = latestSnapshot.serverConnectionCount ?? latestSnapshot.connectionCount;
         const utilizationPercent =
           latestSnapshot.maxConnections > 0
             ? Math.round(
-                (latestSnapshot.connectionCount / latestSnapshot.maxConnections) * 100
+                (usedConnections / latestSnapshot.maxConnections) * 100
               )
             : 0;
 
@@ -140,7 +143,7 @@ export default async function monitoringRoutes(app: FastifyInstance): Promise<vo
           },
           utilization: {
             percent: utilizationPercent,
-            connectionCount: latestSnapshot.connectionCount,
+            connectionCount: usedConnections,
             maxConnections: latestSnapshot.maxConnections,
           },
           health: healthData,

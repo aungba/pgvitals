@@ -12,6 +12,8 @@ export interface ConnectionBreakdown {
   idleInTxn: number;
   idleInTxnAborted?: number;
   waiting?: number;
+  /** Connections to other databases on the same server */
+  elsewhere?: number;
 }
 
 export interface ConnectionGaugeProps {
@@ -88,6 +90,7 @@ export default function ConnectionGauge({
   const idle = breakdown?.idle ?? 0;
   const idleInTxn = breakdown?.idleInTxn ?? 0;
   const idleInTxnAborted = breakdown?.idleInTxnAborted ?? 0;
+  const elsewhere = breakdown?.elsewhere ?? 0;
   const available = Math.max(0, max - current);
 
   const totalOpen = current > 0 ? current : 1;
@@ -390,6 +393,38 @@ export default function ConnectionGauge({
                 </span>
               </div>
             </div>
+
+            {elsewhere > 0 && (
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  padding: "4px 8px",
+                  borderRadius: "var(--radius-sm)",
+                  background: "transparent",
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <span
+                    style={{
+                      width: 8,
+                      height: 8,
+                      borderRadius: "50%",
+                      background: "var(--border)",
+                      display: "inline-block",
+                    }}
+                  />
+                  <span style={{ color: "var(--text-primary)", fontWeight: 500 }}>Other databases</span>
+                </div>
+                <div style={{ fontFamily: "var(--font-mono)", display: "flex", gap: 6, alignItems: "center" }}>
+                  <span style={{ fontWeight: 600, color: "var(--text-primary)" }}>{elsewhere}</span>
+                  <span style={{ color: "var(--text-muted)", fontSize: "0.72rem" }}>
+                    ({((elsewhere / totalOpen) * 100).toFixed(0)}%)
+                  </span>
+                </div>
+              </div>
+            )}
 
             {/* Available Headroom */}
             <div

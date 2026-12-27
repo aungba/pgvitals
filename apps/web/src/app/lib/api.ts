@@ -13,6 +13,7 @@ export interface Database {
   connectionString: string;
   environment: "production" | "staging" | "development";
   isActive: boolean;
+  cpuCores?: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -31,6 +32,7 @@ export interface Snapshot {
 
 export interface UtilizationData {
   percent: number;
+  /** Connections to the whole server, which is what max_connections limits */
   connectionCount: number;
   maxConnections: number;
 }
@@ -223,6 +225,14 @@ export async function detectCapabilities(connectionString: string): Promise<Data
   return request<DatabaseCapabilities>("/api/databases/capabilities", {
     method: "POST",
     body: JSON.stringify({ connectionString }),
+  });
+}
+
+export async function setCpuCores(id: string, cpuCores: number | null, token?: string): Promise<void> {
+  await request(`/api/databases/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ cpuCores }),
+    token,
   });
 }
 

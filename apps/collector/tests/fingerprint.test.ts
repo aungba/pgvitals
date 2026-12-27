@@ -43,8 +43,8 @@ describe("hintToAlertType", () => {
     expect(hintToAlertType("pool_exhaustion")).toBe("pool_exhaustion");
   });
 
-  it("should map plan_regression → monitoring_failure", () => {
-    expect(hintToAlertType("plan_regression")).toBe("monitoring_failure");
+  it("should map plan_regression → plan_regression", () => {
+    expect(hintToAlertType("plan_regression")).toBe("plan_regression");
   });
 
   it("should map wal_retention_risk → wal_retention_risk", () => {
@@ -190,11 +190,11 @@ describe("alertSource", () => {
     ["connection_spike", "connections"],
     ["lock_queue_storm", "connections"],
     ["monitoring_failure", "connections"],
+    ["cpu_pressure", "connections"],
     ["replication_lag", "replication"],
     ["replication_not_streaming", "replication"],
     ["wal_retention_risk", "slots"],
     ["replication_slot_stalled", "slots"],
-    // Shares the monitoring_failure alert type, but comes from another check
     ["plan_regression", "plans"],
     ["pool_exhaustion", "pooler"],
   ])("%s alerts belong to the %s check", (ruleType, source) => {

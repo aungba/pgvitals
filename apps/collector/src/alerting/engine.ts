@@ -79,6 +79,7 @@ export async function evaluateHintsForDb(
 
     const rule = ruleMap.get(alertType);
     if (!rule?.enabled) continue;
+    if (hint.value !== undefined && hint.value < rule.thresholdValue) continue;
 
     const fingerprint = generateFingerprint(monitoredDbId, hint);
     if (activeFingerprints.has(fingerprint)) continue;

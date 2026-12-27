@@ -9,6 +9,7 @@ import {
   getAlertRules,
   createAlertRule,
   updateAlertRule,
+  setCpuCores,
   testAlertNotification,
   submitAlertFeedback,
 } from "../../../lib/api";
@@ -19,12 +20,21 @@ import AlertHistory from "../../../components/AlertHistory";
    Alert Management Page — configure rules + view alert history
    =================================================================== */
 
-const ALERT_TYPES = [
+interface AlertTypeInfo {
+  type: string;
+  name: string;
+  description: string;
+  /** Left out when the check has no adjustable threshold */
+  unit?: string;
+  defaultThreshold: number;
+}
+
+const ALERT_TYPES: AlertTypeInfo[] = [
   {
     type: "idle_in_transaction",
     name: "Idle in Transaction",
     description:
-      "Alert when a session stays in 'idle in transaction' state beyond the threshold duration.",
+      "Alert when a session stays in 'idle in transaction' state for at least this long.",
     unit: "seconds",
     defaultThreshold: 300,
   },
@@ -32,7 +42,7 @@ const ALERT_TYPES = [
     type: "connection_hog",
     name: "Connection Hog",
     description:
-      "Alert when a single application consumes more than the threshold percentage of max connections.",
+      "Alert when a single application uses at least this share of max_connections, across every database on the server.",
     unit: "percent",
     defaultThreshold: 70,
   },
@@ -40,7 +50,7 @@ const ALERT_TYPES = [
     type: "blocking_chain",
     name: "Blocking Chain",
     description:
-      "Alert when a query is blocked by another transaction for longer than the threshold duration.",
+      "Alert when a query is blocked by another transaction for at least this long.",
     unit: "seconds",
     defaultThreshold: 30,
   },
@@ -48,7 +58,7 @@ const ALERT_TYPES = [
     type: "connection_exhaustion",
     name: "Connection Exhaustion",
     description:
-      "Alert when total connections exceed the threshold percentage of max_connections.",
+      "Alert when connections to the whole server reach this share of max_connections, or when the server is full and refuses new ones.",
     unit: "percent",
     defaultThreshold: 80,
   },
@@ -56,9 +66,32 @@ const ALERT_TYPES = [
     type: "connection_spike",
     name: "Connection Spike",
     description:
-      "Alert when connection count suddenly increases by more than the threshold percentage from the previous snapshot.",
+      "Alert when connection count increases by at least this much since the previous check.",
     unit: "percent",
     defaultThreshold: 50,
+  },
+  {
+    type: "cpu_pressure",
+    name: "CPU Pressure",
+    description:
+      "Alert when the queries using or waiting for CPU reach this share of the server's cores, averaged over 6 checks. 100% means one per core. This is an estimate: PostgreSQL doesn't report CPU usage.",
+    unit: "percent",
+    defaultThreshold: 100,
+  },
+  {
+    type: "monitoring_failure",
+    name: "Monitoring Failure",
+    description:
+      "Alert when PG Vitals can't collect data this many times in a row, for example because the database is down or refuses connections.",
+    unit: "failed checks",
+    defaultThreshold: 3,
+  },
+  {
+    type: "plan_regression",
+    name: "Plan Regression",
+    description:
+      "Alert when a query switches to a much more expensive plan: 30% higher cost, or a lost index.",
+    defaultThreshold: 1,
   },
 ];
 
@@ -73,6 +106,8 @@ export default function AlertsPage() {
   const [loading, setLoading] = useState(true);
   const [webhookUrl, setWebhookUrl] = useState("");
   const [saving, setSaving] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<{ type: string; message: string } | null>(null);
+  const [cpuCores, setCpuCoresInput] = useState("");
   const [testStatus, setTestStatus] = useState<{
     type: "success" | "error";
     message: string;
@@ -104,6 +139,7 @@ export default function AlertsPage() {
         getAlerts(id, filter),
       ]);
       setDatabase(db);
+      setCpuCoresInput(db.cpuCores?.toString() ?? "");
       setRules(rls);
       setAlertList(als);
 
@@ -166,7 +202,12 @@ export default function AlertsPage() {
     if (!state) return;
 
     setSaving(alertType);
+    setSaveError(null);
     try {
+      if (alertType === "cpu_pressure") {
+        if (state.enabled && !cpuCores) throw new Error("Enter the number of CPU cores first");
+        await setCpuCores(id, cpuCores ? Number(cpuCores) : null);
+      }
       const existing = rules.find((r) => r.alertType === alertType);
       const channels: Record<string, unknown> = {};
       if (webhookUrl) {
@@ -210,8 +251,11 @@ export default function AlertsPage() {
         });
       }
       await fetchData();
-    } catch {
-      // ignore
+    } catch (err) {
+      setSaveError({
+        type: alertType,
+        message: err instanceof Error ? err.message : "Couldn't save the rule",
+      });
     } finally {
       setSaving(null);
     }
@@ -556,6 +600,7 @@ export default function AlertsPage() {
           const state = ruleStates[at.type];
           if (!state) return null;
           const isSaving = saving === at.type;
+          const isSaved = rules.some((r) => r.alertType === at.type);
 
           return (
             <div key={at.type} className="glass-card-static alert-rule-card">
@@ -574,6 +619,11 @@ export default function AlertsPage() {
                   >
                     {at.description}
                   </div>
+                  {!isSaved && (
+                    <div style={{ fontSize: "0.8rem", fontWeight: 600, marginTop: 6 }}>
+                      Not active until you save it
+                    </div>
+                  )}
                 </div>
                 <label className="toggle-switch">
                   <input
@@ -589,25 +639,45 @@ export default function AlertsPage() {
 
               {/* Inputs */}
               <div className="alert-rule-card-body">
-                <div className="form-group" style={{ marginBottom: "var(--space-sm)" }}>
-                  <label className="form-label">
-                    Threshold ({at.unit === "seconds" ? "seconds" : "%"})
-                  </label>
-                  <input
-                    type="number"
-                    className="form-input"
-                    value={state.threshold}
-                    onChange={(e) =>
-                      updateRuleState(
-                        at.type,
-                        "threshold",
-                        parseInt(e.target.value, 10) || 0
-                      )
-                    }
-                    min={0}
-                    style={{ height: 38 }}
-                  />
-                </div>
+                {at.unit && (
+                  <div className="form-group" style={{ marginBottom: "var(--space-sm)" }}>
+                    <label className="form-label" htmlFor={`threshold-${at.type}`}>
+                      Threshold ({at.unit === "percent" ? "%" : at.unit})
+                    </label>
+                    <input
+                      id={`threshold-${at.type}`}
+                      type="number"
+                      className="form-input"
+                      value={state.threshold}
+                      onChange={(e) =>
+                        updateRuleState(
+                          at.type,
+                          "threshold",
+                          parseInt(e.target.value, 10) || 0
+                        )
+                      }
+                      min={1}
+                      style={{ height: 38 }}
+                    />
+                  </div>
+                )}
+                {at.type === "cpu_pressure" && (
+                  <div className="form-group" style={{ marginBottom: "var(--space-sm)" }}>
+                    <label className="form-label" htmlFor="cpu-cores">
+                      CPU cores on this server
+                    </label>
+                    <input
+                      id="cpu-cores"
+                      type="number"
+                      className="form-input"
+                      value={cpuCores}
+                      onChange={(e) => setCpuCoresInput(e.target.value)}
+                      min={1}
+                      placeholder="e.g. 4"
+                      style={{ height: 38 }}
+                    />
+                  </div>
+                )}
                 <div className="form-group" style={{ marginBottom: "var(--space-sm)" }}>
                   <label className="form-label">Cooldown (minutes)</label>
                   <input
@@ -629,6 +699,11 @@ export default function AlertsPage() {
 
               {/* Save */}
               <div style={{ padding: "0 var(--space-lg) var(--space-lg)" }}>
+                {saveError?.type === at.type && (
+                  <div role="alert" style={{ color: "var(--signal-critical)", fontSize: "0.8rem", marginBottom: 8 }}>
+                    {saveError.message}
+                  </div>
+                )}
                 <button
                   className="btn-primary"
                   onClick={() => handleSaveRule(at.type)}

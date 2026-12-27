@@ -36,6 +36,10 @@ export const snapshots = pgTable(
       .default(0)
       .notNull(),
     maxConnections: integer("max_connections").notNull(),
+    /** Connections to every database on the server. max_connections applies to all of them. */
+    serverConnectionCount: integer("server_connection_count"),
+    /** Active sessions on the server that aren't waiting for anything, so they are using or want CPU. */
+    onCpuCount: integer("on_cpu_count"),
     rawPayload: jsonb("raw_payload"),
   },
   (table) => [

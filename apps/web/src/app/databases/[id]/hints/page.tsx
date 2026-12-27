@@ -51,6 +51,13 @@ const RULE_TYPE_INFO: Record<
     remediation:
       "A sudden surge in incoming connections was detected. Check for traffic spikes, runaway autoscaling, or unpooled batch worker processes spinning up simultaneously.",
   },
+  cpu_pressure: {
+    label: "CPU Pressure",
+    icon: "🔥",
+    category: "Capacity",
+    remediation:
+      "More queries want CPU than the server has cores. Confirm it with your hosting provider's CPU graph, then open Queries sorted by Total Time % and fix the top entries first: a missing index or a query that runs too often is the usual cause.",
+  },
   micro_query_lock_storm: {
     label: "Lock Storm",
     icon: "⚡",
@@ -593,6 +600,7 @@ export default function HintsPage() {
             <option value="connection_hog">🐷 Connection Hog</option>
             <option value="connection_exhaustion">🛑 Connection Exhaustion</option>
             <option value="connection_spike">📈 Connection Spike</option>
+            <option value="cpu_pressure">🔥 CPU Pressure</option>
           </select>
         </div>
 

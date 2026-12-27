@@ -26,6 +26,8 @@ function formatAlertType(type: string): string {
     replication_lag: "Replication Lag",
     monitoring_failure: "Monitoring Failure",
     pool_exhaustion: "Pool Exhaustion",
+    cpu_pressure: "CPU Pressure",
+    plan_regression: "Plan Regression",
   };
   return names[type] ?? type;
 }

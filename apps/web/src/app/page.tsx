@@ -214,7 +214,7 @@ export default function DashboardPage() {
 
       <div className="db-grid stagger-children">
         {sortedItems.map(({ db, overview, activeAlerts }) => {
-          const current = overview?.snapshot?.connectionCount ?? 0;
+          const current = overview?.utilization?.connectionCount ?? 0;
           const max = overview?.snapshot?.maxConnections ?? 100;
           const utilization = overview?.utilization?.percent ?? 0;
           const hasCritical = activeAlerts.some((a) => a.severity === "critical");

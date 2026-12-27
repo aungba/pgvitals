@@ -235,6 +235,9 @@ pnpm db:seed
 | TC-128 | Slack interaction endpoint | 1. POST a form-encoded `payload` to `/api/webhooks/slack/interactions` with a valid Slack signature<br>2. Repeat with a wrong signature<br>3. Repeat with `SLACK_SIGNING_SECRET` unset | 1. Backend PID is terminated<br>2. `401`, nothing terminated<br>3. `503`, nothing terminated | ⬜ | Spec §6.1. The Slack button itself is not sent yet. Automated: `security.spec.ts` (step 3 only) |
 | TC-129 | Writes on monitored databases are blocked | 1. POST `SELECT 1; DELETE FROM <table>` as `overrideQueryText` to `/api/databases/:id/queries/1/explain` | Error returned, no rows deleted | ⬜ | Automated: `tests-integration/read-only.test.ts` |
 | TC-130 | PagerDuty incident closes itself | 1. Set a PagerDuty routing key on an alert rule<br>2. Trigger the alert (e.g. create an unused replication slot)<br>3. Wait past the cooldown<br>4. Fix the problem | One incident opens, the reminder does not open another, and it resolves within one check | ⬜ | PagerDuty itself is faked in `tests-integration/alerting.test.ts` |
+| TC-131 | Connections to other databases count | 1. Open connections to another database on the same server<br>2. Open the monitored database's overview | The gauge includes them and lists them under "Other databases" | ⬜ | Automated: `tests-integration/capacity.test.ts` |
+| TC-132 | Full server alerts | 1. Save the "Connection Exhaustion" and "Monitoring Failure" rules<br>2. Fill the server until it refuses connections | Connection alert at the first refused check, monitoring failure after 3; both resolve when connections are freed | ⬜ | Automated: `tests-integration/capacity.test.ts` |
+| TC-133 | CPU pressure alert | 1. On the Alerts page, enter the CPU cores and save "CPU Pressure"<br>2. Run more busy queries at once than there are cores for over a minute | Alert and hint name the most common query; resolves when the load stops | ⬜ | Compare with the hosting provider's CPU graph. Automated: `alerts.spec.ts` |
 
 ---
 
@@ -256,8 +259,8 @@ pnpm db:seed
 | Team Management | 7 | | | | |
 | UI / UX | 10 | | | | |
 | Retention & Security | 4 | | | | |
-| Spec 5 Extended Features (Phase 11) | 7 | | | | |
-| **TOTAL** | **84** | | | | |
+| Spec 5 Extended Features (Phase 11) | 10 | | | | |
+| **TOTAL** | **87** | | | | |
 
 ### Approval
 

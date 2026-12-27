@@ -1,4 +1,5 @@
 import {
+  integer,
   pgTable,
   uuid,
   varchar,
@@ -59,6 +60,8 @@ export const monitoredDatabases = pgTable("monitored_databases", {
     length: 2048,
   }),
   isActive: varchar("is_active", { length: 5 }).default("true").notNull(),
+  /** CPU cores of the database server, entered by the user. Needed for the CPU pressure check. */
+  cpuCores: integer("cpu_cores"),
   createdAt: timestamp("created_at", { withTimezone: true })
     .defaultNow()
     .notNull(),

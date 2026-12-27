@@ -12,7 +12,7 @@ import {
 
 type Sql = {
   (strings: TemplateStringsArray, ...values: unknown[]): Promise<Record<string, any>[]>;
-  unsafe(query: string): Promise<Record<string, any>[]>;
+  unsafe(query: string): Promise<Record<string, any>[]> & { execute(): Promise<Record<string, any>[]> };
   end(): Promise<void>;
 };
 

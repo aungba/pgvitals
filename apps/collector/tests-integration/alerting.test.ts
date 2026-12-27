@@ -36,7 +36,7 @@ beforeEach(async () => {
   dbId = await addMonitoredDb((await createOrg("Alerts")).id, TARGET_DB_URL);
   const channels = { pagerduty: { routingKey: "key-1" } };
   await db.insert(alertRules).values(
-    (["connection_exhaustion", "replication_slot_stalled", "monitoring_failure", "pool_exhaustion"] as const).map(
+    (["connection_exhaustion", "replication_slot_stalled", "monitoring_failure", "plan_regression", "pool_exhaustion"] as const).map(
       (alertType) => ({ monitoredDbId: dbId, alertType, thresholdValue: 1, channels })
     )
   );

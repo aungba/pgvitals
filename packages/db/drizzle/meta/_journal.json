@@ -134,6 +134,13 @@
       "when": 1785427200012,
       "tag": "0017_table_size_history_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1785427200013,
+      "tag": "0018_server_connections_cpu_pressure",
+      "breakpoints": true
     }
   ]
 }

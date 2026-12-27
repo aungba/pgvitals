@@ -22,6 +22,15 @@ async function verifyDbOwnership(dbId: string, orgId: string): Promise<boolean> 
   return !!mdb;
 }
 
+const PERCENT_OF_LIMIT = new Set(["connection_hog", "connection_exhaustion"]);
+
+/** Returns what is wrong with a threshold, or null if it can be used. */
+function thresholdError(alertType: string, value: unknown): string | null {
+  if (!Number.isInteger(value) || (value as number) < 1) return "Threshold must be a whole number of 1 or more";
+  if (PERCENT_OF_LIMIT.has(alertType) && (value as number) > 100) return "Threshold can't be over 100%";
+  return null;
+}
+
 export default async function alertRoutes(app: FastifyInstance): Promise<void> {
   /**
    * GET /api/databases/:id/alerts — List alerts for a database.
@@ -161,6 +170,8 @@ export default async function alertRoutes(app: FastifyInstance): Promise<void> {
             .status(400)
             .send({ error: "alertType and thresholdValue are required" });
         }
+        const invalid = thresholdError(alertType, thresholdValue);
+        if (invalid) return reply.status(400).send({ error: invalid });
 
         // Verify database belongs to this org
         if (!await verifyDbOwnership(id, request.auth.orgId)) {
@@ -242,6 +253,17 @@ export default async function alertRoutes(app: FastifyInstance): Promise<void> {
         // Verify database belongs to this org
         if (!await verifyDbOwnership(id, request.auth.orgId)) {
           return reply.status(404).send({ error: "Database not found" });
+        }
+
+        if (thresholdValue != null) {
+          const [rule] = await db
+            .select({ alertType: alertRules.alertType })
+            .from(alertRules)
+            .where(and(eq(alertRules.id, ruleId), eq(alertRules.monitoredDbId, id)))
+            .limit(1);
+          if (!rule) return reply.status(404).send({ error: "Alert rule not found" });
+          const invalid = thresholdError(rule.alertType, thresholdValue);
+          if (invalid) return reply.status(400).send({ error: invalid });
         }
 
         const updateData: Record<string, unknown> = { updatedAt: new Date() };

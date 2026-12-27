@@ -103,6 +103,7 @@ export default async function databaseRoutes(app: FastifyInstance): Promise<void
             name: monitoredDatabases.name,
             environment: monitoredDatabases.environment,
             isActive: monitoredDatabases.isActive,
+            cpuCores: monitoredDatabases.cpuCores,
             createdAt: monitoredDatabases.createdAt,
           })
           .from(monitoredDatabases)
@@ -117,6 +118,37 @@ export default async function databaseRoutes(app: FastifyInstance): Promise<void
       } catch (err) {
         request.log.error({ err }, "Failed to get database");
         return reply.status(500).send({ error: "Failed to get database" });
+      }
+    }
+  );
+
+  /**
+   * PATCH /api/databases/:id — Set the server's CPU cores, or null to turn off the CPU pressure check.
+   */
+  app.patch<{ Params: { id: string }; Body: { cpuCores: number | null } }>(
+    "/api/databases/:id",
+    { preHandler: [authMiddleware, requireRole('owner', 'admin')] },
+    async (request, reply) => {
+      const cpuCores = request.body?.cpuCores;
+      if (cpuCores !== null && !(Number.isInteger(cpuCores) && cpuCores >= 1 && cpuCores <= 1024)) {
+        return reply.status(400).send({ error: "CPU cores must be a whole number from 1 to 1024" });
+      }
+      try {
+        const [updated] = await db
+          .update(monitoredDatabases)
+          .set({ cpuCores })
+          .where(
+            and(
+              eq(monitoredDatabases.id, request.params.id),
+              eq(monitoredDatabases.orgId, request.auth.orgId)
+            )
+          )
+          .returning({ id: monitoredDatabases.id, cpuCores: monitoredDatabases.cpuCores });
+        if (!updated) return reply.status(404).send({ error: "Database not found" });
+        return reply.send({ database: updated });
+      } catch (err) {
+        request.log.error({ err }, "Failed to update database");
+        return reply.status(500).send({ error: "Failed to update database" });
       }
     }
   );

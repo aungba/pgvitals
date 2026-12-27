@@ -25,9 +25,6 @@ const QUEUE_NAME = "pgvitals-collect";
 const QUERY_STATS_QUEUE_NAME = "pgvitals-query-stats";
 const RETENTION_INTERVAL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
-/** Consecutive failure threshold for meta-alerting */
-const META_ALERT_FAILURE_THRESHOLD = 3;
-
 let queue: Queue | null = null;
 let queryStatsQueue: Queue | null = null;
 let worker: Worker | null = null;
@@ -64,9 +61,37 @@ export function describeError(err: unknown): string {
 }
 
 /**
- * Generates a monitoring_failure hint when a collector job has failed
- * consecutively past the threshold.
+ * True when the server refused the connection because no slots are left. A limit on
+ * just this role or database has the same code but says nothing about the server.
  */
+function isServerFull(err: unknown): boolean {
+  return (
+    err instanceof Error &&
+    (err as { code?: string }).code === "53300" &&
+    !/^too many connections for /i.test(err.message)
+  );
+}
+
+/** What a failed collection says about the database. The alert rules decide what to send. */
+export function failureHints(
+  { monitoredDbId, dbName }: CollectJobData,
+  failureCount: number,
+  err: unknown
+): GeneratedHint[] {
+  const hints = [buildMonitoringFailureHint(monitoredDbId, dbName, failureCount, describeError(err))];
+  if (isServerFull(err)) {
+    hints.unshift({
+      ruleType: "connection_exhaustion",
+      severity: "critical",
+      title: "Connection limit reached",
+      description: `The server for "${dbName}" refused PG Vitals' connection because no connection slots are left. Your applications are probably being refused too. Close idle connections, or restart the application that holds the most.`,
+      metadata: { db_name: dbName, last_error: describeError(err) },
+      value: 100,
+    });
+  }
+  return hints;
+}
+
 function buildMonitoringFailureHint(
   monitoredDbId: string,
   dbName: string,
@@ -84,6 +109,7 @@ function buildMonitoringFailureHint(
       consecutive_failures: failureCount,
       last_error: lastError,
     },
+    value: failureCount,
   };
 }
 
@@ -196,16 +222,10 @@ export async function startScheduler(log: FastifyBaseLogger): Promise<void> {
         const count = (failureCountMap.get(data.monitoredDbId) ?? 0) + 1;
         failureCountMap.set(data.monitoredDbId, count);
 
-        if (count >= META_ALERT_FAILURE_THRESHOLD) {
-          const errorMsg = describeError(err);
-          const metaHint = buildMonitoringFailureHint(
-            data.monitoredDbId, data.dbName, count, errorMsg
-          );
-          try {
-            await evaluateHintsForDb(data.monitoredDbId, [metaHint], jobLog);
-          } catch (alertErr) {
-            jobLog.error({ alertErr }, "Failed to fire monitoring failure alert");
-          }
+        try {
+          await evaluateHintsForDb(data.monitoredDbId, failureHints(data, count, err), jobLog);
+        } catch (alertErr) {
+          jobLog.error({ alertErr }, "Failed to fire monitoring failure alert");
         }
 
         jobLog.error({ err, consecutiveFailures: count }, "Collection job failed");

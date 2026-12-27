@@ -28,6 +28,8 @@ export const alertTypeEnum = pgEnum("alert_type", [
   "invalid_indexes",
   "lock_queue_storm",
   "checkpoint_sync_stall",
+  "cpu_pressure",
+  "plan_regression",
 ]);
 
 export const alertSeverityEnum = pgEnum("alert_severity", [

@@ -35,6 +35,17 @@ export interface ConnectionAggregates {
   idleInTxnCount: number;
   idleInTxnAbortedCount: number;
   maxConnections: number;
+  /** Every database on the server */
+  serverConnectionCount: number;
+  onCpuCount: number;
+}
+
+/** Connections per database and application, across the whole server */
+export interface ServerUsageRow {
+  datname: string;
+  application_name: string | null;
+  connections: number;
+  on_cpu: number;
 }
 
 /** Full snapshot result returned for downstream processing */
@@ -44,6 +55,10 @@ export interface CollectionResult {
   sessions: SessionRow[];
   blockingPairs: BlockingPair[];
   aggregates: ConnectionAggregates;
+  databaseName: string;
+  serverUsage: ServerUsageRow[];
+  /** Entered by the user; null until then */
+  cpuCores: number | null;
 }
 
 const PG_STAT_ACTIVITY_QUERY = `
@@ -85,7 +100,26 @@ WHERE NOT blocked.granted
   AND blocker.granted
 `;
 
-const MAX_CONNECTIONS_QUERY = `SHOW max_connections`;
+/**
+ * Parallel workers use CPU but no connection slot. backend_type is NULL for other
+ * users' sessions when the monitoring role lacks pg_read_all_stats.
+ */
+const SERVER_USAGE_QUERY = `
+SELECT
+  datname,
+  application_name,
+  (count(*) FILTER (WHERE backend_type IS DISTINCT FROM 'parallel worker'))::int AS connections,
+  (count(*) FILTER (WHERE state = 'active' AND wait_event_type IS NULL))::int AS on_cpu
+FROM pg_stat_activity
+WHERE datname IS NOT NULL
+  AND pid <> pg_backend_pid()
+  AND (backend_type IS NULL OR backend_type IN ('client backend', 'parallel worker'))
+GROUP BY datname, application_name
+`;
+
+const LIMITS_QUERY = `
+SELECT current_setting('max_connections')::int AS max_connections, current_database() AS database_name
+`;
 
 /**
  * Collects a snapshot of connection and session data from a monitored database.
@@ -136,15 +170,15 @@ export async function collectSnapshot(
     log.warn({ err, monitoredDbId }, "Failed to query blocking chains");
   }
 
-  // 5. Query max_connections
-  const maxConnResult = await safeQuery<Array<{ max_connections: string }>>(
+  // 5. Query the connection limit, and what the whole server uses of it
+  const [limits] = await safeQuery<Array<{ max_connections: number; database_name: string }>>(
     connectionString,
-    MAX_CONNECTIONS_QUERY
+    LIMITS_QUERY
   );
-  const maxConnections = parseInt(maxConnResult[0]?.max_connections ?? "100", 10);
+  const serverUsage = await safeQuery<ServerUsageRow[]>(connectionString, SERVER_USAGE_QUERY);
 
   // 6. Compute aggregates
-  const aggregates = computeAggregates(sessions, maxConnections);
+  const aggregates = computeAggregates(sessions, limits.max_connections, serverUsage);
 
   // 7. Build blocking map: blocked_pid -> blocking_pid
   const blockingMap = new Map<number, number>();
@@ -166,6 +200,8 @@ export async function collectSnapshot(
       idleInTxnCount: aggregates.idleInTxnCount,
       idleInTxnAbortedCount: aggregates.idleInTxnAbortedCount,
       maxConnections: aggregates.maxConnections,
+      serverConnectionCount: aggregates.serverConnectionCount,
+      onCpuCount: aggregates.onCpuCount,
       rawPayload: { blockingPairs },
     })
     .returning({ id: snapshots.id });
@@ -221,6 +257,9 @@ export async function collectSnapshot(
     sessions,
     blockingPairs,
     aggregates,
+    databaseName: limits.database_name,
+    serverUsage,
+    cpuCores: monitoredDb.cpuCores,
   };
 }
 
@@ -229,7 +268,8 @@ export async function collectSnapshot(
  */
 function computeAggregates(
   sessions: SessionRow[],
-  maxConnections: number
+  maxConnections: number,
+  serverUsage: ServerUsageRow[]
 ): ConnectionAggregates {
   let activeCount = 0;
   let idleCount = 0;
@@ -261,5 +301,7 @@ function computeAggregates(
     idleInTxnCount,
     idleInTxnAbortedCount,
     maxConnections,
+    serverConnectionCount: serverUsage.reduce((sum, r) => sum + r.connections, 0),
+    onCpuCount: serverUsage.reduce((sum, r) => sum + r.on_cpu, 0),
   };
 }

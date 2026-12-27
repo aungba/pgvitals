@@ -147,7 +147,7 @@ pgvitals/
 │   │   │   ├── collector/
 │   │   │   │   ├── scheduler.ts      # BullMQ queue/worker lifecycle
 │   │   │   │   ├── connection-collector.ts  # pg_stat_activity + pg_locks polling
-│   │   │   │   ├── rules-engine.ts   # 7 heuristic rules → root-cause hints
+│   │   │   │   ├── rules-engine.ts   # 8 heuristic rules → root-cause hints
 │   │   │   │   ├── query-stats-collector.ts # pg_stat_statements polling
 │   │   │   │   ├── explain-capture.ts      # On-demand EXPLAIN plan capture
 │   │   │   │   ├── index-advisor.ts  # Unused/missing index detection
@@ -184,8 +184,8 @@ pgvitals/
 │   │   │       ├── redact-query.ts   # Query text literal & comment redaction (PII)
 │   │   │       ├── explain-executor.ts # EXPLAIN with parameter handling
 │   │   │       └── slack-blocks.ts   # Terminate-button Slack payload (unused, see §13)
-│   │   ├── tests-integration/        # Vitest tests on a real Postgres (56 tests, 5 files)
-│   │   ├── tests/                    # Vitest unit tests (216 tests, 21 files)
+│   │   ├── tests-integration/        # Vitest tests on a real Postgres (69 tests, 6 files)
+│   │   ├── tests/                    # Vitest unit tests (217 tests, 21 files)
 │   │   │   ├── encryption.test.ts
 │   │   │   ├── redact-query.test.ts
 │   │   │   ├── fingerprint.test.ts
@@ -317,7 +317,7 @@ pgvitals/
 | **Frontend** | Next.js | 15 | React framework + App Router |
 | **Styling** | Vanilla CSS | — | Custom design system with CSS variables |
 | **Charts** | Recharts | 2.x | Area charts, reference lines, tooltips + custom SVG gauges |
-| **Testing** | Vitest | 4.1 | Unit tests (216 tests in 21 files) |
+| **Testing** | Vitest | 4.1 | Unit tests (217 tests in 21 files) |
 | **E2E Testing** | Playwright | 1.62 | 10 tests with a mocked API, 12 against a real collector, Postgres and Redis |
 | **Auth** | Clerk | `@clerk/nextjs` 7, `@clerk/backend` 3 | Sign-in, JWT verification |
 | **Billing** | Stripe | 22 | Checkout, portal, webhooks |
@@ -412,7 +412,7 @@ erDiagram
 | `plan_tier` | `free`, `pro`, `team` |
 | `user_role` | `owner`, `admin`, `member` |
 | `environment` | `production`, `staging`, `development` |
-| `alert_type` | `idle_in_transaction`, `connection_hog`, `blocking_chain`, `connection_exhaustion`, `connection_spike`, `replication_lag`, `monitoring_failure`, `pool_exhaustion`, `wal_retention_risk`, `replication_slot_stalled`, `invalid_indexes`, `lock_queue_storm`, `checkpoint_sync_stall` |
+| `alert_type` | `idle_in_transaction`, `connection_hog`, `blocking_chain`, `connection_exhaustion`, `connection_spike`, `replication_lag`, `monitoring_failure`, `pool_exhaustion`, `wal_retention_risk`, `replication_slot_stalled`, `invalid_indexes`, `lock_queue_storm`, `checkpoint_sync_stall`, `cpu_pressure`, `plan_regression` |
 | `alert_severity` | `warning`, `critical` |
 | `recommendation_type` | `unused`, `missing`, `invalid`, `redundant`, `bloat` |
 | `log_severity` | `error`, `warning`, `info` |
@@ -426,12 +426,15 @@ erDiagram
 **`monitored_databases`** — Central entity linking all monitoring data:
 - `connection_string_encrypted` — AES-256-GCM encrypted (format: `iv:authTag:ciphertext`)
 - `pgbouncer_connection_string_encrypted` — Optional AES-256-GCM encrypted PgBouncer admin connection. No API or UI sets it yet (§13)
+- `cpu_cores` — CPU cores of the server, entered by the user. The CPU pressure check is off while it is null
 - `is_active` — Controls whether the scheduler polls this database (stored as varchar `"true"/"false"`)
 - All child tables cascade on delete
 
 **`snapshots`** — Stores aggregated connection metrics:
 - `connection_count`, `active_count`, `idle_count`, `idle_in_txn_count`, `idle_in_txn_aborted_count`
-- `max_connections` — from `SHOW max_connections`
+- `max_connections` — the server's limit
+- `server_connection_count` — connections to every database on the server, which is what the limit applies to. Null on snapshots from before migration `0018`, where `connection_count` is used instead
+- `on_cpu_count` — active sessions on the server without a wait event
 - `raw_payload` — Blocking pairs only; sessions live in `sessions_snapshot`
 
 **`sessions_snapshot`** — Per-session detail:
@@ -471,6 +474,7 @@ erDiagram
 | `0015_dba_features_phase2_4.sql` | Lock storm and checkpoint alert types, HOT update, checkpoint, WAL and archiver columns |
 | `0016_add_trial_columns.sql` | Trial columns on organizations |
 | `0017_table_size_history_indexes.sql` | Table size history indexes |
+| `0018_server_connections_cpu_pressure.sql` | Server-wide connection and on-CPU counts, CPU cores, `cpu_pressure` and `plan_regression` alert types |
 
 The `migrate.ts` script runs Drizzle migrations **then** creates six TimescaleDB hypertables idempotently via raw SQL. The other five are created inside migrations `0008`, `0009` and `0011`.
 
@@ -547,7 +551,7 @@ purgeOldData() — tier-based retention (Free=1d, Pro=30d, Team=90d)
 collectSchemaDiff() — DDL change detection for all active databases
 ```
 
-After 3 consecutive connection poll failures, the scheduler raises a `monitoring_failure` alert. `rollup-collector.ts` is not part of any cycle.
+Each failed connection poll goes to the alerting engine as `monitoring_failure`, which alerts once the failures in a row reach the rule's threshold (3 by default). If the server refused the connection because no slots are left (SQLSTATE `53300`), it also raises `connection_exhaustion` at once. `rollup-collector.ts` is not part of any cycle.
 
 - On startup: clears stale repeatable jobs → schedules for all active databases
 - `scheduleDatabase()` / `unscheduleDatabase()` — called when DBs are added/removed via API
@@ -560,7 +564,8 @@ After 3 consecutive connection poll failures, the scheduler raises a `monitoring
 **Queries executed on customer DB** (read-only):
 1. **`pg_stat_activity`** — all sessions for the current database, excluding own PID. Captures: pid, usename, application_name, client_addr, state, state_duration_seconds (computed from `now() - state_change`), query_text (truncated to 500 chars), wait events. Query text is redacted straight away, so storage, SSE, hints and alerts only see masked text.
 2. **`pg_locks` + `pg_stat_activity` join** — builds blocker→blocked pairs by matching lock attributes.
-3. **`SHOW max_connections`** — gets the configured connection limit.
+3. **`max_connections`** and the database name.
+4. **`pg_stat_activity`, all databases** — connections and on-CPU sessions per database and application. Only counts, no query text. Without `pg_read_all_stats`, other users' sessions are counted as connections but not as on-CPU.
 
 **Output pipeline:**
 1. Computes aggregates (active/idle/idle-in-txn counts)
@@ -574,17 +579,18 @@ After 3 consecutive connection poll failures, the scheduler raises a `monitoring
 
 **File:** `src/collector/rules-engine.ts`
 
-7 heuristic rules evaluated per snapshot:
+8 heuristic rules evaluated per snapshot. Thresholds are the defaults for showing a hint; an enabled alert rule with a lower threshold lowers it for that database.
 
 | # | Rule | Severity | Threshold | What It Detects |
 |---|------|----------|-----------|-----------------|
-| 1 | `idle_in_transaction_long` | warning | >300s | Sessions stuck in `idle in transaction` state |
-| 2 | `connection_hog` | warning | >70% of max_connections from one app | Single application consuming too many connections |
-| 3 | `blocking_chain_long` | critical | >30s | Lock chains where blocked session waits >30s |
-| 4 | `connection_exhaustion` | critical | >80% of max_connections | Approaching connection limit; checks for pooler |
-| 5 | `connection_spike` | warning | >50% increase from previous snapshot (min 10 conns) | Sudden jump in connection count |
+| 1 | `idle_in_transaction_long` | warning | ≥300s | Sessions stuck in `idle in transaction` state |
+| 2 | `connection_hog` | warning | ≥70% of max_connections from one app, server-wide | Single application consuming too many connections |
+| 3 | `blocking_chain_long` | critical | ≥30s | Lock chains where the blocked session waits ≥30s |
+| 4 | `connection_exhaustion` | critical from 80%, else warning | ≥80% of max_connections, server-wide | Approaching connection limit; lists the busiest databases and checks for a pooler |
+| 5 | `connection_spike` | warning | ≥50% increase from previous snapshot (min 10 conns) | Sudden jump in connection count |
 | 6 | `micro_query_lock_storm` | warning / critical | ≥3 active sessions on the same write/lock statement; critical if any waits on a lock or ≥5 sessions | Concurrent statements contending on hot rows |
 | 7 | `lock_queue_storm` | critical | One session blocking ≥2 others | Root blocker of a lock cascade; flags DDL and suggests a terminate statement |
+| 8 | `cpu_pressure` | warning; critical from 200% | On-CPU sessions ≥100% of `cpu_cores`, averaged over 6 snapshots | More queries want CPU than there are cores. An estimate: PostgreSQL does not report CPU usage |
 
 Each rule generates `GeneratedHint` objects that are:
 - Inserted into `root_cause_hints` table
@@ -601,6 +607,7 @@ Each rule generates `GeneratedHint` objects that are:
 2. Map rule-engine hints to alert types via `hintToAlertType()`
 3. Generate deduplication fingerprint via `generateFingerprint()`
 4. For each hint:
+   - Skip it if its value is below the rule's threshold. Hints without a value (lock storms, plan regressions, replication, slots, pooler) have no adjustable threshold
    - If matching active alert exists and cooldown elapsed → re-notify
    - If no matching alert → insert new alert + notify
 5. Resolve open alerts that this check raised earlier and no longer detects, and close their PagerDuty incidents. Alerts whose rule was turned off are resolved too
@@ -609,7 +616,7 @@ Steps 1–4 are in `evaluateHintsForDb()`. Step 5 runs only when the caller name
 
 | Check | Interval | Alerts it resolves |
 |-------|----------|--------------------|
-| `connections` | 10s | Connection, blocking and lock alerts, and `monitoring_failure` |
+| `connections` | 10s | Connection, blocking, lock and CPU alerts, and `monitoring_failure` |
 | `replication` | 5min | `replication_lag` |
 | `slots` | 5min | `wal_retention_risk`, `replication_slot_stalled` |
 | `plans` | 5min | Plan regressions |
@@ -627,10 +634,11 @@ Generates unique strings per alert type:
 | blocking_chain | `block_chain:{dbId}:{blocked_pid}:{blocking_pid}` |
 | connection_exhaustion | `conn_exhaust:{dbId}` |
 | connection_spike | `conn_spike:{dbId}` |
+| cpu_pressure | `cpu_pressure:{dbId}` |
 | replication_lag | `repl_lag:{dbId}:{replicaName}` |
 | monitoring_failure | `monitor_fail:{dbId}` |
 | pool_exhaustion | `pool_exhaust:{dbId}:{poolName}` |
-| plan regression (sent as `monitoring_failure`) | `plan_regress:{dbId}:{queryid}` |
+| plan_regression | `plan_regress:{dbId}:{queryid}` |
 | wal_retention_risk | `wal_retention:{dbId}:{slotName}` |
 | replication_slot_stalled | `slot_stalled:{dbId}:{slotName}` |
 | lock_queue_storm | `lock_storm:{dbId}:{rootPid}` |
@@ -1123,6 +1131,7 @@ Standardized `@tanstack/react-query` hooks with window-focus revalidation, autom
 | `GET` | `/api/databases` | List all monitored databases |
 | `POST` | `/api/databases` | Register a new database |
 | `GET` | `/api/databases/:id` | Get single database details |
+| `PATCH` | `/api/databases/:id` | Set `cpuCores` (1–1024, or null to turn off the CPU pressure check). Owner or admin |
 | `DELETE` | `/api/databases/:id` | Remove a database + all data |
 | `POST` | `/api/databases/validate` | Test a connection string (onboarding) — returns version, name, max_connections |
 | `POST` | `/api/databases/capabilities` | Detect extensions (pg_stat_statements, hypopg, pgbouncer) |
@@ -1152,7 +1161,7 @@ Standardized `@tanstack/react-query` hooks with window-focus revalidation, autom
 | `GET` | `/api/databases/:id/alerts` | List alerts (`?status=active\|resolved\|all`) |
 | `GET` | `/api/databases/:id/alerts/active` | List unresolved alerts |
 | `GET` | `/api/databases/:id/alert-rules` | List alert rules |
-| `POST` | `/api/databases/:id/alert-rules` | Create/update alert rule (upsert by type) |
+| `POST` | `/api/databases/:id/alert-rules` | Create/update alert rule (upsert by type). `thresholdValue` is a whole number ≥1, and ≤100 for shares of the connection limit |
 | `PUT` | `/api/databases/:id/alert-rules/:ruleId` | Update specific rule |
 | `DELETE` | `/api/databases/:id/alert-rules/:ruleId` | Delete rule |
 | `POST` | `/api/databases/:id/alert-rules/test` | Send test notification (Slack and/or Email) |
@@ -1292,12 +1301,12 @@ sequenceDiagram
     Worker->>Worker: Decrypt connection string
     Worker->>CDB: pg_stat_activity query
     Worker->>CDB: pg_locks blocking chain query
-    Worker->>CDB: SHOW max_connections
+    Worker->>CDB: max_connections + connections per database
     Worker->>Worker: Compute aggregates + blocking map
     Worker->>TDB: INSERT snapshots row
     Worker->>TDB: INSERT sessions_snapshot rows
     Worker->>Rules: evaluateRules(result)
-    Rules->>Rules: Check 7 heuristic rules
+    Rules->>Rules: Check 8 heuristic rules
     Rules->>TDB: INSERT root_cause_hints
     Rules-->>Alert: return GeneratedHint[]
     Worker->>Alert: evaluateAlerts(result, hints)
@@ -1462,7 +1471,7 @@ pnpm dev                          # Start collector (3001) + web (3000)
 | `pnpm build` | All | Build all packages |
 | `pnpm lint` | All | Lint all packages |
 | `pnpm typecheck` | All | Type-check all packages |
-| `pnpm test` | All | Run Vitest test suite (216 tests) |
+| `pnpm test` | All | Run Vitest test suite (217 tests) |
 | `pnpm test:watch` | All | Run Vitest in watch mode |
 | `pnpm test:e2e` | Web | Run Playwright tests (needs a built web app) |
 | `pnpm test:e2e:ui` | Web | Run Playwright in UI mode |
@@ -1482,7 +1491,7 @@ pnpm dev                          # Start collector (3001) + web (3000)
 | Phase | Spec Feature | Backend | Frontend | Status |
 |-------|-------------|---------|----------|--------|
 | 1 | Connection & Session Monitoring | ✅ Full | ✅ Full | **Complete** |
-| 1 | Root-Cause Hints (Rules Engine) | ✅ 7 rules | ✅ HintCard | **Complete** |
+| 1 | Root-Cause Hints (Rules Engine) | ✅ 8 rules | ✅ HintCard | **Complete** |
 | 2 | Alerting Engine | ⚠️ 5-minute-cycle alerts resolve too early | ✅ Rules UI + feedback | **Partial** |
 | 2 | Slack Integration | ✅ Block Kit + dashboard link | ✅ Test button | **Complete** |
 | 2 | PagerDuty / Teams / Webhook | ✅ All 3 channels + HMAC signing; PagerDuty incidents auto-resolve | ✅ Config UI | **Complete** |
@@ -1525,7 +1534,7 @@ pnpm dev                          # Start collector (3001) + web (3000)
 | — | Email Alerting | ✅ Nodemailer SMTP + HTML templates | ✅ SMTP config form + test button | **Complete** |
 | — | Query Text Redaction | ⚠️ Sessions redacted, hints and alerts not | — | **Partial** |
 | — | Plan-based Feature Gating | ⚠️ Not on replication, logs, pooler, config or AI routes | — | **Partial** |
-| — | Test Suite | ✅ Vitest (216 tests, 21 files) | ✅ Playwright (10 mocked, 13 full-stack) | **Complete** |
+| — | Test Suite | ✅ Vitest (217 tests, 21 files) | ✅ Playwright (10 mocked, 14 full-stack) | **Complete** |
 
 > [!IMPORTANT]
 > Status here means the feature works end to end, not only that code exists. §13 explains each Partial, Broken or Not working entry.
@@ -1534,7 +1543,7 @@ pnpm dev                          # Start collector (3001) + web (3000)
 
 ## 13. Known Gaps & Technical Debt
 
-Found by comparing this spec with commit `5683a7c`. The Slack endpoint, Stripe billing and onboarding wizard (failed after creating the database, and sent no login token), connection history over 1 hour, table growth forecasts, collection failing on long queries, unmasked cut-off values, writes through the read-only path, the public encryption key fallback, cross-organization access to alert feedback, alert rules, index recommendations, query plans, schema events and pooler stats, unusable invites, early-resolving 5-minute alerts, PagerDuty resolution, query stats from other databases, automatic plan captures and raw query text in hints and alerts are fixed. Paths are relative to `apps/collector/src/` unless noted.
+Found by comparing this spec with commit `5683a7c`. The Slack endpoint, Stripe billing and onboarding wizard (failed after creating the database, and sent no login token), connection history over 1 hour, table growth forecasts, collection failing on long queries, unmasked cut-off values, writes through the read-only path, the public encryption key fallback, cross-organization access to alert feedback, alert rules, index recommendations, query plans, schema events and pooler stats, unusable invites, early-resolving 5-minute alerts, PagerDuty resolution, query stats from other databases, automatic plan captures, raw query text in hints and alerts, connection counts that missed other databases, silent alerts on a full server and unused alert thresholds are fixed. Paths are relative to `apps/collector/src/` unless noted.
 
 ### Security
 
@@ -1557,6 +1566,8 @@ Found by comparing this spec with commit `5683a7c`. The Slack endpoint, Stripe b
 | Trial data is purged after 1 day | `collector/retention.ts` | Retention ignores trial status |
 | Generic plans are never used | `lib/explain-executor.ts` | `safeQuery` rejects `PREPARE`, so plans rely on substituted values |
 | Deleting a database leaves its PagerDuty incidents open | `routes/databases.ts` | No `resolve` event is sent |
+| Five alert types cannot be turned on in the UI | `apps/web/src/app/databases/[id]/alerts/page.tsx` | `replication_lag`, `pool_exhaustion`, `wal_retention_risk`, `replication_slot_stalled` and `lock_queue_storm` need an API call |
+| PG Vitals' own queries fill the Queries page | `collector/query-stats-collector.ts`, `routes/queries.ts` | The page lists the top 50 by total time. On a quiet database, monitoring queries can push the customer's own off the list |
 | Two alert types never fire | `alerting/fingerprint.ts` | `invalid_indexes` and `checkpoint_sync_stall` have no emitter |
 | Plan gates missing | Replication, logs, pooler, config and AI routes | Free orgs can use Pro features |
 
@@ -1565,10 +1576,8 @@ Found by comparing this spec with commit `5683a7c`. The Slack endpoint, Stripe b
 | Item | Location | Issue |
 |------|----------|-------|
 | `resolved` alert filter | `routes/alerts.ts` | Filters in memory after `LIMIT`, so it can return too few rows |
-| Duplicate query in connection spike rule | `collector/rules-engine.ts` | Queries snapshots twice, one result unused |
 | `is_active` is a varchar | `packages/db/src/schema/organizations.ts` | Should be boolean |
 | Three tables are never purged | `collector/retention.ts` | See §6.11 |
-| Plan regressions use the `monitoring_failure` type | `alerting/fingerprint.ts` | They cannot be configured separately |
 | Migration failures do not stop a deploy | `Jenkinsfile` | The app can start on an outdated schema |
 
 ### Environment & Configuration Notes
