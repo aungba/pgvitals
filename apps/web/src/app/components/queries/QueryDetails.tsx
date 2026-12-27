@@ -4,14 +4,15 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { captureExplainPlan, getExplainCaptures, getQueryDetail, simulateIndex, type ExplainCapture, type QueryStat } from "../../lib/api";
+import { captureExplainPlan, getExplainCaptures, getQueryDetail, type ExplainCapture, type QueryStat } from "../../lib/api";
 import { NONE, formatDay, formatMs, formatNumber, formatTime, plural } from "../../lib/format";
 import { formatSql, isSlow, tableOf } from "../../lib/queries";
 import { toPeriod, type PeriodChoice } from "../../lib/queryPeriod";
 import { analyzeSqlAdvice } from "../../lib/sqlAdvisor";
-import AiQueryModal from "../AiQueryModal";
+import AiAdvice from "../ai/AiAdvice";
 import { Button } from "../ui/Button";
 import CodeBlock from "../ui/CodeBlock";
+import IndexTest from "../ui/IndexTest";
 import { Panel } from "../ui/Panel";
 import SegmentedControl from "../ui/SegmentedControl";
 import Tag from "../ui/Tag";
@@ -70,7 +71,6 @@ export default function QueryDetails({
     mutationFn: () => captureExplainPlan(dbId, queryid, query!.queryText),
     onSuccess: ({ explain: plan }) => client.setQueryData<ExplainCapture[]>(plansKey, (old = []) => [plan, ...old]),
   });
-  const test = useMutation({ mutationFn: (index: string) => simulateIndex(dbId, index, query!.queryText) });
 
   const close = <Button onClick={onClose}>Close</Button>;
   if (!query) {
@@ -165,48 +165,28 @@ export default function QueryDetails({
           <div className={layout.actions}>
             <Button variant="primary" disabled={explain.isPending} onClick={() => explain.mutate()}>{explain.isPending ? "Running EXPLAIN…" : "Run EXPLAIN"}</Button>
             <Button aria-expanded={ddl !== null} onClick={() => setDdl(ddl === null ? (advice ?? (table ? `CREATE INDEX ON ${table} ()` : "")) : null)}>Test an index</Button>
-            <Button onClick={() => setAiOpen(true)}>Rewrite with AI</Button>
+            <Button onClick={() => setAiOpen(true)}>Get advice</Button>
           </div>
           {explain.error && <ErrorNote>EXPLAIN failed. {explain.error.message}</ErrorNote>}
 
-          {ddl !== null && (
-            <form
-              className={styles.test}
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (ddl.trim()) test.mutate(ddl.trim());
-              }}
-            >
-              <label htmlFor="index-to-test">Compares the plan with and without this index. HypoPG only pretends it exists, so nothing is created.</label>
-              <textarea id="index-to-test" rows={2} spellCheck={false} value={ddl} placeholder="CREATE INDEX ON table (column)" onChange={(e) => setDdl(e.target.value)} />
-              <Button type="submit" variant="primary" disabled={test.isPending || !ddl.trim()}>{test.isPending ? "Testing…" : "Run the test"}</Button>
-              {test.error && <ErrorNote>{test.error.message}</ErrorNote>}
-              {test.data && (
-                <p role="status">
-                  <strong>{test.data.costReductionPct > 0 ? `${test.data.costReductionPct.toFixed(1)}% cheaper` : "No better plan"}</strong>{" "}
-                  Estimated cost {formatNumber(test.data.costBefore)} → {formatNumber(test.data.costAfter)}
-                </p>
-              )}
-            </form>
-          )}
+          {ddl !== null && <IndexTest key={ddl} dbId={dbId} queryText={query.queryText} start={ddl} />}
 
           {plans.error && <ErrorNote onRetry={() => plans.refetch()}>Couldn&apos;t load its earlier plans. {plans.error.message}</ErrorNote>}
           {!!plans.data?.length && (
             <section>
-              <h3>{plural(plans.data.length, "EXPLAIN plan")}</h3>
+              <h3>{plural(plans.data.length, "EXPLAIN plan")} <Link href={`/databases/${dbId}/plans?query=${queryid}`}>As a tree</Link></h3>
+              {explain.data?.explain.exampleValues && <p>PG Vitals made up values for some parameters of the new plan. For your own values, open it as a tree.</p>}
               {plans.data.map((p, i) => <Plan key={p.id} plan={p} open={i === 0 && explain.isSuccess} />)}
             </section>
           )}
         </div>
       </Panel>
-      <AiQueryModal
-        isOpen={aiOpen}
-        onClose={() => setAiOpen(false)}
+      <AiAdvice
         dbId={dbId}
-        queryText={query.queryText}
-        planJson={plans.data?.[0]?.planJson ?? undefined}
-        meanLatencyMs={query.meanTimeMs}
-        calls={query.calls}
+        open={aiOpen}
+        onClose={() => setAiOpen(false)}
+        query={{ queryText: query.queryText, planJson: plans.data?.[0]?.planJson ?? undefined, meanLatencyMs: query.meanTimeMs, calls: query.calls }}
+        onTest={setDdl}
       />
     </div>
   );

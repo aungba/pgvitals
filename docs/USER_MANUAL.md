@@ -118,30 +118,24 @@ INCLUDE (status, total_amount);
 
 Located at: `/databases/[id]/indexes`
 
-### 4.1 Default Table View & Search
-- Displays all index recommendations in a high-density **Table View** (toggleable to **Cards**).
-- Search by table name, column name, or index name.
-- Filter chips: `All`, `Unused Indexes`, `Missing Indexes`, `Invalid Indexes`, `Redundant Indexes`, `Bloated Indexes`.
+### 4.1 The table
+- All advice is in one table, with the size of the index, the reason and the SQL. The largest gain is first.
+- Search by table or index, or filter by kind and impact. **Check now** looks again at once; otherwise it happens every 5 minutes.
+- Advice disappears when you have followed it. Dismissed advice stays dismissed until you bring it back.
 
-### 4.2 Safe Zero-Downtime DDL
-- Every recommendation defaults to **`CREATE INDEX CONCURRENTLY`**, **`DROP INDEX CONCURRENTLY`**, and **`REINDEX INDEX CONCURRENTLY`** to prevent exclusive table locks during production hours.
+### 4.2 The five kinds
+| Kind | Meaning |
+|---|---|
+| Missing | A large table is often read in full, and a recorded query shows which index would help |
+| Unused | Nothing read the index since the statistics were reset. If you have replicas, check them too: their reads aren't counted here |
+| Redundant | Another index does everything this one does |
+| Invalid | A `CREATE INDEX CONCURRENTLY` failed and left it behind |
+| Bloated | Over 30% and over 10 MB of it is probably empty |
 
-### 4.3 HypoPG Hypothetical Simulation
-- Test whether a recommended index will actually improve your query without creating physical indexes on disk.
-- Enter a test query and click **"Test in HypoPG"** to simulate planner cost before and after.
-- You can test `CREATE INDEX CONCURRENTLY` statements directly — PG Vitals automatically normalizes the DDL for HypoPG in-memory simulation, while keeping `CONCURRENTLY` intact for production copying.
+All SQL uses `CONCURRENTLY`, so writes go on while it runs.
 
-### 4.4 Invalid Index Cleanup (`indisvalid = false`)
-- Scans `pg_index` for indexes left invalid or unready due to interrupted `CREATE INDEX CONCURRENTLY` commands.
-- Provides one-click `DROP INDEX CONCURRENTLY IF EXISTS` to clean up corrupted catalog definitions and stop wasted write overhead.
-
-### 4.5 Redundant / Prefix-Overlapping Index Detection
-- Evaluates column arrays (`indkey`) across all btree indexes per relation.
-- Flags non-unique indexes whose columns form a strict leading prefix of another multi-column index, eliminating duplicate index maintenance costs.
-
-### 4.6 B-Tree Index Bloat Estimator & REINDEX Advisor
-- Computes physical page count vs. theoretical live tuple packing density across B-Tree indexes.
-- Recommends `REINDEX INDEX CONCURRENTLY` for indexes exceeding 30% page bloat and wasting $> 10\text{ MB}$ of storage.
+### 4.3 Test an index first
+With the `hypopg` extension, a missing index can be tested without creating it. The test uses the query that needs the index, and shows its estimated cost before and after.
 
 ---
 
@@ -149,22 +143,25 @@ Located at: `/databases/[id]/indexes`
 
 Located at: `/databases/[id]/plans`
 
-### 5.1 Multi-Factor Regression Engine
-PG Vitals tracks `EXPLAIN` plan changes across historical snapshots and alerts on:
-- **Cost Surges**: Estimated planner cost increases by $\ge 30\%$ (Warning) or $\ge 100\%$ (Critical).
-- **Dropped Indexes**: An `Index Scan` / `Index Only Scan` degrades into a full table `Seq Scan`.
-- **Join Degradation**: A `Hash Join` degrades into an unindexed `Nested Loop`.
-- **Stale Statistics**: Recommends instant remediation (e.g. `ANALYZE <table_name>;`).
+### 5.1 When a plan gets worse
+PG Vitals saves the plans of your busiest queries every 5 minutes and compares them. It alerts when:
+- the estimated cost rises by 30% (warning) or 100% (critical),
+- a table that was read through an index is now read in full,
+- a hash or merge join becomes a nested loop over many rows.
 
-### 5.2 Side-by-Side Diff View (`PlanDiffVisualizer`)
-- Compares **Baseline Plan** against the **Regressed Plan** in two side-by-side columns.
-- Highlights changed access paths in green (optimal index scans) and red (unindexed sequential scans).
-- Shows exact cost deltas ($\Delta\%$) and row estimation differences.
+The page then compares the plan with the last good one, says what changed, and gives the SQL that helps, often `ANALYZE` for one table.
 
-### 5.3 Execution Map Tree & On-Demand Capture
-- **🗺️ Tree View**: SVG visual tree with zoom/pan and node inspection.
-- **📋 List View**: Indented tabular execution node hierarchy.
-- **⚡ Capture Plan Now**: Click to execute an immediate live `EXPLAIN` and refresh plan snapshots.
+### 5.2 Reading a plan
+- **What changed** compares two saved plans: how each table is read, the index, rows and cost.
+- **Tree** and **List** show each step with its own cost, without the steps below it.
+- **JSON** is the plan as PostgreSQL gives it.
+
+### 5.3 More plans
+- **Save a plan now** runs `EXPLAIN`, never the query itself. For a query with `$1`, type real values for a realistic plan. Without them, PG Vitals makes values up and says so.
+- **Paste a plan** shows the output of `EXPLAIN (FORMAT JSON)`. It isn't sent anywhere.
+
+### 5.4 Advice for a query
+**Get advice** on the Queries and Plans pages explains a query and suggests changes. If an AI is set up on your server, the page names it, and sends the SQL and plan only when you press the button. The built-in rules work without it.
 
 ---
 
@@ -350,10 +347,10 @@ Summary of automated protections operating across polling cycles:
 
 ## 15. Root Cause Hints & Incident Audit Logs
 
-Located at: `/databases/[id]/hints` (with live preview widget on `/databases/[id]`)
+Located at: `/databases/[id]/hints`. Problems that are open now are on `/databases/[id]`.
 
 ### 15.1 Automated Root Cause Detection Rules
-PG Vitals continuously evaluates 7 heuristic diagnostic rules during every collection cycle:
+PG Vitals continuously evaluates 8 heuristic diagnostic rules during every collection cycle:
 - **Idle in Transaction (`idle_in_transaction_long`)**: Surfaces sessions holding idle transactions $> 300\text{s}$.
 - **Connection Hog (`connection_hog`)**: Detects a single client application consuming $> 70\%$ of available connections.
 - **Blocking Lock Chain (`blocking_chain_long`)**: Pinpoints active transactions waiting on locks $> 30\text{s}$ with blocker PID and query.
@@ -361,20 +358,20 @@ PG Vitals continuously evaluates 7 heuristic diagnostic rules during every colle
 - **Connection Spike (`connection_spike`)**: Alerts on sudden surges ($> 50\%$ spike from prior snapshot).
 - **Lock Contention Storm (`micro_query_lock_storm`)**: Identifies high-frequency concurrency storms on hot table rows.
 - **Lock Queue Storm (`lock_queue_storm`)**: Alerts on cascading lock queues ($\ge 2$ sessions queued behind a root blocker).
+- **CPU Pressure (`cpu_pressure`)**: More queries run than the server has CPU cores, over 6 checks. Enter the cores on the Alerts page to turn it on.
 
-### 15.2 Dashboard Widget & Live Incident Feed
-- Displays the most recent active hints next to the Connection Utilization gauge.
-- Includes a direct link `View Full Logs & History →` to jump straight to historical logs.
+### 15.2 The Hints page
+- Choose a period, a severity, or search for a service, SQL or session.
+- Each problem is one row with when it was first and last seen, however many checks noticed it.
+- A row opens the cause, the measurements, the SQL that helps, and a link to that moment on Now.
+- **Save as CSV** and **JSON** save what you see, for a report.
 
-### 15.3 Historical Audit Log & Inspector
-- **Timeframe Selector**: Filter incident history across `1h`, `24h`, `7d`, `30d`, or `All Time`.
-- **Multi-Filter & Search**: Filter by Severity (`Critical` / `Warning`), Rule Type, or search by PID, application name, or SQL snippet.
-- **Incident Inspector Drawer**: Click any incident row to inspect:
-  - Full anomaly description and exact timestamp.
-  - Culprit SQL query formatted with a 1-click **📋 Copy SQL** button.
-  - Diagnostic session metadata (PID, application name, duration, waiting session count).
-  - Specific remediation guidance and recommended PostgreSQL parameter tuning.
-- **Exporting Incident Logs**: Export filtered incident records to **CSV** or **JSON** for post-mortem reporting.
+### 15.3 Settings that suit your server
+Located at: `/databases/[id]/config`
+
+- The page shows your current settings. PostgreSQL can't say how much memory its server has, so advice starts after you enter it.
+- Your own server gets `ALTER SYSTEM` or `postgresql.conf`. For RDS, Azure and DigitalOcean it lists the values for their settings page.
+- Changes that can do harm are off until you tick them, with the risk explained.
 
 ---
 

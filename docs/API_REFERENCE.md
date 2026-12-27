@@ -55,9 +55,12 @@ PG Vitals exposes a fully documented REST and Server-Sent Events (SSE) API built
 | :--- | :--- | :--- |
 | `GET` | `/api/databases/:id/queries` | Retrieve top queries from `pg_stat_statements` with delta computations |
 | `GET` | `/api/databases/:id/queries/percentiles` | Directional P50, P95, P99 tail latency and variance ratio analysis |
-| `GET` | `/api/databases/:id/plans` | Retrieve historical `EXPLAIN` query plans and cost regressions |
-| `POST` | `/api/databases/:id/plans/capture` | Trigger an on-demand live `EXPLAIN` plan capture for a query |
-| `GET` | `/api/databases/:id/plans/diff` | Compare baseline vs. regressed execution plan trees |
+| `GET` | `/api/databases/:id/queries/plan-tracked` | Queries that have saved plans |
+| `GET` | `/api/databases/:id/queries/:queryid/plans` | Saved plans of a query, and where the plan got worse |
+| `POST` | `/api/databases/:id/queries/:queryid/explain` | Run `EXPLAIN` and save the plan. Values for `$1` go in `parameters` |
+| `GET` | `/api/databases/:id/queries/ai-provider` | Who would receive a query for advice: `gemini`, `openai` or `null` |
+| `POST` | `/api/databases/:id/queries/ai-optimize` | Advice for one query. With `rulesOnly: true` nothing leaves the server |
+| `GET` | `/api/databases/:id/guc-advice` | Current settings, and advice with `totalRamGb`, `cpuCores`, `diskType` and `workloadType` |
 
 ---
 
@@ -65,9 +68,10 @@ PG Vitals exposes a fully documented REST and Server-Sent Events (SSE) API built
 
 | Method | Route | Description |
 | :--- | :--- | :--- |
-| `GET` | `/api/databases/:id/indexes` | List index recommendations (unused, missing, invalid, redundant, bloated) |
+| `GET` | `/api/databases/:id/index-recommendations` | Index advice (unused, missing, invalid, redundant, bloat), also what was dismissed |
+| `POST` | `/api/databases/:id/index-recommendations/analyze` | Check the indexes now |
+| `POST` | `/api/databases/:id/index-recommendations/:recId/dismiss` | Dismiss advice; `/restore` brings it back |
 | `POST` | `/api/databases/:id/indexes/simulate` | Execute hypothetical index simulation using HypoPG |
-| `GET` | `/api/databases/:id/indexes/bloat` | Calculate B-Tree index page bloat and estimated recoverable storage |
 
 ---
 
@@ -88,8 +92,7 @@ PG Vitals exposes a fully documented REST and Server-Sent Events (SSE) API built
 
 | Method | Route | Description |
 | :--- | :--- | :--- |
-| `GET` | `/api/databases/:id/hints` | Retrieve active diagnostic hints (connection hogs, blocking chains, idle transactions) |
-| `GET` | `/api/databases/:id/hints/history` | Retrieve historical diagnostic incidents with timeframe filtering |
+| `GET` | `/api/databases/:id/hints` | What the checks noticed from `from` to `to` (both required), one row per problem |
 | `GET` | `/api/databases/:id/alerts` | List alerts (`status=active\|resolved`, `from`, `to`, `limit`, `offset`). Answers `{ alerts, total }` |
 | `GET` | `/api/databases/:id/alerts/:alertId` | One alert |
 | `GET` | `/api/databases/:id/alert-rules` | Alert rules and channels. Saved secrets are only named, never sent |

@@ -1,0 +1,445 @@
+.page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: var(--c-gap);
+}
+
+/* The queries, scrolling on their own */
+.queries {
+  max-height: 230px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+@media (min-width: 1100px) {
+  .page {
+    grid-template-columns: 300px minmax(0, 1fr);
+  }
+
+  .page > section:first-child {
+    position: sticky;
+    top: 12px;
+  }
+
+  .queries {
+    max-height: calc(100vh - 90px);
+  }
+}
+
+.queries button {
+  display: grid;
+  gap: 1px;
+  width: 100%;
+  padding: 6px 12px;
+  border-top: 1px solid var(--c-line-soft);
+  color: var(--c-text);
+  text-align: left;
+}
+
+.queries button:hover {
+  background: var(--c-hover);
+}
+
+.queries button[aria-current] {
+  background: var(--c-selected);
+}
+
+.queries button:focus-visible {
+  outline: 2px solid var(--c-focus);
+  outline-offset: -2px;
+}
+
+.queries code {
+  overflow: hidden;
+  font-family: var(--font-code);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.queries span {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--c-muted);
+  font-size: 12px;
+}
+
+.queries b {
+  flex: none;
+  color: var(--c-link);
+  font-weight: 600;
+}
+
+/* Values for $1, or a pasted plan */
+.form {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: 8px 10px 10px;
+  background: var(--c-tile-blue);
+  border-radius: 9px;
+}
+
+.form[data-plain] {
+  padding: 0;
+  background: none;
+}
+
+.form > * {
+  width: 100%;
+}
+
+.form > button {
+  width: auto;
+}
+
+.form label {
+  display: grid;
+  gap: 3px;
+  color: var(--c-muted);
+}
+
+.values {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(180px, 100%), 1fr));
+  gap: 6px 10px;
+}
+
+.values label {
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 6px;
+}
+
+.values code {
+  font-family: var(--font-code);
+}
+
+.form input,
+.form textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 5px 8px;
+  background: var(--c-panel);
+  border: 1px solid var(--c-control);
+  border-radius: var(--c-radius-small);
+  color: var(--c-text);
+  font-family: var(--font-code);
+  font-size: 12px;
+}
+
+.form textarea {
+  resize: vertical;
+}
+
+.form input:focus-visible,
+.form textarea:focus-visible,
+.choice select:focus-visible {
+  outline: 2px solid var(--c-focus);
+}
+
+/* Which plan is shown */
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-bottom: 8px;
+}
+
+.choice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--c-muted);
+  font-size: 12px;
+}
+
+.choice span {
+  white-space: nowrap;
+}
+
+.choice select {
+  height: 30px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0 9px;
+  background: var(--c-panel);
+  border: 1px solid var(--c-control);
+  border-radius: var(--c-radius-small);
+  color: var(--c-text);
+  font-size: 13px;
+}
+
+.json pre {
+  max-height: 60vh;
+  overflow: auto;
+}
+
+/* The tree */
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--c-muted);
+  font-size: 12px;
+}
+
+.tools span {
+  margin-left: 4px;
+}
+
+.area {
+  max-height: 65vh;
+  overflow: auto;
+  background: var(--c-hover);
+  border: 1px solid var(--c-line-soft);
+  border-radius: 9px;
+  cursor: grab;
+}
+
+.area:active {
+  cursor: grabbing;
+}
+
+.area:focus-visible {
+  outline: 2px solid var(--c-focus);
+}
+
+.tree {
+  width: max-content;
+  min-width: 100%;
+  padding: 14px;
+}
+
+.tree ul {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  list-style: none;
+}
+
+/* A line down from the parent, one across its children, and one down to each */
+.tree li {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0 7px;
+}
+
+.tree li ul {
+  padding-top: 26px;
+}
+
+.tree li ul::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 50%;
+  height: 13px;
+  border-left: 1.5px solid var(--c-control);
+}
+
+.tree li li::before,
+.tree li li::after {
+  content: "";
+  position: absolute;
+  top: -13px;
+  height: 13px;
+}
+
+.tree li li::before {
+  left: 50%;
+  border-left: 1.5px solid var(--c-control);
+}
+
+.tree li li::after {
+  left: 0;
+  right: 0;
+  border-top: 1.5px solid var(--c-control);
+}
+
+.tree li li:first-child::after {
+  left: 50%;
+}
+
+.tree li li:last-child::after {
+  right: 50%;
+}
+
+.tree li li:only-child::after {
+  display: none;
+}
+
+.node {
+  position: relative;
+  width: 200px;
+  background: var(--c-panel);
+  border: 1px solid var(--c-line);
+  border-radius: 9px;
+}
+
+.node[data-hot] {
+  background: var(--c-tile-coral);
+}
+
+.node[data-open] {
+  outline: 2px solid var(--c-link);
+}
+
+.node > button:first-child {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: 7px 10px 8px;
+  border-radius: 9px;
+  color: var(--c-text);
+  font-size: 12px;
+  text-align: left;
+}
+
+.node > button:focus-visible {
+  outline: 2px solid var(--c-focus);
+}
+
+.node strong {
+  font-size: 13px;
+}
+
+.node code {
+  overflow: hidden;
+  font-family: var(--font-code);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.node button > span:last-child {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  color: var(--c-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.node b {
+  color: var(--c-text);
+}
+
+.fold {
+  position: absolute;
+  bottom: -14px;
+  left: 50%;
+  z-index: 1;
+  min-width: 20px;
+  height: 16px;
+  padding: 0 5px;
+  transform: translateX(-50%);
+  background: var(--c-panel);
+  border: 1px solid var(--c-control);
+  border-radius: 9px;
+  color: var(--c-text);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.bar {
+  display: block;
+  height: 5px;
+  margin: 3px 0;
+  overflow: hidden;
+  background: var(--c-track);
+  border-radius: 3px;
+}
+
+.bar i {
+  display: block;
+  height: 100%;
+  background: var(--c-series-1);
+}
+
+.bar[data-hot] i,
+.node[data-hot] .bar i {
+  background: var(--c-warning);
+}
+
+.step {
+  display: grid;
+  gap: 8px;
+  padding: 8px 10px 10px;
+  background: var(--c-tile-blue);
+  border-radius: 9px;
+}
+
+.conditions {
+  display: grid;
+  gap: 3px;
+  font-size: 12px;
+}
+
+.conditions dt {
+  display: inline;
+  margin-right: 6px;
+  color: var(--c-muted);
+}
+
+.conditions dd {
+  display: inline;
+  font-family: var(--font-code);
+  overflow-wrap: anywhere;
+}
+
+/* The list */
+.share {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.share .bar {
+  flex: none;
+  width: 44px;
+}
+
+.subject {
+  display: block;
+  font-family: var(--font-code);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+/* Two plans */
+.verdict strong {
+  color: var(--c-text);
+  font-size: 17px;
+}
+
+.verdict strong[data-worse] {
+  color: var(--c-warning-text);
+}
+
+.sides {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(400px, 100%), 1fr));
+  align-items: start;
+  gap: 10px 16px;
+}
+
+.sides > section {
+  min-width: 0;
+}
+
+@media (pointer: coarse) {
+  .form input,
+  .choice select {
+    height: 42px;
+  }
+}

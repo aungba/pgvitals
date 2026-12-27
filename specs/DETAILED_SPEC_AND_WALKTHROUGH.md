@@ -216,15 +216,16 @@ pgvitals/
 │       │   │   ├── problems.ts       # Puts problems into words: what, where, why, fix
 │       │   │   ├── sessions.ts       # Session states, blocking trees, groups
 │       │   │   ├── queries.ts        # Filters, order and texts of the Queries page
+│       │   │   ├── plans.ts, hints.ts, indexAdvice.ts, config.ts  # Rules and texts of these pages
 │       │   │   ├── fleet.ts, connectionHistory.ts, timeMarks.ts, format.ts
-│       │   │   └── useChartColors.ts # Theme-aware chart color hook
 │       │   ├── components/
 │       │   │   ├── shell/               # Sidebar, database switcher, account menu
 │       │   │   ├── ui/                  # Shared components of the redesign
 │       │   │   ├── Fleet.tsx            # All databases
 │       │   │   ├── now/                 # The state of one database at a moment
 │       │   │   ├── queries/             # The Queries page
-│       │   │   ├── AlertHistory.tsx     # Alert history timeline
+│       │   │   ├── alerts/, events/, schema/, health/, pooler/        # One folder per page
+│       │   │   ├── plans/, hints/, indexes/, config/, ai/
 │       │   │   ├── ThemeToggle.tsx      # Theme switch of the public pages
 │       │   │   └── ...                  # Full list in §7.3
 │       │   └── databases/
@@ -464,7 +465,7 @@ erDiagram
 
 ### 5.5 Migrations
 
-21 SQL files in `drizzle/`, 20 of them in the Drizzle journal:
+22 SQL files in `drizzle/`, 21 of them in the Drizzle journal:
 
 | Migration | Content |
 |-----------|---------|
@@ -491,6 +492,7 @@ erDiagram
 | `0018_server_connections_cpu_pressure.sql` | Server-wide connection and on-CPU counts, CPU cores, `cpu_pressure` and `plan_regression` alert types |
 | `0019_query_periods.sql` | Per-check query columns. `calls` becomes `bigint`, which rewrites `query_stats` and locks it meanwhile (about 1 s for 860,000 rows in a test) |
 | `0020_pooler_and_checks.sql` | Pool user and longest wait in `pooler_snapshots`, `check_status` in `monitored_databases` |
+| `0021_hint_indexes.sql` | Two indexes on `root_cause_hints`: by database and time, and by snapshot |
 
 The `migrate.ts` script runs Drizzle migrations **then** creates six TimescaleDB hypertables idempotently via raw SQL. The other five are created inside migrations `0008`, `0009` and `0011`.
 
@@ -535,7 +537,7 @@ Graceful shutdown (`SIGINT`/`SIGTERM`): stops scheduler → closes Fastify → e
 | `stripeWebhookSecret` | `STRIPE_WEBHOOK_SECRET` | empty | ❌ |
 | `stripeProPriceId` / `stripeTeamPriceId` | `STRIPE_PRO_PRICE_ID` / `STRIPE_TEAM_PRICE_ID` | empty | ❌ |
 
-Read directly from the environment, not through `config.ts`: `GEMINI_API_KEY`, `OPENAI_API_KEY`, `DISK_LIMIT_BYTES` (growth forecast, default 100 GB) and `LOG_LEVEL`. The web app also reads `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_STRIPE_PRO_PRICE_ID` and `NEXT_PUBLIC_STRIPE_TEAM_PRICE_ID`.
+Read directly from the environment, not through `config.ts`: `GEMINI_API_KEY`, `GEMINI_MODEL` (default `gemini-3.6-flash`), `OPENAI_API_KEY`, `OPENAI_MODEL` (default `gpt-6-luna`), `DISK_LIMIT_BYTES` (growth forecast, default 100 GB) and `LOG_LEVEL`. The web app also reads `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_STRIPE_PRO_PRICE_ID` and `NEXT_PUBLIC_STRIPE_TEAM_PRICE_ID`.
 
 ### 6.3 Scheduler (BullMQ)
 
@@ -770,7 +772,7 @@ Used by the Queries page, the regression suggestion (last 24 hours against the s
 - Triggered on-demand via API (not automatic)
 - Uses `EXPLAIN (FORMAT JSON, COSTS)` through `lib/explain-executor.ts`; the app never adds `ANALYZE`
 - Rejects utility statements and truncated query text with a clear error
-- Handles `$N` parameters with user-supplied bindings, then context-aware substitution. The planned `PREPARE` + `GENERIC_PLAN` step never succeeds (§13)
+- Handles `$N` parameters with the values the user typed, then with example values that fit the column. The answer has `exampleValues: true` when any value was made up, because the plan can then differ from that of a real call. Text in quotes, such as `'costs $2'`, isn't a parameter
 - Saves to `explain_captures` and `query_plan_snapshots`
 - Parses plan tree recursively, detecting 4 warning types:
 
@@ -815,26 +817,17 @@ Analyzes historical query statistics to generate actionable, statement-aware arc
 
 **File:** `src/collector/index-advisor.ts`
 
-Five detection modes:
+Advice of five types. An index is judged by its full definition: method, keys with operator class, collation and order, included columns, condition and uniqueness.
 
-**Unused Indexes:**
-- Queries `pg_stat_user_indexes` for indexes with 0 scans
-- Excludes primary keys, unique constraints, TimescaleDB internals
-- Generates `DROP INDEX` DDL suggestions
-- Impact rating based on index size (>50MB = high)
+| Type | Reported when | Not reported |
+|------|---------------|--------------|
+| `missing` | A table of over 1,000 rows was read in full at least 50 times, and either more often than through an index or for 10 million rows in total. The SQL comes from a recorded query that needs it | An index that exists already |
+| `unused` | No scans since the statistics were reset | Indexes of constraints, unique, invalid and partition indexes. The advice says since when, and warns if the server has replicas, because their use isn't counted here |
+| `redundant` | A duplicate, or the leading part of another index with the same method, condition and options | `(a, c)` beside `(a, b, c)`, a unique index, or one with another condition |
+| `invalid` | Left by a failed `CONCURRENTLY` build | An index that is being built |
+| `bloat` | Over 30% and over 10 MB of a B-tree is estimated to be empty | |
 
-**Missing Indexes:**
-- Queries `pg_stat_user_tables` for tables with high seq_scan and >1000 rows
-- Generates template `CREATE INDEX CONCURRENTLY` suggestions
-- Impact rating based on sequential scan count
-
-**Invalid Indexes:** `indisvalid` or `indisready` is false, left by failed `CONCURRENTLY` builds.
-
-**Redundant Indexes:** non-unique indexes whose columns are contained in a longer index with the same leading column.
-
-**Bloated Indexes:** estimates B-tree page bloat and suggests `REINDEX INDEX CONCURRENTLY`.
-
-All modes clear previous un-dismissed recommendations before regenerating.
+Each analysis updates rows in place, so ids and dismissals stay. Advice that no longer applies is removed. When the database can't be read, the last advice stays and the page says why. All SQL uses `CONCURRENTLY` and full names.
 
 ### 6.10a HypoPG Index Simulator
 
@@ -852,9 +845,6 @@ Allows users to simulate hypothetical indexes using the HypoPG extension (opt-in
 8. Returns: `costBefore`, `costAfter`, `costReductionPct`, `planBefore`, `planAfter`
 9. Propagates underlying database error diagnostics on simulation failures
 10. All operations use a single connection (HypoPG indexes are session-scoped)
-
-> [!WARNING]
-> `parsePlan()` reads the wrong level of the EXPLAIN JSON, so costs come back as 0 and plan nodes as "Unknown" (§13).
 
 Exposed via `POST /api/databases/:id/indexes/simulate` with `{ indexDdl, testQuery }` body.
 
@@ -923,9 +913,9 @@ Detects structural execution plan changes, cost spikes, and degraded access path
    - **Structural Shifts**: Hashes tree node paths (DFS order) to detect altered plan shapes.
 3. **Actionable Remediation**: Generates plain-English root causes and one-click copyable SQL fix commands (e.g. `ANALYZE <table_name>;` to refresh stale planner statistics).
 4. **Plan Flag Detection**: Captures `seq_scan_large_table` (>10,000 rows), `unindexed_filter`, and `nested_loop_high_rows`.
-5. **Interactive Diffing (`PlanDiffVisualizer.tsx`)**: Side-by-side visual comparison between baseline and regressed execution plans with delta metrics ($\Delta$ cost %, $\Delta$ rows).
+5. **Comparing**: The Plans page compares any two saved plans and names what changed (§7.8).
 6. **Alert Lifetime**: Warning and critical regressions raise an alert. It is compared with the plan from before the regression and stays open until the plan recovers, the query stops running, or 24 hours pass and the new plan is accepted as normal.
-7. **On-Demand Capture**: Immediate `⚡ Capture Plan Now` action to execute live `EXPLAIN` and refresh snapshot history.
+7. **On demand**: "Save a plan now" on the Plans page runs `EXPLAIN` and adds the plan to the history.
 
 ### 6.15 PgBouncer Collector
 
@@ -968,20 +958,20 @@ Detects DDL changes (CREATE/DROP table/column/index) via periodic schema diffing
 
 **Files:** `src/collector/guc-advisor.ts`, `src/routes/guc-advisor.ts`
 
-- Compares live `pg_settings` with PGTune-style targets for 19 settings
-- Inputs: RAM, CPU cores, disk type (`ssd`/`hdd`/`san`), workload (`web`/`oltp`/`dw`/`mixed`/`desktop`), max connections
-- Defaults to 8 GB RAM, 4 cores and SSD; hardware is not detected
-- Returns a status per setting, whether it needs a restart, an `ALTER SYSTEM` script and a `postgresql.conf` snippet. It never applies changes
-- If `pg_settings` cannot be read, it still returns advice based on defaults
+- Reads 19 settings from `pg_settings` and compares them as sizes and times, so `524288` pages and `4GB` are equal
+- Gives no advice until it gets the server's memory, CPU cores, disk, use and connections. `max_connections` and saved CPU cores are filled in
+- Detects who runs the server (own, RDS, Azure, DigitalOcean, another provider) from its address, settings and roles. The page turns that into `ALTER SYSTEM` and `postgresql.conf`, or a list of values in the unit that a managed database asks for
+- Changes that can do harm have a `risk` and are left out until they are chosen
+- If the settings can't be read, it answers 502 with the reason and gives no advice. It never applies changes
 
 ### 6.19 AI Query Optimizer
 
 **File:** `src/collector/ai-query-optimizer.ts`
 
-- Tries Gemini (`gemini-2.0-flash`) if `GEMINI_API_KEY` is set, then OpenAI (`gpt-4o-mini`) if `OPENAI_API_KEY` is set, then offline heuristics
-- Returns a summary, bottlenecks, rewritten SQL, index DDL, an estimated speedup and the `provider` used
-- Provider errors fall through silently to the next option
-- With a key set, query text and plan JSON leave the deployment
+- Asks Gemini if `GEMINI_API_KEY` is set, else OpenAI if `OPENAI_API_KEY` is set. Without a key, or with `rulesOnly`, built-in rules answer and nothing leaves the server
+- The provider receives the query text and the plan. The page says so, and sends nothing until the button is pressed
+- Returns a summary, problems, another way to write the query, index SQL and the `provider`
+- A provider that fails or gives an unusable answer results in 502 with the reason. No other provider is asked
 
 ### 6.20 Authentication, Roles & Plan Limits
 
@@ -1065,14 +1055,14 @@ Replication and log insights are meant to be Pro+, but their routes do not enfor
 | `/` | `page.tsx`, `components/Fleet.tsx` | All databases in one table, those with problems first: status, connections, last 24 hours, cache hit, replica lag and size. Below it, every open problem. A database that stopped sending data says "No data for 12 min". One request loads everything, every 10 seconds |
 | `/databases/new` | `databases/new/page.tsx` | Form to register a new database (name, connection string, environment) |
 | `/databases/[id]` | `databases/[id]/page.tsx`, `components/now/` | Now: the state of one database, live or at a moment chosen on the time bar. See §7.7 |
-| `/databases/[id]/hints` | `databases/[id]/hints/page.tsx` | Root Cause Hints & Incident Logs — chronological log of heuristic rules engine detections, lock contention storms, KPI metrics, search, time range filtering, deep diagnostic inspector drawer with culprit SQL copy, and CSV/JSON export |
+| `/databases/[id]/hints` | `databases/[id]/hints/page.tsx`, `components/hints/` | What the checks noticed in a period: one row per problem with when it was first and last seen, search, a severity filter, details with the SQL that helps, and CSV and JSON files. The open one (`?hint=`) is kept in the address |
 | `/databases/[id]/alerts` | `databases/[id]/alerts/page.tsx`, `components/alerts/` | Alert history of a period, open ones first, with details beside it; all rules in one table with one "Save changes"; one set of channels for the database. The filters and the open alert (`?alert=`) are kept in the address |
 | `/databases/[id]/queries` | `databases/[id]/queries/page.tsx`, `components/queries/` | Queries of a period (1h to 30d, custom, or since reset), compared with another one: "What got slower", suggestions, a table with search, filters and sorting, and the details of a query beside it. The period and the open query (`?query=`) are kept in the address. See §7.5 |
-| `/databases/[id]/indexes` | `databases/[id]/indexes/page.tsx` | Index advisor — default table view (toggleable to cards), reclaimable disk space & seq scan summary, search, sort, filter chips, CONCURRENTLY safe DDL, expandable indexdef, HypoPG simulation |
+| `/databases/[id]/indexes` | `databases/[id]/indexes/page.tsx`, `components/indexes/` | Index advice in one table with size, reason and SQL; search (`?search=`), kind and impact filters, dismissed advice, "Check now", and a HypoPG test for missing indexes |
 | `/databases/[id]/health` | `databases/[id]/health/page.tsx`, `components/health/` | What needs attention, most serious first; 10 numbers of the last 24 hours; and the tabs Vacuum, Storage and Replication (`?tab=`), with the open table (`?table=`) or slot (`?slot=`) in the address. The rules are in `lib/health.ts`. A failed part is named, never counted as good |
 | `/databases/[id]/logs` | `databases/[id]/logs/page.tsx`, `components/events/` | Server events: deadlocks, rollbacks, conflicts and temp files of a period, a chart, and a list of events with causes and advice |
-| `/databases/[id]/config` | `databases/[id]/config/page.tsx` | GUC advisor — hardware profile form, per-setting status, copyable `ALTER SYSTEM` and `postgresql.conf` output |
-| `/databases/[id]/plans` | `databases/[id]/plans/page.tsx` | Plan regression timeline — multi-factor regression scoring, side-by-side diffing (`PlanDiffVisualizer`), SVG map tree (`PlanTreeVisualizer`), flat list (`PlanListView`), cost evolution chart, on-demand capture |
+| `/databases/[id]/config` | `databases/[id]/config/page.tsx`, `components/config/` | The current settings; after the server is described, advice for each and the changes in the form its host needs. The description is remembered in the browser |
+| `/databases/[id]/plans` | `databases/[id]/plans/page.tsx`, `components/plans/` | Saved plans of each query: what got worse, a tree, a list, JSON, and a comparison. See §7.8 |
 | `/databases/[id]/pooler` | `databases/[id]/pooler/page.tsx`, `components/pooler/` | PgBouncer: setup form (owners and admins), clients waiting and served, the last 24 hours, and all pools with their user |
 | `/databases/[id]/schema` | `databases/[id]/schema/page.tsx`, `components/schema/` | Schema changes of a period by day, with search, a type filter, and the form before and after |
 | `/onboarding` | `onboarding/page.tsx` | 7-step onboarding wizard (connection validation, capability detection, setup SQL, Slack config) |
@@ -1097,9 +1087,9 @@ Replication and log insights are meant to be Pro+, but their routes do not enfor
 | `Fleet` | All databases and what needs attention |
 | `now/Now` | The page of one database. `Problems`, `Sessions`, `DatabaseMenu` and `stats` are its parts |
 | `queries/Queries` | The Queries page. `QueryBar`, `QueryTable`, `QueryDetails` and `Suggestions` are its parts |
-| `PlanDiffVisualizer` | Dual-column side-by-side execution plan diff view with node difference highlights and delta metrics |
-| `PlanTreeVisualizer` | SVG hierarchical execution plan tree map with interactive pan/zoom and collapsible nodes |
-| `PlanListView` | Indented flat tabular breakdown of EXPLAIN execution nodes |
+| `plans/Plans` | The Plans page. `QueryPlans`, `PlanViews`, `PlanTree`, `PlanSteps`, `PlanCompare` and `PastedPlan` are its parts |
+| `hints/Hints`, `indexes/Indexes`, `config/Config` | These pages, each with its details or form beside it |
+| `ai/AiAdvice` | Advice for one query, opened from Queries and Plans |
 | `alerts/Alerts` | The Alerts page. `AlertHistory`, `AlertDetails`, `Rules` and `Channels` are its parts |
 | `events/ServerEvents` | The Server events page, with `EventDetails` |
 | `schema/SchemaChanges` | The Schema page |
@@ -1108,7 +1098,6 @@ Replication and log insights are meant to be Pro+, but their routes do not enfor
 | `QueryProvider` | Global `@tanstack/react-query` context provider |
 | `AppShell` | Chooses the dashboard shell or the public layout |
 | `AuthTokenProvider` | Makes the Clerk token available to the API client |
-| `AiQueryModal` | AI Query Optimizer results (Queries and Plans pages) |
 | `LandingPage`, `PublicNav`, `PublicFooter` | Public site |
 | `CodeCard`, `Logo` | Code block with copy button; brand mark |
 
@@ -1136,7 +1125,7 @@ The menu of a database is defined once, in `lib/navigation.ts`:
 - **What got slower:** up to three queries that got slower and added the most database time, with the time before and after. Queries under 1% of the database time are left out.
 - **Suggestions:** two at first, then "Show more". Each can show its SQL and index, test the index, or be dismissed.
 - **Table:** the server picks the 50 queries that are highest for the chosen order; the page shows 20 until "Show all". Sorting by a value without a column, such as disk spill, adds that column.
-- **Details:** SQL, numbers, time and calls over the period, a suggested index, EXPLAIN with earlier plans, a test of an index with HypoPG, and an AI rewrite. A failed EXPLAIN shows the reason. A shared query that isn't in the list shows its totals since the last reset.
+- **Details:** SQL, numbers, time and calls over the period, a suggested index, EXPLAIN with earlier plans, a test of an index with HypoPG, and advice from an AI or the built-in rules. A failed EXPLAIN shows the reason. A shared query that isn't in the list shows its totals since the last reset.
 - **States:** "Collecting the first numbers", "No data in this period", "Data for 5 minutes of 40 minutes", "Nothing to compare with", and how to turn on `pg_stat_statements`.
 
 ### 7.6 API Client
@@ -1174,6 +1163,14 @@ Rules:
 - **Universal Thousands Separators:** All metric values, tuple counts, scan counts, vacuum counts, connection totals, and table pagination numbers are formatted with standard locale separators (`toLocaleString()`).
 - **Log Insights Window Deltas:** Deadlock and rollback counters compute true window deltas (`latest - oldest in window`) alongside cumulative lifetime counts, and the collector establishes a clean baseline on initial registration to prevent false alarms.
 
+### 7.8 The Plans Page
+
+- **Queries:** those with saved plans or statistics, on the left. A search and `?query=` find one; Queries and problems on Now link to it.
+- **What got worse:** if the plan got worse and hasn't recovered, the page compares it with the last good one, says why, and gives the SQL that helps.
+- **Views (`?view=`):** *What changed* names the scan, index, rows and cost that differ. *Tree* and *List* show the cost of each step without the steps below it. *JSON* is the plan itself.
+- **Save a plan now** runs `EXPLAIN`. Values for `$1` can be typed; a note says when they were made up.
+- **Paste a plan** shows the output of `EXPLAIN (FORMAT JSON)`. It stays in the browser.
+
 ---
 
 ## 8. API Reference
@@ -1201,7 +1198,7 @@ Rules:
 | `GET` | `/api/databases/:id/live-sessions` | Real-time Server-Sent Events (SSE) stream for live active sessions & locks |
 | `GET` | `/api/databases/:id/rollups` | Metric rollups (`?resolution=5m\|1h\|1d&hours=24`). Fails: table is missing (§13) |
 | `GET` | `/api/databases/:id/snapshots` | Time-series snapshots (`?from=&to=&limit=&timeframe=`) with automatic PostgreSQL `date_bin` bucketing for multi-hour ranges (`6h`, `24h`, `7d`, `all`). Has the connections of the whole server and the highest value of each step |
-| `GET` | `/api/databases/:id/hints` | Active or historical root-cause hints (`?hours=&severity=&ruleType=&limit=&offset=`) |
+| `GET` | `/api/databases/:id/hints` | What the checks noticed in a period (`?from=&to=`, required; limited to the plan's history). One row per problem with `firstSeen`, `lastSeen`, `checks` and `ongoing`; `complete` is false above 1,000 rows |
 
 ### Developer Documentation
 
@@ -1235,7 +1232,7 @@ Rules:
 | `GET` | `/api/databases/:id/queries/:queryid` | Query detail + 24h time series, or the period given by `from` and `to` |
 | `GET` | `/api/databases/:id/queries/percentiles` | Tail latency percentiles ($P_{50}, P_{95}, P_{99}$) and variance ratio |
 | `GET` | `/api/databases/:id/io-diagnostics` | Storage I/O wait times and `track_io_timing` status |
-| `POST` | `/api/databases/:id/queries/:queryid/explain` | Trigger EXPLAIN capture |
+| `POST` | `/api/databases/:id/queries/:queryid/explain` | Run EXPLAIN and save the plan (`{parameters: {"$1": …}}`) |
 | `GET` | `/api/databases/:id/queries/:queryid/explains` | List past EXPLAIN captures |
 | `GET` | `/api/databases/:id/queries/plan-tracked` | Query IDs that have plan snapshots |
 | `GET` | `/api/databases/:id/queries/:queryid/plans` | Plan shape history + regression markers (§2.10) |
@@ -1246,22 +1243,23 @@ Rules:
 |--------|----------|-------------|
 | `GET` | `/api/databases/:id/query-suggestions` | List query suggestions |
 | `POST` | `/api/databases/:id/query-suggestions/:sugId/dismiss` | Dismiss a suggestion (Admin+) |
-| `POST` | `/api/databases/:id/queries/ai-optimize` | Explain and rewrite a query |
+| `GET` | `/api/databases/:id/queries/ai-provider` | Who would receive a query: `gemini`, `openai` or `null` |
+| `POST` | `/api/databases/:id/queries/ai-optimize` | Advice for one query (`{queryText, planJson, rulesOnly}`) |
 
 ### Configuration Advisor
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `GET` | `/api/databases/:id/guc-advice` | Settings advice (`?totalRamGb=&cpuCores=&diskType=&workloadType=&maxConnections=`) |
+| `GET` | `/api/databases/:id/guc-advice` | The current settings, `host` and `known` values. Advice only with `?totalRamGb=&cpuCores=&diskType=&workloadType=&maxConnections=` |
 
 ### Index Advisor
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `GET` | `/api/databases/:id/index-recommendations` | List recommendations (`?type=&dismissed=`) |
+| `GET` | `/api/databases/:id/index-recommendations` | All index advice, also dismissed, with `checkedAt` and the `error` of the last check |
 | `POST` | `/api/databases/:id/index-recommendations/:recId/dismiss` | Dismiss a recommendation |
 | `POST` | `/api/databases/:id/index-recommendations/:recId/restore` | Restore a dismissed recommendation |
-| `POST` | `/api/databases/:id/index-recommendations/analyze` | Trigger fresh analysis |
+| `POST` | `/api/databases/:id/index-recommendations/analyze` | Check again now. 502 with the reason if the database can't be read |
 | `POST` | `/api/databases/:id/indexes/simulate` | HypoPG simulation — compare EXPLAIN cost before/after hypothetical index |
 
 ### Vacuum & Health
@@ -1516,7 +1514,7 @@ pnpm dev                          # Start collector (3001) + web (3000)
 | `pnpm build` | All | Build all packages |
 | `pnpm lint` | All | Lint all packages |
 | `pnpm typecheck` | All | Type-check all packages |
-| `pnpm test` | All | Run Vitest test suite (335 tests) |
+| `pnpm test` | All | Run Vitest test suite (463 tests) |
 | `pnpm test:watch` | All | Run Vitest in watch mode |
 | `pnpm test:e2e` | Web | Run Playwright tests (needs a built web app) |
 | `pnpm test:e2e:ui` | Web | Run Playwright in UI mode |
@@ -1549,8 +1547,8 @@ pnpm dev                          # Start collector (3001) + web (3000)
 | 4 | Query Performance (pg_stat_statements) | ✅ Full | ✅ Full | **Complete** |
 | 4 | EXPLAIN Capture | ✅ On-demand + warning parser | ✅ Full | **Complete** |
 | 4 | Query Speed by Period | ✅ Any period against the one before, yesterday or last week | ✅ Period picker, before/after times | **Complete** |
-| 5 | Index Advisor | ✅ Unused + missing detection | ✅ Full + HypoPG simulation | **Complete** |
-| 5 | HypoPG Index Simulation | ❌ Always reports zero cost | ✅ Inline UI on missing index cards | **Broken** |
+| 5 | Index Advisor | ✅ Five types of advice, ids and dismissals kept | ✅ Indexes page + HypoPG test | **Complete** |
+| 5 | HypoPG Index Simulation | ✅ Cost and plan before and after | ✅ Queries and Indexes pages | **Complete**, not tried with the real extension |
 | 5 | Cache Hit Ratio Monitor | ✅ DB-level + per-table (`pg_statio_user_tables`) | ✅ Health page table + chart | **Complete** |
 | 6 | VACUUM/Bloat Advisor | ✅ Dead rows, estimated bloat and autovacuum limits, in all schemas | ✅ What needs attention, and SQL per table | **Complete** |
 | 6 | TX ID Wraparound Risk | ✅ `age(datfrozenxid)` against 2^31 | ✅ Tile, warning and oldest tables | **Complete** |
@@ -1558,7 +1556,7 @@ pnpm dev                          # Start collector (3001) + web (3000)
 | 7 | Replication Lag Monitor | ✅ `pg_stat_replication` + root-cause hints | ✅ Replicas of the last check and their lag over 24 hours | **Complete** |
 | 8 | Log Insights | ✅ `pg_stat_database` + `pg_stat_activity` + delta tracking | ✅ Server events page | **Complete** |
 | 8 | Schema Change Markers | ✅ Schema diff collector + event tracking | ✅ Schema page + chart overlay markers | **Complete** |
-| 9 | Query Plan Regression Detection | ✅ EXPLAIN capture + plan shape hash diffing | ✅ Plans page with timeline + regression markers | **Complete** |
+| 9 | Query Plan Regression Detection | ✅ EXPLAIN capture + plan shape hash diffing | ✅ Plans page: what got worse, tree, list and comparison | **Complete** |
 | 9 | PgBouncer Awareness | ✅ `SHOW POOLS`, alert for waiting clients | ✅ Pooler page with setup | **Complete** |
 | 9 | Onboarding Wizard | ✅ Validate + capabilities endpoints | ✅ 7-step guided setup at /onboarding | **Complete** |
 | 11 | P95/P99 Percentiles & Tail Latency | ✅ Continuous log-normal estimation algorithm | ✅ API endpoint + serializers | **Complete** |
@@ -1568,19 +1566,19 @@ pnpm dev                          # Start collector (3001) + web (3000)
 | 11 | Slack ChatOps Termination | ⚠️ Endpoint secured; button never sent | — | **Not working** |
 | 11 | Metric Rollups | ❌ Not scheduled, table missing | ❌ Hook unused | **Not working** |
 | 12 | Replication Slot WAL Sentinel | ✅ `pg_replication_slots` LSN diff + alert triggers | ✅ Slots of the last check; SQL to drop one only when nothing reads from it | **Complete** |
-| 12 | Invalid & Redundant Index Detector | ✅ `indisvalid=false` + `indkey` subset queries | ✅ Card & Table views + safe concurrent DDL | **Complete** |
-| 12 | B-Tree Index Bloat Estimator | ✅ Tuple packing vs page allocation heuristic | ✅ REINDEX CONCURRENTLY advisor & filter chip | **Complete** |
+| 12 | Invalid & Redundant Index Detector | ✅ Full definitions compared; indexes being built are left out | ✅ Indexes page | **Complete** |
+| 12 | B-Tree Index Bloat Estimator | ✅ Tuple packing vs page allocation heuristic | ✅ Indexes page, with `REINDEX INDEX CONCURRENTLY` | **Complete** |
 | 12 | Lock Queue Storm & Cascading Blocker | ✅ Root blocker & DDL exclusivity heuristics | ✅ Critical alert rule + kill query generation | **Complete** |
 | 12 | Checkpoint Sync/Write & WAL Velocity | ✅ Checkpoints on every version, `pg_stat_archiver`, LSN rate | ✅ Tiles on Health, warnings for early checkpoints and failing archiving | **Complete** |
 | 12 | HOT Update Efficiency & Autovacuum Tuner | ✅ `n_tup_hot_upd` / `n_tup_upd` tracking | ✅ Column and advice in a table's details | **Complete** |
 | — | Data Retention | ✅ Tier-based (Free=1d, Pro=30d, Team=90d) | — | **Complete** |
-| 13 | GUC Configuration Advisor | ✅ 19 settings | ✅ Config page | **Complete** |
-| 13 | AI Query Optimizer | ✅ Gemini / OpenAI / heuristic | ✅ Modal on Queries + Plans | **Complete** |
+| 13 | GUC Configuration Advisor | ✅ 19 settings, host detection | ✅ Config page | **Complete** |
+| 13 | AI Query Optimizer | ✅ Gemini, OpenAI or built-in rules | ✅ On Queries and Plans, only when asked | **Complete**, not tried with real keys |
 | — | Cost-Per-Query Estimator (§2.11) | — | — | **Removed** (2026-08-26) |
 | — | Email Alerting | ✅ Nodemailer SMTP + HTML templates | ✅ SMTP config form + test button | **Complete** |
 | — | Query Text Redaction | ⚠️ Sessions redacted, hints and alerts not | — | **Partial** |
 | — | Plan-based Feature Gating | ⚠️ Not on replication, logs, pooler, config or AI routes | — | **Partial** |
-| — | Test Suite | ✅ Vitest (335 tests, 25 files) | ✅ Playwright (20 mocked, 20 full-stack) | **Complete** |
+| — | Test Suite | ✅ Vitest (463 unit tests, 169 integration tests) | ✅ Playwright (81 mocked, 27 full-stack) | **Complete** |
 
 > [!IMPORTANT]
 > Status here means the feature works end to end, not only that code exists. §13 explains each Partial, Broken or Not working entry.
@@ -1609,7 +1607,7 @@ Found by comparing this spec with commit `5683a7c`. The Slack endpoint, Stripe b
 | Rollups do not work | `collector/rollup-collector.ts`, `packages/db/drizzle/` | Nothing schedules them and no migration creates `metric_rollups` |
 | `/pricing` is not a public route | `apps/web/src/middleware.ts` | Signed-out visitors are sent to sign-in |
 | Trial data is purged after 1 day | `collector/retention.ts` | Retention ignores trial status |
-| Generic plans are never used | `lib/explain-executor.ts` | `safeQuery` rejects `PREPARE`, so plans rely on substituted values |
+| Plans use example values | `lib/explain-executor.ts` | `PREPARE` isn't read-only, so values that the user didn't type are made up. The page says so |
 | Deleting a database leaves its PagerDuty incidents open | `routes/databases.ts` | No `resolve` event is sent |
 | Alerts continue without a paid plan | `alerting/engine.ts` | Rules keep alerting after a trial ends or a plan is downgraded |
 | Summary may be slow with many databases | `routes/summary.ts` | `db_health_snapshots` and `replication_snapshots` have no index by database and time |

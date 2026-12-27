@@ -6,6 +6,7 @@
 const HOUR = 60 * 60_000;
 
 export const PERIODS = [
+  { key: "1h", label: "1h", ms: HOUR },
   { key: "24h", label: "24h", ms: 24 * HOUR },
   { key: "7d", label: "7d", ms: 7 * 24 * HOUR },
   { key: "30d", label: "30d", ms: 30 * 24 * HOUR },

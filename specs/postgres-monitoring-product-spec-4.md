@@ -242,7 +242,7 @@ estimated_cost, top_node_type, plan_flags (seq_scan_large_table, nested_loop_hig
   - Detects index drop-offs (`Index Scan` $\to$ `Seq Scan`)
   - Detects join degradation (`Hash Join` $\to$ `Nested Loop` on high-row scans)
   - Produces structured root-cause hints and copyable remediation DDL (`ANALYZE <table_name>;`)
-- **Side-by-Side Plan Diffing (`PlanDiffVisualizer`)**:
+- **Side-by-Side Plan Diffing**:
   - Dual-column comparison: Baseline Plan vs. Current/Regressed Plan
   - Color-coded node diffs (green index scans vs. red unindexed scans) and metric deltas ($\Delta$ cost %, $\Delta$ rows)
   - Interactive SVG Plan Tree Map and flat list view

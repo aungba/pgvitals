@@ -72,10 +72,11 @@ Once registered, your dashboard begins streaming live telemetry:
 | Feature | Location | What You'll See |
 | :--- | :--- | :--- |
 | **Live Sessions & Lock Trees** | `/databases/[id]` | Real-time connection gauges, active vs. idle in transaction states, root blocker PID identification with 1-click `pg_terminate_backend`, and time-travel replay scrubbers. |
-| **Root Cause Hints** | `/databases/[id]/hints` | 7 automated heuristic diagnostic rules detecting connection hogs, lock queue storms, and idle transactions. |
+| **Hints** | `/databases/[id]/hints` | What 8 rules noticed in a period, such as blocked sessions, open transactions and services that hold most connections: one row per problem. |
 | **Query Performance & P95/P99** | `/databases/[id]/queries` | Statement-aware advice for INSERT/UPDATE/DELETE/SELECT, covering index recommendations (`INCLUDE`), disk spill warnings (`work_mem`), and I/O stall classification. |
-| **Index Advisor & HypoPG** | `/databases/[id]/indexes` | Scan for unused, invalid (`indisvalid = false`), redundant, and bloated indexes, with zero-risk HypoPG planner cost simulation before creating physical indexes. |
-| **EXPLAIN Plan Regression** | `/databases/[id]/plans` | Side-by-side baseline vs. regressed plan diffs, cost surge warnings, and sequential scan regression alerts. |
+| **Indexes** | `/databases/[id]/indexes` | Missing, unused, redundant, invalid and bloated indexes with the SQL to fix them, and a HypoPG test before you create one. |
+| **Plans** | `/databases/[id]/plans` | Saved plans of each query, what changed when one got worse, and the cost of each step. |
+| **Config** | `/databases/[id]/config` | PostgreSQL settings that suit your server, in the form your host needs. |
 | **VACUUM & Storage Health** | `/databases/[id]/health` | Dead tuple ratios, XID wraparound emergency headroom, HOT update efficiency tuning (`fillfactor = 85`), and autovacuum worker starvation detection. |
 | **Alerts & Slack ChatOps** | `/databases/[id]/alerts` | Configure Slack webhooks, PagerDuty Events v2, Teams, or Email, with interactive in-channel ⚡ Terminate Blocker actions. |
 

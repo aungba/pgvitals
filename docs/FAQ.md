@@ -140,8 +140,8 @@ When a critical lock storm or long-running blocker is detected, PG Vitals posts 
 - **Cause**: The extension has not been enabled on the monitored database.
 - **Fix**: Connect as superuser and run `CREATE EXTENSION IF NOT EXISTS pg_stat_statements;`. If an error occurs, ensure `pg_stat_statements` is added to `shared_preload_libraries` in `postgresql.conf` and the database server is restarted.
 
-### Dashboard shows "No Query Plan Available"
-- **Cause**: The query contains non-deterministic functions, relies on temporary tables, or the user lacks permission to run `EXPLAIN` on that relation.
+### No plan is saved for a query
+- **Cause**: `EXPLAIN` failed. The page shows PostgreSQL's reason, such as a missing permission, a temporary table, or query text that was cut off.
 - **Fix**: Verify that the monitoring user has `GRANT SELECT` or `pg_read_all_data` on the schema.
 
 ### How do I reset development data or recreate hypertables?

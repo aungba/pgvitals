@@ -122,18 +122,22 @@ export interface SnapshotsResponse {
   snapshots: Snapshot[];
 }
 
-export interface Hint {
+/** One problem that the checks saw, from the first to the last time. */
+export interface Incident {
+  /** Changes while the problem goes on. `problem` doesn't, also when it comes back. */
   id: string;
+  problem: string;
+  type: string;
   ruleType: string;
-  severity: "warning" | "critical";
+  severity: "info" | "warning" | "critical";
   title: string;
   description: string;
-  metadata: Record<string, unknown>;
-  detectedAt: string;
-}
-
-export interface HintsResponse {
-  hints: Hint[];
+  details: Record<string, unknown>;
+  firstSeen: string;
+  lastSeen: string;
+  /** How many checks saw it. */
+  checks: number;
+  ongoing: boolean;
 }
 
 export interface CreateDatabasePayload {
@@ -428,31 +432,9 @@ export function subscribeLiveSessions(
   };
 }
 
-export interface GetHintsOptions {
-  hours?: number;
-  severity?: string;
-  ruleType?: string;
-  limit?: number;
-  offset?: number;
-}
-
-export async function getHints(
-  id: string,
-  options?: GetHintsOptions,
-  token?: string
-): Promise<Hint[]> {
-  const params = new URLSearchParams();
-  if (options?.hours !== undefined) params.set("hours", options.hours.toString());
-  if (options?.severity && options.severity !== "all") params.set("severity", options.severity);
-  if (options?.ruleType && options.ruleType !== "all") params.set("ruleType", options.ruleType);
-  if (options?.limit) params.set("limit", options.limit.toString());
-  if (options?.offset) params.set("offset", options.offset.toString());
-
-  const qs = params.toString();
-  const url = `/api/databases/${id}/hints${qs ? `?${qs}` : ""}`;
-  const data = await request<HintsResponse>(url, { token });
-  return data.hints ?? [];
-}
+/** The newest first. `complete` is false when there were more. */
+export const getIncidents = (id: string, period: { from: string; to?: string }) =>
+  request<{ incidents: Incident[]; complete: boolean; checkedAt: string | null }>(`/api/databases/${id}/hints?${new URLSearchParams(period)}`);
 
 /* ---------- Alert Types ---------- */
 
@@ -682,6 +664,8 @@ export interface ExplainCapture {
     details: Record<string, unknown>;
   }>;
   capturedAt: string;
+  /** Values were made up for parameters like $1. Only known right after the capture. */
+  exampleValues?: boolean;
 }
 
 export interface QuerySuggestion {
@@ -790,69 +774,59 @@ export async function dismissQuerySuggestion(
 
 /* ---------- Index Advisor Types ---------- */
 
+export type AdviceType = "unused" | "missing" | "invalid" | "redundant" | "bloat";
+
+/** Sizes in bytes. Which ones there are depends on the type. */
+export interface IndexFacts {
+  schemaname?: string;
+  first_seen?: string;
+  index_size_bytes?: number;
+  indexdef?: string;
+  covering_index_name?: string;
+  covering_indexdef?: string;
+  scans?: number;
+  stats_since?: string | null;
+  has_replicas?: boolean;
+  leftover?: boolean;
+  drop_sql?: string | null;
+  bloat_bytes?: number;
+  bloat_pct?: number;
+  seq_scan?: number;
+  seq_tup_read?: number;
+  idx_scan?: number;
+  n_live_tup?: number;
+  table_size_bytes?: number;
+  queryid?: number | null;
+}
+
 export interface IndexRecommendation {
   id: string;
-  monitoredDbId: string;
   tableName: string;
   indexName: string | null;
-  recommendationType: "unused" | "missing" | "invalid" | "redundant" | "bloat";
+  recommendationType: AdviceType;
   suggestedDdl: string | null;
   reason: string;
-  impact: string;
-  metadata: Record<string, unknown>;
+  impact: "high" | "medium" | "low";
+  metadata: IndexFacts;
+  /** The last check that still found it. */
   detectedAt: string;
   dismissed: boolean;
   dismissedAt: string | null;
 }
 
-/* ---------- Index Advisor API Functions ---------- */
-
-export async function getIndexRecommendations(
-  dbId: string,
-  type?: "unused" | "missing",
-  dismissed = false,
-  token?: string,
-): Promise<{ recommendations: IndexRecommendation[] }> {
-  const params = new URLSearchParams();
-  if (type) params.set("type", type);
-  params.set("dismissed", String(dismissed));
-  return request<{ recommendations: IndexRecommendation[] }>(
-    `/api/databases/${dbId}/index-recommendations?${params}`,
-    { token },
-  );
+export interface IndexAdvice {
+  checkedAt: string | null;
+  error: string | null;
+  access: "view" | "edit";
+  recommendations: IndexRecommendation[];
 }
 
-export async function dismissRecommendation(
-  dbId: string,
-  recId: string,
-  token?: string,
-): Promise<void> {
-  await request<{ success: boolean }>(
-    `/api/databases/${dbId}/index-recommendations/${recId}/dismiss`,
-    { method: "POST", token },
-  );
-}
+export const getIndexAdvice = (dbId: string) => request<IndexAdvice>(`/api/databases/${dbId}/index-recommendations`);
 
-export async function restoreRecommendation(
-  dbId: string,
-  recId: string,
-  token?: string,
-): Promise<void> {
-  await request<{ success: boolean }>(
-    `/api/databases/${dbId}/index-recommendations/${recId}/restore`,
-    { method: "POST", token },
-  );
-}
+export const setAdviceDismissed = (dbId: string, id: string, dismissed: boolean) =>
+  request<object>(`/api/databases/${dbId}/index-recommendations/${id}/${dismissed ? "dismiss" : "restore"}`, { method: "POST" });
 
-export async function triggerIndexAnalysis(
-  dbId: string,
-  token?: string,
-): Promise<{ unusedCount: number; missingCount: number }> {
-  return request<{ unusedCount: number; missingCount: number }>(
-    `/api/databases/${dbId}/index-recommendations/analyze`,
-    { method: "POST", token },
-  );
-}
+export const checkIndexes = (dbId: string) => request<{ found: number }>(`/api/databases/${dbId}/index-recommendations/analyze`, { method: "POST" });
 
 /* ---------- Health ---------- */
 
@@ -1172,8 +1146,8 @@ export interface PlanSnapshot {
   planShapeHash: string;
   estimatedCost: number | null;
   topNodeType: string | null;
-  planFlags: Record<string, any> | null;
-  planJson: any;
+  planFlags: Record<string, unknown> | null;
+  planJson: unknown;
   regression: string | null;
   regressionAnalysis?: PlanRegressionAnalysis | null;
 }
@@ -1315,113 +1289,74 @@ export async function getBillingStatus(token?: string): Promise<BillingStatus> {
   return request<BillingStatus>("/api/billing/status", { token });
 }
 
-/* ---------- GUC Configuration Advisor (PGTune) ---------- */
+/* ---------- Configuration ---------- */
 
 export interface HardwareProfile {
   totalRamGb: number;
   cpuCores: number;
   diskType: "ssd" | "hdd" | "san";
   workloadType: "web" | "oltp" | "dw" | "mixed" | "desktop";
-  maxConnections?: number;
+  maxConnections: number;
 }
 
-export interface GucRecommendation {
+export type SettingCategory = "memory" | "wal" | "storage" | "parallelism" | "diagnostics";
+export type HostKind = "self" | "rds" | "azure" | "digitalocean" | "managed";
+
+export interface SettingAdvice {
   name: string;
-  category: "memory" | "wal" | "storage" | "parallelism" | "diagnostics";
-  currentValue: string;
-  currentValueFormatted: string;
-  recommendedValue: string;
-  recommendedValueFormatted: string;
-  status: "optimal" | "warning" | "critical" | "info";
+  category: SettingCategory;
+  current: string;
   restartRequired: boolean;
-  context: string;
+  about: string;
+  /** Null when the current value is fine, or without a profile. */
+  recommended: string | null;
+  /** The same in the unit of pg_settings, which managed databases ask for. */
+  recommendedRaw: string | null;
   unit: string | null;
-  reason: string;
+  status: "optimal" | "info" | "warning" | "critical" | "unknown";
+  /** What can go wrong with it. Such a change is optional. */
+  risk: string | null;
 }
 
-export interface GucAdviceReport {
-  profile: HardwareProfile;
-  summary: {
-    totalEvaluated: number;
-    optimalCount: number;
-    warningCount: number;
-    criticalCount: number;
-    restartRequiredCount: number;
-  };
-  recommendations: GucRecommendation[];
-  alterSystemSql: string;
-  postgresqlConfSnippet: string;
+export interface ConfigAdvice {
+  version: string;
+  host: HostKind;
+  known: { cpuCores: number | null; maxConnections: number };
+  profile: HardwareProfile | null;
+  settings: SettingAdvice[];
+  checkedAt: string;
 }
 
-export interface GucAdviceResponse {
-  databaseId: string;
-  databaseName: string;
-  report: GucAdviceReport;
+/** Without a profile of the server, only the settings as they are. */
+export function getConfigAdvice(dbId: string, profile: HardwareProfile | null): Promise<ConfigAdvice> {
+  const params = new URLSearchParams(Object.entries(profile ?? {}).map(([key, value]) => [key, String(value)]));
+  return request<ConfigAdvice>(`/api/databases/${dbId}/guc-advice?${params}`);
 }
 
-export async function getGucAdvice(
-  dbId: string,
-  params?: {
-    totalRamGb?: number;
-    cpuCores?: number;
-    diskType?: string;
-    workloadType?: string;
-    maxConnections?: number;
-  },
-  token?: string
-): Promise<GucAdviceResponse> {
-  const q = new URLSearchParams();
-  if (params?.totalRamGb) q.set("totalRamGb", params.totalRamGb.toString());
-  if (params?.cpuCores) q.set("cpuCores", params.cpuCores.toString());
-  if (params?.diskType) q.set("diskType", params.diskType);
-  if (params?.workloadType) q.set("workloadType", params.workloadType);
-  if (params?.maxConnections) q.set("maxConnections", params.maxConnections.toString());
+/* ---------- Advice for one query, from an AI or from built-in rules ---------- */
 
-  const qs = q.toString() ? `?${q.toString()}` : "";
-  return request<GucAdviceResponse>(`/api/databases/${dbId}/guc-advice${qs}`, { token });
-}
+export type AiProvider = "gemini" | "openai";
 
-/* ---------- AI Query Explainer & Rewriter ---------- */
-
-export interface QueryBottleneck {
-  title: string;
-  severity: "info" | "warning" | "critical";
-  explanation: string;
-  suggestion: string;
-}
-
-export interface RecommendedIndex {
-  tableName: string;
-  indexDdl: string;
-  reason: string;
-}
-
-export interface AiOptimizationResult {
+export interface QueryAdvice {
   summary: string;
-  bottlenecks: QueryBottleneck[];
-  rewrittenSql: string;
-  recommendedIndexes: RecommendedIndex[];
-  estimatedSpeedup: string;
-  provider: "gemini" | "openai" | "heuristic";
+  bottlenecks: { title: string; severity: "info" | "warning" | "critical"; explanation: string; suggestion: string }[];
+  /** Null when there is nothing to rewrite. */
+  rewrittenSql: string | null;
+  recommendedIndexes: { tableName: string; indexDdl: string; reason: string }[];
+  provider: AiProvider | "rules";
 }
 
-export interface AiOptimizePayload {
+export interface AdviceRequest {
   queryText: string;
-  planJson?: any;
+  planJson?: unknown;
   meanLatencyMs?: number;
   calls?: number;
+  /** Don't send it to an AI. */
+  rulesOnly?: boolean;
 }
 
-export async function optimizeQueryWithAi(
-  dbId: string,
-  payload: AiOptimizePayload,
-  token?: string
-): Promise<AiOptimizationResult> {
-  return request<AiOptimizationResult>(`/api/databases/${dbId}/queries/ai-optimize`, {
-    method: "POST",
-    body: JSON.stringify(payload),
-    token,
-  });
-}
+/** Who would receive the query. Null when no AI is set up. */
+export const getAiProvider = (dbId: string) => request<{ provider: AiProvider | null }>(`/api/databases/${dbId}/queries/ai-provider`);
 
-
+export const getQueryAdvice = (dbId: string, query: AdviceRequest) =>
+  request<QueryAdvice>(`/api/databases/${dbId}/queries/ai-optimize`, { method: "POST", body: JSON.stringify(query) });

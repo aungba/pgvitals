@@ -283,7 +283,7 @@ function planRegression({ details: d }: Problem): Text {
       { label: "Why", value: "PostgreSQL chose another plan", note: str(d.reason) || undefined },
     ],
     ...(fix && { fix: { sql: fix, note: "Check it on a copy of your data first." } }),
-    more: { label: "Compare the plans", segment: "/plans" },
+    more: { label: "Compare the plans", segment: d.queryid ? `/plans?query=${d.queryid}` : "/plans" },
   };
 }
 

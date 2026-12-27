@@ -101,6 +101,7 @@ pnpm db:seed
 | TC-023 | Several problems | 1. Cause two problems at once<br>2. Choose the second in the list | Its cause and fix show | ⬜ | Automated: `now.spec.ts` |
 | TC-024 | Moment without data | 1. Stop the collector for 40 minutes<br>2. Choose a moment in the gap | "No data at this moment", and no numbers of today | ⬜ | Automated: `now.spec.ts` |
 | TC-025 | Collection stopped | 1. Stop the collector for a few minutes<br>2. Open `/` | The database says "No data for … min" | ⬜ | Automated: `now.spec.ts` |
+| TC-025 | Hints page | 1. Leave a session blocked for several checks<br>2. Open `/databases/[id]/hints`<br>3. Open the row<br>4. Save as CSV | One row for the problem with how long it lasted, the SQL that helps, and a link to that moment. The file has all rows | ⬜ | Automated: `e2e-fullstack/advice.spec.ts`, `advice-pages.spec.ts` |
 
 ---
 
@@ -140,12 +141,12 @@ pnpm db:seed
 
 | ID | Test Case | Steps | Expected Result | Status | Notes |
 |----|-----------|-------|----------------|--------|-------|
-| TC-060 | Index recommendations load | 1. Navigate to `/databases/[id]/indexes` | Unused and missing index cards displayed | ⬜ | |
-| TC-061 | Dismiss recommendation | 1. Click "Dismiss" on a recommendation | Card moves to dismissed section, DDL hidden | ⬜ | |
-| TC-062 | Restore recommendation | 1. Click "Restore" on dismissed card | Card returns to active recommendations | ⬜ | |
-| TC-063 | Copy DDL | 1. Click "Copy" on a recommendation | DDL copied to clipboard | ⬜ | |
-| TC-064 | Trigger fresh analysis | 1. Click "Analyze Now" | New recommendations generated, old non-dismissed ones cleared | ⬜ | |
-| TC-065 | HypoPG simulation | 1. Click "Simulate" on a missing index card<br>2. Enter a test query<br>3. Submit | Shows: cost before/after, % reduction, plan comparison | ⬜ | Requires `hypopg` extension |
+| TC-060 | Index advice loads | 1. Navigate to `/databases/[id]/indexes`<br>2. Search, and filter by kind | One table with size, reason and SQL. The filters are kept in the address | ⬜ | Automated: `advice-pages.spec.ts` |
+| TC-061 | Dismiss advice | 1. Open a row and dismiss it<br>2. Click "Check now" | It moves to "Dismissed" and stays there after the check | ⬜ | Automated: `tests-integration/indexes.test.ts` |
+| TC-062 | Bring advice back | 1. Show dismissed advice<br>2. Bring one back | It is in the open list again | ⬜ | Automated: `advice-pages.spec.ts` |
+| TC-063 | Follow the advice | 1. Create an index on `(a)` beside one on `(a, b)`<br>2. Click "Check now"<br>3. Run the SQL of the advice<br>4. Click "Check now" | The first is called redundant; after running the SQL the advice is gone | ⬜ | Automated: `e2e-fullstack/advice.spec.ts` |
+| TC-064 | Indexes that are needed | 1. Create indexes with another order, condition or type, and one of a constraint<br>2. Click "Check now" | None is called redundant, and that of the constraint isn't called unused | ⬜ | Automated: `tests-integration/indexes.test.ts` |
+| TC-065 | Test an index | 1. Open a missing index<br>2. Run the test | The cost before and after | ⬜ | Requires the `hypopg` extension |
 
 ---
 
@@ -167,8 +168,10 @@ pnpm db:seed
 |----|-----------|-------|----------------|--------|-------|
 | TC-080 | Server events page | 1. Navigate to `/databases/[id]/logs`<br>2. Cause a deadlock and wait for two checks | The deadlock is counted, charted and listed, with advice and links to that moment | ⬜ | Automated: `event-pages.spec.ts`, `tests-integration/events.test.ts` |
 | TC-081 | Schema change page | 1. Change a column type on the monitored DB<br>2. Wait for the next daily check<br>3. Navigate to `/databases/[id]/schema` | The change is listed with the type before and after, and when it was found | ⬜ | Automated: `event-pages.spec.ts`, `tests-integration/events.test.ts` |
-| TC-082 | Plan regression page | 1. Navigate to `/databases/[id]/plans` | Plan timeline with shape hash changes + regression markers | ⬜ | |
+| TC-082 | Plans page | 1. Navigate to `/databases/[id]/plans` and choose a query<br>2. Click "Save a plan now"<br>3. Drop an index it uses and save again<br>4. Look at the tree, the list and what changed | The page says that the plan got worse, why, and what helps. Each step shows its own cost | ⬜ | Automated: `advice-pages.spec.ts`, `e2e-fullstack/advice.spec.ts` |
 | TC-083 | PgBouncer setup | 1. Open `/databases/[id]/pooler` as an owner<br>2. Enter the address of a normal database, then of PgBouncer, and save<br>3. Remove it | The first is refused with the reason. The second shows the pools, and the address isn't shown again. After removing, the form is back | ⬜ | Automated: `e2e-fullstack/health.spec.ts`, `tests-integration/pooler.test.ts` |
+| TC-085 | Config page | 1. Navigate to `/databases/[id]/config`<br>2. Enter the memory and cores, and click "Get advice"<br>3. Choose where the server runs<br>4. Reload | First only the current settings. Then advice, as `ALTER SYSTEM` or as values for a managed database. Risky changes are off. The description is remembered | ⬜ | Automated: `advice-pages.spec.ts`, `e2e-fullstack/advice.spec.ts` |
+| TC-086 | Advice for a query | 1. Open a query and click "Get advice"<br>2. Read who receives it<br>3. Ask, close and open it again | Nothing is sent before the button is pressed, and the answer is kept | ⬜ | An AI needs `GEMINI_API_KEY` or `OPENAI_API_KEY`. Automated without one: `advice-pages.spec.ts` |
 | TC-084 | ~~Cost estimator page~~ | — | Removed from the product on 2026-08-26 | N/A | Do not test |
 
 ---
@@ -265,18 +268,18 @@ pnpm db:seed
 |--------|-------|--------|--------|---------|-------|
 | DB Registration | 5 | | | | |
 | Dashboard & Monitoring | 9 | | | | |
-| Root-Cause Hints | 4 | | | | |
+| Root-Cause Hints | 7 | | | | |
 | Alerting | 11 | | | | |
-| Query Performance | 6 | | | | |
+| Query Performance | 7 | | | | |
 | Index Advisor | 6 | | | | |
 | Vacuum & Health | 5 | | | | |
-| Phases 8–10 Pages | 5 | | | | |
+| Phases 8–10 Pages | 7 | | | | |
 | Onboarding Wizard | 5 | | | | |
 | Team Management | 7 | | | | |
-| UI / UX | 10 | | | | |
+| UI / UX | 11 | | | | |
 | Retention & Security | 4 | | | | |
 | Spec 5 Extended Features (Phase 11) | 22 | | | | |
-| **TOTAL** | **99** | | | | |
+| **TOTAL** | **106** | | | | |
 
 ### Approval
 

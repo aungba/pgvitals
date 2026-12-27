@@ -1,0 +1,24 @@
+.test {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  padding: 8px 10px 10px;
+  background: var(--c-tile-blue);
+  border-radius: 9px;
+}
+
+.test textarea {
+  width: 100%;
+  padding: 6px 8px;
+  background: var(--c-panel);
+  border: 1px solid var(--c-control);
+  border-radius: var(--c-radius-small);
+  color: var(--c-text);
+  font-family: var(--font-code);
+  font-size: 12px;
+  resize: vertical;
+}
+
+.test textarea:focus-visible {
+  outline: 2px solid var(--c-focus);
+}

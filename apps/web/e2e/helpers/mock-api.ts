@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { configAdvice, incidents, indexAdvice, planHistory, queryAdvice } from "./advice-data";
 import { autovacuum, health, healthTables, pooler, poolerHistory, replicaHistory, replicas, slots, tableSizes, tableXids } from "./health-data";
 import { alertSettings, alertsBetween, eventHistory, insightsBetween, overviewAt, queriesBetween, schemaEventsBetween, sessionsOf, snapshotsBetween, summary, trendsBetween } from "./sample-data";
 
@@ -7,8 +8,6 @@ export const OTHER_DB_ID = "00000000-0000-0000-0000-000000000002";
 
 /** What the API sends for a database it has just started to watch, by the end of the address. */
 const EMPTY_RESPONSES: Record<string, unknown> = {
-  "/index-recommendations": { recommendations: [] },
-  "/queries/plan-tracked": { queryids: [] },
   "/api/org": { org: { id: "org-1", name: "Mock Org", planTier: "pro", createdAt: "2026-01-01T00:00:00Z" } },
   "/api/org/members": { members: [] },
   "/api/invitations": { invitations: [] },
@@ -103,40 +102,11 @@ export async function setupApiMocks(page: Page) {
       });
     }
 
-    // 5. POST /api/databases/:id/queries/ai-optimize
-    if (path === `/api/databases/${MOCK_DB_ID}/queries/ai-optimize` && method === "POST") {
-      return route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-          summary: "Query performs an unindexed sequential scan on orders table.",
-          bottlenecks: [
-            {
-              title: "Sequential Scan on `orders`",
-              severity: "critical",
-              explanation: "No index covers the customer_id predicate, forcing 500,000 row inspections.",
-              suggestion: "Add a B-Tree index on orders(customer_id, created_at).",
-            },
-            {
-              title: "Wildcard Projection (`SELECT *`)",
-              severity: "warning",
-              explanation: "Retrieves all columns, preventing index-only scan optimization.",
-              suggestion: "Specify only needed columns.",
-            },
-          ],
-          rewrittenSql: `-- PG Vitals Optimized Query\nSELECT id, total_amount, created_at\nFROM orders\nWHERE customer_id = $1\nORDER BY created_at DESC\nLIMIT 20;`,
-          recommendedIndexes: [
-            {
-              tableName: "orders",
-              indexDdl: "CREATE INDEX CONCURRENTLY idx_orders_customer_created ON orders (customer_id, created_at DESC);",
-              reason: "Enables index-only scan and eliminates Sort node.",
-            },
-          ],
-          estimatedSpeedup: "15x - 40x speedup",
-          provider: "heuristic",
-        }),
-      });
-    }
+    if (path === `/api/databases/${MOCK_DB_ID}/queries/ai-provider`) return json({ provider: "gemini" });
+    if (path === `/api/databases/${MOCK_DB_ID}/queries/ai-optimize`) return json(queryAdvice(request.postDataJSON().rulesOnly ? "rules" : "gemini"));
+    if (path === `/api/databases/${MOCK_DB_ID}/queries/plan-tracked`) return json({ queryids: [1001, 4242] });
+    if (/\/queries\/\d+\/plans$/.test(path)) return json(path.includes("/1001/") ? planHistory() : { plans: [] });
+    if (path === `/api/databases/${MOCK_DB_ID}/index-recommendations`) return json(indexAdvice());
 
     // 6. GET /api/databases/:id/queries/:queryid/explains
     if (path.includes(`/api/databases/${MOCK_DB_ID}/queries/`) && path.endsWith("/explains")) {
@@ -182,92 +152,7 @@ export async function setupApiMocks(page: Page) {
     // 8. GET /api/databases/:id/queries
     if (path === `/api/databases/${MOCK_DB_ID}/queries`) return json(queriesBetween(MOCK_DB_ID, url.searchParams));
 
-    // 9. GET /api/databases/:id/guc-advice
-    if (path === `/api/databases/${MOCK_DB_ID}/guc-advice`) {
-      const ramGb = Number(url.searchParams.get("totalRamGb")) || 8;
-      const is32Gb = ramGb >= 32;
-
-      return route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-          databaseId: MOCK_DB_ID,
-          databaseName: "production-primary",
-          report: {
-            profile: {
-              totalRamGb: ramGb,
-              cpuCores: 4,
-              diskType: "ssd",
-              workloadType: "web",
-              maxConnections: 100,
-            },
-            summary: {
-              totalEvaluated: 18,
-              optimalCount: 12,
-              warningCount: 4,
-              criticalCount: 2,
-              restartRequiredCount: 3,
-            },
-            recommendations: [
-              {
-                name: "shared_buffers",
-                category: "memory",
-                currentValue: "16384",
-                currentValueFormatted: "128MB",
-                recommendedValue: is32Gb ? "8GB" : "2GB",
-                recommendedValueFormatted: is32Gb ? "8GB" : "2GB",
-                status: "critical",
-                restartRequired: true,
-                context: "postmaster",
-                unit: "8kB",
-                reason: "Default 128MB shared_buffers is critically undersized for production workloads.",
-              },
-              {
-                name: "work_mem",
-                category: "memory",
-                currentValue: "4096",
-                currentValueFormatted: "4MB",
-                recommendedValue: is32Gb ? "64MB" : "16MB",
-                recommendedValueFormatted: is32Gb ? "64MB" : "16MB",
-                status: "warning",
-                restartRequired: false,
-                context: "user",
-                unit: "kB",
-                reason: "Sized to allow in-memory sorts without spilling to temp disk files.",
-              },
-              {
-                name: "random_page_cost",
-                category: "storage",
-                currentValue: "4.0",
-                currentValueFormatted: "4.0",
-                recommendedValue: "1.1",
-                recommendedValueFormatted: "1.1",
-                status: "warning",
-                restartRequired: false,
-                context: "user",
-                unit: null,
-                reason: "SSD storage has near-equal random vs sequential access times.",
-              },
-              {
-                name: "track_io_timing",
-                category: "diagnostics",
-                currentValue: "off",
-                currentValueFormatted: "off",
-                recommendedValue: "on",
-                recommendedValueFormatted: "on",
-                status: "warning",
-                restartRequired: false,
-                context: "sighup",
-                unit: null,
-                reason: "Essential for detecting I/O stalls in pg_stat_statements.",
-              },
-            ],
-            alterSystemSql: `-- PG Vitals Automated GUC Recommendations\nALTER SYSTEM SET shared_buffers = '${is32Gb ? "8GB" : "2GB"}';\nALTER SYSTEM SET work_mem = '${is32Gb ? "64MB" : "16MB"}';\nALTER SYSTEM SET random_page_cost = '1.1';\nALTER SYSTEM SET track_io_timing = 'on';\nSELECT pg_reload_conf();`,
-            postgresqlConfSnippet: `# PG Vitals Configuration Snippet\nshared_buffers = '${is32Gb ? "8GB" : "2GB"}'\nwork_mem = '${is32Gb ? "64MB" : "16MB"}'\nrandom_page_cost = '1.1'\ntrack_io_timing = 'on'`,
-          },
-        }),
-      });
-    }
+    if (path.endsWith("/guc-advice")) return json(configAdvice(url.searchParams));
 
     // 10. GET /api/databases/:id (single database lookup)
     if (path === `/api/databases/${MOCK_DB_ID}` && method === "GET") {
@@ -316,14 +201,7 @@ export async function setupApiMocks(page: Page) {
       });
     }
 
-    // 13. GET /api/databases/:id/hints
-    if (path.includes("/hints")) {
-      return route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({ hints: [], total: 0 }),
-      });
-    }
+    if (path === `/api/databases/${MOCK_DB_ID}/hints`) return json(incidents());
 
     // 14. GET /api/databases/:id/sessions
     if (path.includes("/sessions")) {

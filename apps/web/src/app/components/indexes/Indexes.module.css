@@ -1,0 +1,22 @@
+.definition {
+  padding: 8px 10px;
+  background: var(--c-hover);
+  border-radius: 9px;
+  font-family: var(--font-code);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  color: var(--c-muted);
+}
+
+.test {
+  margin-top: 8px;
+}
