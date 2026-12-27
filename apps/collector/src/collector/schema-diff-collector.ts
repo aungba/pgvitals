@@ -55,6 +55,8 @@ interface IndexSnapshot {
   isUnique: boolean;
 }
 
+const describeColumn = ({ type, nullable }: TableSnapshot["columns"][number]) => (nullable ? type : `${type} NOT NULL`);
+
 /**
  * Collects a schema snapshot and diffs it against the previous one.
  * Generates schema_events for any detected changes.
@@ -175,24 +177,33 @@ export async function collectSchemaDiff(
       }
     }
 
-    // Detect column additions/removals (for tables that exist in both)
+    // Detect column changes (for tables that exist in both)
     const prevTableMap = new Map(prevTables.map((t) => [`${t.schema}.${t.tableName}`, t]));
     for (const curr of currentTables) {
       const key = `${curr.schema}.${curr.tableName}`;
       const prev = prevTableMap.get(key);
       if (!prev) continue;
 
-      const prevColNames = new Set(prev.columns.map((c) => c.name));
+      const prevCols = new Map(prev.columns.map((c) => [c.name, c]));
       const currColNames = new Set(curr.columns.map((c) => c.name));
 
       for (const col of curr.columns) {
-        if (!prevColNames.has(col.name)) {
+        const before = prevCols.get(col.name);
+        if (!before) {
           events.push({
             monitoredDbId,
             eventType: "add_column",
             objectName: `${key}.${col.name}`,
             detectedAt: now,
             details: { columnName: col.name, dataType: col.type, nullable: col.nullable },
+          });
+        } else if (before.type !== col.type || before.nullable !== col.nullable) {
+          events.push({
+            monitoredDbId,
+            eventType: "alter_column",
+            objectName: `${key}.${col.name}`,
+            detectedAt: now,
+            details: { columnName: col.name, from: describeColumn(before), to: describeColumn(col) },
           });
         }
       }
@@ -204,25 +215,34 @@ export async function collectSchemaDiff(
             eventType: "drop_column",
             objectName: `${key}.${col.name}`,
             detectedAt: now,
-            details: { columnName: col.name },
+            details: { columnName: col.name, dataType: col.type },
           });
         }
       }
     }
 
-    // Detect index additions/removals
-    const prevIdxNames = new Set(prevIndexes.map((i) => `${i.schema}.${i.indexName}`));
+    // Detect index changes
+    const prevIdx = new Map(prevIndexes.map((i) => [`${i.schema}.${i.indexName}`, i]));
     const currIdxNames = new Set(currentIndexes.map((i) => `${i.schema}.${i.indexName}`));
 
     for (const idx of currentIndexes) {
       const key = `${idx.schema}.${idx.indexName}`;
-      if (!prevIdxNames.has(key)) {
+      const before = prevIdx.get(key);
+      if (!before) {
         events.push({
           monitoredDbId,
           eventType: "create_index",
           objectName: key,
           detectedAt: now,
           details: { tableName: idx.tableName, definition: idx.definition, isUnique: idx.isUnique },
+        });
+      } else if (before.definition !== idx.definition) {
+        events.push({
+          monitoredDbId,
+          eventType: "alter_index",
+          objectName: key,
+          detectedAt: now,
+          details: { tableName: idx.tableName, from: before.definition, to: idx.definition },
         });
       }
     }
@@ -235,7 +255,7 @@ export async function collectSchemaDiff(
           eventType: "drop_index",
           objectName: key,
           detectedAt: now,
-          details: { tableName: idx.tableName },
+          details: { tableName: idx.tableName, definition: idx.definition },
         });
       }
     }

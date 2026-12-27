@@ -8,6 +8,41 @@ import * as crypto from "crypto";
    Spec §2.2 — "Channels (later): PagerDuty, generic webhook, Teams"
    =================================================================== */
 
+export interface SendResult {
+  success: boolean;
+  /** Why it wasn't delivered. */
+  error?: string;
+}
+
+const failed = (service: string, reason: unknown): SendResult => ({
+  success: false,
+  error: typeof reason === "number" ? `${service} answered with status ${reason}` : `Couldn't reach ${service}: ${reason instanceof Error ? reason.message : reason}`,
+});
+
+/** What a test message contains. */
+const testAlert = (databaseName: string): AlertPayload => ({
+  alertType: "test",
+  severity: "warning",
+  databaseName,
+  environment: "test",
+  rootCauseHint: "This is a test message from PG Vitals. Your alerts will arrive here.",
+  details: { test: true },
+  firedAt: new Date().toISOString(),
+});
+
+export const sendTestWebhook = (url: string, databaseName: string, log: FastifyBaseLogger, secret?: string) =>
+  sendWebhookAlert(url, testAlert(databaseName), log, secret);
+
+export const sendTestTeams = (url: string, databaseName: string, log: FastifyBaseLogger) =>
+  sendTeamsAlert(url, testAlert(databaseName), log);
+
+/** Opens an incident and closes it again. */
+export async function sendTestPagerDuty(routingKey: string, databaseName: string, log: FastifyBaseLogger): Promise<SendResult> {
+  const key = `test:${crypto.randomUUID()}`;
+  const opened = await sendPagerDutyAlert(routingKey, testAlert(databaseName), key, log);
+  return opened.success ? resolvePagerDutyAlert(routingKey, key, log) : opened;
+}
+
 /* ---------- Generic Webhook ---------- */
 
 /**
@@ -20,7 +55,7 @@ export async function sendWebhookAlert(
   alert: AlertPayload,
   log: FastifyBaseLogger,
   secret?: string
-): Promise<void> {
+): Promise<SendResult> {
   const body = JSON.stringify({
     alert_type: alert.alertType,
     alert_count: alert.alertCount ?? 1,
@@ -60,7 +95,7 @@ export async function sendWebhookAlert(
           { alertType: alert.alertType, database: alert.databaseName },
           "Webhook alert sent"
         );
-        return;
+        return { success: true };
       }
 
       if (response.status >= 500 && attempt === 0) {
@@ -76,7 +111,7 @@ export async function sendWebhookAlert(
         { status: response.status, body: text, alertType: alert.alertType },
         "Webhook delivery failed"
       );
-      return;
+      return failed("The webhook", response.status);
     } catch (err) {
       if (attempt === 0) {
         log.warn({ err, attempt }, "Webhook request failed, retrying once");
@@ -86,8 +121,10 @@ export async function sendWebhookAlert(
         { err, alertType: alert.alertType },
         "Webhook request failed after retry"
       );
+      return failed("the webhook", err);
     }
   }
+  return failed("the webhook", "no answer");
 }
 
 /* ---------- PagerDuty Events API v2 ---------- */
@@ -102,7 +139,7 @@ export async function sendPagerDutyAlert(
   alert: AlertPayload,
   dedupKey: string,
   log: FastifyBaseLogger
-): Promise<void> {
+): Promise<SendResult> {
   const severityMap: Record<string, string> = {
     critical: "critical",
     warning: "warning",
@@ -131,7 +168,7 @@ export async function sendPagerDutyAlert(
       : [],
   };
 
-  await postPagerDutyEvent(payload, log);
+  return postPagerDutyEvent(payload, log);
 }
 
 /** Closes the incident that was opened with this `dedupKey`. */
@@ -139,8 +176,8 @@ export async function resolvePagerDutyAlert(
   routingKey: string,
   dedupKey: string,
   log: FastifyBaseLogger
-): Promise<void> {
-  await postPagerDutyEvent(
+): Promise<SendResult> {
+  return postPagerDutyEvent(
     { routing_key: routingKey, event_action: "resolve", dedup_key: dedupKey },
     log
   );
@@ -150,7 +187,7 @@ export async function resolvePagerDutyAlert(
 async function postPagerDutyEvent(
   event: { event_action: string; dedup_key: string; [key: string]: unknown },
   log: FastifyBaseLogger
-): Promise<void> {
+): Promise<SendResult> {
   const context = { action: event.event_action, dedupKey: event.dedup_key };
 
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -164,7 +201,7 @@ async function postPagerDutyEvent(
 
       if (response.ok) {
         log.info(context, "PagerDuty event sent");
-        return;
+        return { success: true };
       }
 
       const retryable = response.status >= 500 || response.status === 429;
@@ -174,12 +211,14 @@ async function postPagerDutyEvent(
         { ...context, status: response.status, body: await response.text() },
         "PagerDuty delivery failed"
       );
-      return;
+      return failed("PagerDuty", response.status);
     } catch (err) {
       if (attempt === 0) continue;
       log.error({ ...context, err }, "PagerDuty request failed");
+      return failed("PagerDuty", err);
     }
   }
+  return failed("PagerDuty", "no answer");
 }
 
 /* ---------- Microsoft Teams (Adaptive Cards) ---------- */
@@ -192,7 +231,7 @@ export async function sendTeamsAlert(
   webhookUrl: string,
   alert: AlertPayload,
   log: FastifyBaseLogger
-): Promise<void> {
+): Promise<SendResult> {
   const color = alert.severity === "critical" ? "attention" : "warning";
   const severityEmoji = alert.severity === "critical" ? "🔴" : "🟡";
   const timestamp = new Date(alert.firedAt).toLocaleString();
@@ -255,16 +294,18 @@ export async function sendTeamsAlert(
         { status: response.status, body: text, alertType: alert.alertType },
         "Teams webhook delivery failed"
       );
-    } else {
-      log.info(
-        { alertType: alert.alertType, database: alert.databaseName },
-        "Teams alert sent"
-      );
+      return failed("Teams", response.status);
     }
+    log.info(
+      { alertType: alert.alertType, database: alert.databaseName },
+      "Teams alert sent"
+    );
+    return { success: true };
   } catch (err) {
     log.error(
       { err, alertType: alert.alertType },
       "Teams webhook request failed"
     );
+    return failed("Teams", err);
   }
 }

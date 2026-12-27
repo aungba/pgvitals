@@ -1,5 +1,6 @@
 import { and, eq, gt, lte, sql } from "drizzle-orm";
 import { db, dbHealthSnapshots, replicationSnapshots } from "@pgvitals/db";
+import { added } from "../lib/counters.js";
 
 /* ===================================================================
    Trends — how a database's key numbers moved during a period
@@ -22,9 +23,6 @@ export interface Trends {
   /** What happened in the whole period. Null when there is nothing to compare. */
   totals: { deadlocks: number | null; tempFileBytes: number | null; sizeChangeBytes: number | null };
 }
-
-/** PostgreSQL counts since the last reset, so a lower value means it started again from zero. */
-const added = (now: number, before: number) => (now >= before ? now - before : now);
 
 export async function trends(monitoredDbId: string, from: Date, to: Date): Promise<Trends> {
   const h = dbHealthSnapshots;

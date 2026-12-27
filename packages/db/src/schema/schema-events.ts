@@ -11,7 +11,7 @@ export const schemaEvents = pgTable("schema_events", {
   monitoredDbId: text("monitored_db_id")
     .notNull()
     .references(() => monitoredDatabases.id, { onDelete: "cascade" }),
-  eventType: text("event_type").notNull(), // create_table, drop_table, create_index, drop_index, alter_table, add_column, drop_column
+  eventType: text("event_type").notNull(), // create_table, drop_table, create_index, drop_index, alter_index, add_column, drop_column, alter_column
   objectName: text("object_name").notNull(), // e.g. "public.users" or "public.users_email_idx"
   detectedAt: timestamp("detected_at", { withTimezone: true }).notNull().defaultNow(),
   details: jsonb("details"), // extra info like column name, data type, etc.

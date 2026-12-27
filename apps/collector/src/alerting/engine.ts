@@ -5,21 +5,14 @@ import type { CollectionResult } from "../collector/connection-collector.js";
 import type { GeneratedHint } from "../collector/rules-engine.js";
 import { alertSource, generateFingerprint, hintToAlertType, type AlertSource, type AlertType } from "./fingerprint.js";
 import { sendSlackAlert, type AlertPayload } from "./notifier.js";
-import { sendEmailAlert, type EmailConfig } from "./email-notifier.js";
+import { isOn, type ChannelsConfig } from "./channels.js";
+import { sendEmailAlert } from "./email-notifier.js";
 import { sendWebhookAlert, resolvePagerDutyAlert, sendPagerDutyAlert, sendTeamsAlert } from "./webhook-notifier.js";
 import { config } from "../config.js";
 
 /* ===================================================================
    Alerting Engine — evaluates hints, deduplicates, fires alerts
    =================================================================== */
-
-interface ChannelsConfig {
-  slack?: { webhookUrl: string };
-  email?: EmailConfig;
-  webhook?: { url: string; secret?: string };
-  pagerduty?: { routingKey: string };
-  teams?: { webhookUrl: string };
-}
 
 interface DetectedAlert {
   hint: GeneratedHint;
@@ -128,10 +121,11 @@ export async function evaluateHintsForDb(
       sent.length === 0 ||
       (worst.severity === "critical" && !sent.some((a) => a.severity === "critical"));
 
+    const ids = new Map<string, string>();
     for (const { hint, severity, fingerprint } of found) {
       const existing = openAlerts.find((a) => a.fingerprint === fingerprint);
       if (!existing) {
-        await db.insert(alerts).values({
+        const [created] = await db.insert(alerts).values({
           monitoredDbId,
           alertType,
           severity,
@@ -140,11 +134,13 @@ export async function evaluateHintsForDb(
           rootCauseHint: hint.description,
           firedAt: now,
           lastNotifiedAt: notify ? now : null,
-        });
+        }).returning({ id: alerts.id });
+        ids.set(fingerprint, created.id);
         log.info({ monitoredDbId, alertType, fingerprint }, "New alert fired");
         continue;
       }
 
+      ids.set(fingerprint, existing.id);
       const gotWorse = existing.severity === "warning" && severity === "critical";
       if (!notify && !gotWorse) continue;
       await db
@@ -169,7 +165,7 @@ export async function evaluateHintsForDb(
         (others > 0 ? `\n\nAnd ${others} more ${others === 1 ? "alert" : "alerts"} of this type.` : ""),
       details: worst.hint.metadata,
       firedAt: now.toISOString(),
-      dashboardUrl: `${config.dashboardBaseUrl}/databases/${monitoredDbId}/alerts`,
+      dashboardUrl: `${config.dashboardBaseUrl}/databases/${monitoredDbId}/alerts?alert=${ids.get(worst.fingerprint)}`,
       alertCount: found.length,
     }, pagerDutyKey(alertType, monitoredDbId), log);
   }
@@ -197,6 +193,7 @@ export async function evaluateHintsForDb(
   for (const alertType of resolvedTypes) {
     if (stillOpen.has(alertType)) continue;
     const channels = ruleMap.get(alertType)?.channels as ChannelsConfig | undefined;
+    // Also when the channel is off by now, or its incident would stay open for good
     if (channels?.pagerduty?.routingKey) {
       await resolvePagerDutyAlert(channels.pagerduty.routingKey, pagerDutyKey(alertType, monitoredDbId), log);
     }
@@ -213,27 +210,27 @@ async function dispatchNotification(
   log: FastifyBaseLogger
 ): Promise<void> {
   // Slack
-  if (channels?.slack?.webhookUrl) {
+  if (isOn(channels?.slack) && channels.slack?.webhookUrl) {
     await sendSlackAlert(channels.slack.webhookUrl, payload, log);
   }
 
   // Email
-  if (channels?.email?.smtpHost && channels.email.toAddresses?.length > 0) {
+  if (isOn(channels?.email) && channels.email?.smtpHost && channels.email.toAddresses?.length > 0) {
     await sendEmailAlert(channels.email, payload, log);
   }
 
   // Generic Webhook
-  if (channels?.webhook?.url) {
+  if (isOn(channels?.webhook) && channels.webhook?.url) {
     await sendWebhookAlert(channels.webhook.url, payload, log, channels.webhook.secret);
   }
 
   // PagerDuty
-  if (channels?.pagerduty?.routingKey) {
+  if (isOn(channels?.pagerduty) && channels.pagerduty?.routingKey) {
     await sendPagerDutyAlert(channels.pagerduty.routingKey, payload, dedupKey, log);
   }
 
   // Microsoft Teams
-  if (channels?.teams?.webhookUrl) {
+  if (isOn(channels?.teams) && channels.teams?.webhookUrl) {
     await sendTeamsAlert(channels.teams.webhookUrl, payload, log);
   }
 }

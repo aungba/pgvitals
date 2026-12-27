@@ -1,114 +1,48 @@
 import type { FastifyInstance } from "fastify";
-import { db, logInsights, dbErrorStats, monitoredDatabases } from "@pgvitals/db";
-import { eq, desc, and, gte, or, ilike, type SQL } from "drizzle-orm";
+import { db, logInsights } from "@pgvitals/db";
+import { and, desc, eq, gt, lte } from "drizzle-orm";
+import { eventCounts } from "../collector/event-counts.js";
+import { verifyDbOwnership } from "../lib/db-ownership.js";
+import { parsePeriod, type PeriodQuerystring } from "../lib/period.js";
 import { authMiddleware } from "../middleware/auth.js";
+import { getLimits } from "../middleware/plan-limits.js";
 
 /* ===================================================================
-   Log Insights Routes — Phase 8
+   Log Insights Routes — deadlocks, rollbacks and other events, counted
+   by PostgreSQL. Its log files aren't read.
    =================================================================== */
 
-async function verifyDbOwnership(dbId: string, orgId: string): Promise<boolean> {
-  const [mdb] = await db
-    .select({ id: monitoredDatabases.id })
-    .from(monitoredDatabases)
-    .where(and(eq(monitoredDatabases.id, dbId), eq(monitoredDatabases.orgId, orgId)))
-    .limit(1);
-  return !!mdb;
-}
+const MAX_EVENTS = 1000;
 
 export default async function logInsightRoutes(app: FastifyInstance): Promise<void> {
   /**
-   * GET /api/databases/:id/log-insights
-   * Recent log insights (errors, warnings) for a database.
+   * GET /api/databases/:id/log-insights — What was noticed in a period, newest first.
+   * Query: from (ISO), to (ISO, default now). `complete` is false when there was more.
    */
-  app.get<{
-    Params: { id: string };
-    Querystring: { hours?: string; severity?: string; errorType?: string; filter?: string };
-  }>(
+  app.get<{ Params: { id: string }; Querystring: PeriodQuerystring }>(
     "/api/databases/:id/log-insights",
     { preHandler: [authMiddleware] },
     async (request, reply) => {
       try {
         const { id } = request.params;
-        const hours = Math.min(parseInt(request.query.hours ?? "24", 10), 168);
-        const { severity, errorType, filter } = request.query;
-
         if (!await verifyDbOwnership(id, request.auth.orgId)) {
           return reply.status(404).send({ error: "Database not found" });
         }
+        const { planTier, isTrialActive } = request.auth;
+        const period = parsePeriod(request.query, getLimits(planTier, isTrialActive).retentionDays);
+        if ("error" in period) return reply.status(400).send(period);
 
-        const since = new Date(Date.now() - hours * 60 * 60 * 1000);
-        const conditions: SQL[] = [
-          eq(logInsights.monitoredDbId, id),
-          gte(logInsights.capturedAt, since),
-        ];
-
-        // 1. Handle severity query parameter
-        if (severity) {
-          const sLower = severity.toLowerCase();
-          if (sLower === "critical" || sLower === "error") {
-            conditions.push(eq(logInsights.severity, "error"));
-          } else if (sLower === "warning" || sLower === "info") {
-            conditions.push(eq(logInsights.severity, sLower as "warning" | "info"));
-          } else {
-            // Severity was passed an errorType (e.g. ?severity=deadlock)
-            conditions.push(
-              or(
-                eq(logInsights.errorType, severity),
-                ilike(logInsights.errorType, `%${severity}%`)
-              )!
-            );
-          }
-        }
-
-        // 2. Handle errorType query parameter
-        if (errorType && errorType !== "all") {
-          conditions.push(
-            or(
-              eq(logInsights.errorType, errorType),
-              ilike(logInsights.errorType, `%${errorType}%`)
-            )!
-          );
-        }
-
-        // 3. Handle generic filter parameter
-        if (filter && filter !== "all") {
-          const fLower = filter.toLowerCase();
-          if (fLower === "critical" || fLower === "error") {
-            conditions.push(eq(logInsights.severity, "error"));
-          } else if (fLower === "warning" || fLower === "info") {
-            conditions.push(eq(logInsights.severity, fLower as "warning" | "info"));
-          } else {
-            conditions.push(
-              or(
-                eq(logInsights.errorType, filter),
-                ilike(logInsights.errorType, `%${filter}%`),
-                ilike(logInsights.errorMessage, `%${filter}%`)
-              )!
-            );
-          }
-        }
-
+        const l = logInsights;
         const insights = await db
-          .select()
-          .from(logInsights)
-          .where(and(...conditions))
-          .orderBy(desc(logInsights.capturedAt))
-          .limit(500);
-
-        return reply.send({
-          insights: insights.map((i) => ({
-            id: i.id,
-            capturedAt: i.capturedAt.toISOString(),
-            severity: i.severity,
-            errorType: i.errorType,
-            errorMessage: i.errorMessage,
-            errorCount: i.errorCount,
-            sampleQuery: i.sampleQuery,
-            databaseName: i.databaseName,
-            userName: i.userName,
-          })),
-        });
+          .select({
+            id: l.id, capturedAt: l.capturedAt, severity: l.severity, errorType: l.errorType, errorMessage: l.errorMessage,
+            errorCount: l.errorCount, sampleQuery: l.sampleQuery, databaseName: l.databaseName, userName: l.userName,
+          })
+          .from(l)
+          .where(and(eq(l.monitoredDbId, id), gt(l.capturedAt, period.from), lte(l.capturedAt, period.to)))
+          .orderBy(desc(l.capturedAt))
+          .limit(MAX_EVENTS + 1);
+        return reply.send({ insights: insights.slice(0, MAX_EVENTS), complete: insights.length <= MAX_EVENTS });
       } catch (err) {
         request.log.error({ err }, "Failed to get log insights");
         return reply.status(500).send({ error: "Failed to get log insights" });
@@ -117,55 +51,22 @@ export default async function logInsightRoutes(app: FastifyInstance): Promise<vo
   );
 
   /**
-   * GET /api/databases/:id/error-stats
-   * Error stats history for charting.
+   * GET /api/databases/:id/error-stats — Deadlocks, rollbacks, conflicts and temp files in a period.
+   * Query: from (ISO), to (ISO, default now).
    */
-  app.get<{
-    Params: { id: string };
-    Querystring: { hours?: string };
-  }>(
+  app.get<{ Params: { id: string }; Querystring: PeriodQuerystring }>(
     "/api/databases/:id/error-stats",
     { preHandler: [authMiddleware] },
     async (request, reply) => {
       try {
         const { id } = request.params;
-        const hours = Math.min(parseInt(request.query.hours ?? "24", 10), 168);
-
         if (!await verifyDbOwnership(id, request.auth.orgId)) {
           return reply.status(404).send({ error: "Database not found" });
         }
-
-        const since = new Date(Date.now() - hours * 60 * 60 * 1000);
-
-        const stats = await db
-          .select({
-            capturedAt: dbErrorStats.capturedAt,
-            deadlocksCount: dbErrorStats.deadlocksCount,
-            conflictsCount: dbErrorStats.conflictsCount,
-            rollbacksCount: dbErrorStats.rollbacksCount,
-            tempFilesCount: dbErrorStats.tempFilesCount,
-            tempFilesBytes: dbErrorStats.tempFilesBytes,
-          })
-          .from(dbErrorStats)
-          .where(
-            and(
-              eq(dbErrorStats.monitoredDbId, id),
-              gte(dbErrorStats.capturedAt, since)
-            )
-          )
-          .orderBy(dbErrorStats.capturedAt)
-          .limit(2000);
-
-        return reply.send({
-          stats: stats.map((s) => ({
-            capturedAt: s.capturedAt.toISOString(),
-            deadlocksCount: s.deadlocksCount,
-            conflictsCount: s.conflictsCount,
-            rollbacksCount: s.rollbacksCount,
-            tempFilesCount: s.tempFilesCount,
-            tempFilesBytes: s.tempFilesBytes,
-          })),
-        });
+        const { planTier, isTrialActive } = request.auth;
+        const period = parsePeriod(request.query, getLimits(planTier, isTrialActive).retentionDays);
+        if ("error" in period) return reply.status(400).send(period);
+        return reply.send(await eventCounts(id, period.from, period.to));
       } catch (err) {
         request.log.error({ err }, "Failed to get error stats");
         return reply.status(500).send({ error: "Failed to get error stats" });

@@ -4,16 +4,18 @@ import { eq, desc, and } from "drizzle-orm";
 import { decrypt } from "../lib/encryption.js";
 import { safeQuery } from "../lib/safe-query.js";
 import { redactQueryLiterals } from "../lib/redact-query.js";
+import { added } from "../lib/counters.js";
+import { readCheckpoints } from "./checkpoints.js";
 import { config } from "../config.js";
 
 /* ===================================================================
    Log Insights Collector — Phase 8
 
-   Collects error/warning signals from PostgreSQL system views:
+   Collects error/warning signals from PostgreSQL system views. It doesn't
+   read log files, which managed databases don't offer over SQL:
    1. pg_stat_database — aggregate counters (deadlocks, conflicts, rollbacks)
    2. pg_stat_activity — currently errored sessions (if any)
-   3. pg_stat_database_conflicts — replication conflict breakdown
-   4. pg_catalog.pg_stat_bgwriter — checkpoint pressure
+   3. The checkpoint counters — checkpoint pressure
    =================================================================== */
 
 /** Aggregated stats from pg_stat_database */
@@ -33,12 +35,6 @@ interface ErrorSessionRow {
   query: string | null;
   wait_event_type: string | null;
   wait_event: string | null;
-}
-
-/** Checkpoint stats from pg_stat_bgwriter */
-interface BgWriterRow {
-  checkpoints_req: string;
-  buffers_backend: string;
 }
 
 const DB_STATS_QUERY = `
@@ -61,17 +57,10 @@ SELECT
   wait_event_type,
   wait_event
 FROM pg_stat_activity
-WHERE state = 'idle in transaction (aborted)'
-   OR (wait_event_type = 'Lock' AND state = 'active')
+WHERE datname = current_database()
+  AND (state = 'idle in transaction (aborted)' OR (wait_event_type = 'Lock' AND state = 'active'))
 ORDER BY backend_start
 LIMIT 50
-`;
-
-const BGWRITER_QUERY = `
-SELECT
-  checkpoints_req::text,
-  buffers_backend::text
-FROM pg_stat_bgwriter
 `;
 
 /**
@@ -123,15 +112,12 @@ export async function collectLogInsights(
       const currentTempBytes = parseFloat(stats.temp_bytes) || 0;
 
       // Compute deltas (handle counter resets from server restart, establish baseline on first run)
-      const deltaDeadlocks = prev
-        ? (currentDeadlocks >= prev.deadlocksCount ? currentDeadlocks - prev.deadlocksCount : currentDeadlocks)
-        : 0;
-      const deltaConflicts = prev
-        ? (currentConflicts >= prev.conflictsCount ? currentConflicts - prev.conflictsCount : currentConflicts)
-        : 0;
-      const deltaRollbacks = prev
-        ? (currentRollbacks >= prev.rollbacksCount ? currentRollbacks - prev.rollbacksCount : currentRollbacks)
-        : 0;
+      const deltaDeadlocks = prev ? added(currentDeadlocks, prev.deadlocksCount) : 0;
+      const deltaConflicts = prev ? added(currentConflicts, prev.conflictsCount) : 0;
+      const deltaRollbacks = prev ? added(currentRollbacks, prev.rollbacksCount) : 0;
+
+      // Optional: not every server allows reading them
+      const checkpoints = await readCheckpoints(connectionString).catch(() => null);
 
       await db.insert(dbErrorStats).values({
         monitoredDbId,
@@ -141,7 +127,8 @@ export async function collectLogInsights(
         rollbacksCount: currentRollbacks,
         tempFilesCount: currentTempFiles,
         tempFilesBytes: currentTempBytes,
-        checkpointWarnings: 0,
+        // Counts since the last reset, like the others
+        checkpointWarnings: checkpoints?.requested ?? prev?.checkpointWarnings ?? 0,
       });
 
       // Generate log insight entries for significant deltas
@@ -199,50 +186,20 @@ export async function collectLogInsights(
         });
       }
 
-      // 2. Check for checkpoint pressure
-      try {
-        const [bgw] = await safeQuery<BgWriterRow[]>(
-          connectionString,
-          BGWRITER_QUERY,
-          { timeoutMs: 5000 }
-        );
-        if (bgw) {
-          const reqCheckpoints = parseInt(bgw.checkpoints_req, 10) || 0;
-          const backendBuffers = parseInt(bgw.buffers_backend, 10) || 0;
-
-          if (prev && reqCheckpoints > (prev.checkpointWarnings || 0) + 5) {
-            insights.push({
-              monitoredDbId,
-              capturedAt: now,
-              severity: "warning",
-              errorType: "checkpoint_pressure",
-              errorMessage: `High checkpoint request rate detected (${reqCheckpoints} requested checkpoints). Consider increasing checkpoint_completion_target or shared_buffers.`,
-              errorCount: reqCheckpoints,
-              sampleQuery: null,
-              databaseName: null,
-              userName: null,
-            });
-          }
-
-          // Update checkpoint count
-          if (stats) {
-            await db
-              .insert(dbErrorStats)
-              .values({
-                monitoredDbId,
-                capturedAt: new Date(now.getTime() + 1), // avoid PK conflict
-                deadlocksCount: currentDeadlocks,
-                conflictsCount: currentConflicts,
-                rollbacksCount: currentRollbacks,
-                tempFilesCount: currentTempFiles,
-                tempFilesBytes: currentTempBytes,
-                checkpointWarnings: reqCheckpoints,
-              })
-              .onConflictDoNothing();
-          }
-        }
-      } catch {
-        // bgwriter stats optional
+      // 2. Check for checkpoint pressure. A count of 0 before can also mean that it couldn't be read
+      const requested = checkpoints && prev?.checkpointWarnings ? added(checkpoints.requested, prev.checkpointWarnings) : 0;
+      if (requested > 5) {
+        insights.push({
+          monitoredDbId,
+          capturedAt: now,
+          severity: "warning",
+          errorType: "checkpoint_pressure",
+          errorMessage: `${requested} checkpoints started early since last check, because the WAL reached max_wal_size`,
+          errorCount: requested,
+          sampleQuery: null,
+          databaseName: null,
+          userName: null,
+        });
       }
 
       // 3. Check for error-state sessions
@@ -267,7 +224,7 @@ export async function collectLogInsights(
             capturedAt: now,
             severity: abortedSessions.length > 5 ? "error" : "warning",
             errorType: "aborted_transaction",
-            errorMessage: `${abortedSessions.length} session(s) in 'idle in transaction (aborted)' state — these hold locks and consume connections`,
+            errorMessage: `${abortedSessions.length} session(s) in 'idle in transaction (aborted)' state — each keeps a connection until it rolls back`,
             errorCount: abortedSessions.length,
             sampleQuery: redactQueryLiterals(abortedSessions[0]?.query ?? "") || null,
             databaseName: abortedSessions[0]?.datname ?? null,
@@ -304,7 +261,7 @@ export async function collectLogInsights(
       }
     }
   } catch (err) {
-    log.debug(
+    log.warn(
       { err, monitoredDbId },
       "Failed to collect log insights"
     );

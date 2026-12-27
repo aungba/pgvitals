@@ -30,6 +30,11 @@ export function assertReadOnly(sql: string): void {
   }
 }
 
+/** Marks our own statements, so that pg_stat_statements can tell them from the customer's. */
+export const OWN_QUERY = "/* pgvitals */";
+/** After the first word: some PostgreSQL versions leave out a comment before it. */
+const markOwn = (sql: string) => sql.replace(/^((?:\s|\/\*[\s\S]*?\*\/|--.*\n)*\w+)/, `$1 ${OWN_QUERY}`);
+
 /**
  * Runs one statement in a read-only transaction, so Postgres itself refuses writes.
  *
@@ -40,7 +45,7 @@ export function assertReadOnly(sql: string): void {
 export function queryReadOnly<T>(client: postgres.Sql, sql: string): Promise<T> {
   // `simple` is missing from the driver's types
   const options = { simple: false, prepare: false } as postgres.UnsafeQueryOptions;
-  return client.begin("read only", (tx) => tx.unsafe(sql, [], options)) as Promise<T>;
+  return client.begin("read only", (tx) => tx.unsafe(markOwn(sql), [], options)) as Promise<T>;
 }
 
 export interface SafeQueryOptions {

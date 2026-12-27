@@ -4,7 +4,7 @@ import { db, queryStats, monitoredDatabases } from "@pgvitals/db";
 import { eq } from "drizzle-orm";
 import { decrypt } from "../lib/encryption.js";
 import { getRedis } from "../lib/redis.js";
-import { safeQuery } from "../lib/safe-query.js";
+import { OWN_QUERY, safeQuery } from "../lib/safe-query.js";
 import { redactUtilityLiterals } from "../lib/redact-query.js";
 import { config } from "../config.js";
 
@@ -17,6 +17,7 @@ import { busiest, diffReadings, type Counters, type Reading } from "./query-coun
 
 /** Raw row from pg_stat_statements */
 interface PgStatStatementsRow {
+  position: number;
   userid: string;
   queryid: string;
   query_text: string;
@@ -41,6 +42,8 @@ SELECT 1 FROM pg_extension WHERE extname = 'pg_stat_statements'
 const TOP_QUERIES = 100;
 /** Room for statements that are dropped once their text is known. */
 const SPARE_QUERIES = 10;
+/** At most this many of those are our own. */
+const OWN_QUERIES = 100;
 
 /** Every statement's counters. Leaving the text out (false) keeps this cheap for thousands of them. */
 const COUNTERS_QUERY = `
@@ -61,6 +64,7 @@ GROUP BY 1
 /** The statements with the most time overall, plus the given ones ("userid:queryid"). */
 const statementsQuery = (keys: string[]) => `
 SELECT
+  position::int,
   userid::text,
   queryid::text,
   LEFT(query, 2000) AS query_text,
@@ -84,6 +88,9 @@ FROM (
   -- The view covers every database on the server
   AND dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
   AND query NOT LIKE '%pg_stat_statements%'
+  -- Our own statements, and how each of them starts
+  AND query NOT LIKE '%${OWN_QUERY}%'
+  AND query <> 'begin read only'
   AND calls > 0
 ) s
 WHERE position <= ${TOP_QUERIES}
@@ -174,11 +181,11 @@ export async function collectQueryStats(
   let reading: Awaited<ReturnType<typeof readPeriod>>;
   try {
     reading = await readPeriod(monitoredDbId, monitoredDb.connectionStringEncrypted, connectionString);
-    rows = await safeQuery<PgStatStatementsRow[]>(
-      connectionString,
-      statementsQuery(reading.period ? busiest(reading.period.counters, TOP_QUERIES + SPARE_QUERIES) : []),
-      { timeoutMs: 15000 }
-    );
+    const asked = reading.period ? busiest(reading.period.counters, TOP_QUERIES + SPARE_QUERIES + OWN_QUERIES) : [];
+    const found = await safeQuery<PgStatStatementsRow[]>(connectionString, statementsQuery(asked), { timeoutMs: 15000 });
+    const others = new Set(found.map((r) => `${r.userid}:${r.queryid}`));
+    const wanted = new Set(asked.filter((key) => others.has(key)).slice(0, TOP_QUERIES + SPARE_QUERIES));
+    rows = found.filter((r) => r.position <= TOP_QUERIES || wanted.has(`${r.userid}:${r.queryid}`));
   } catch (err: unknown) {
     // pg_stat_statements extension may exist in pg_extension but the module
     // isn't loaded via shared_preload_libraries (PG error code 55000).

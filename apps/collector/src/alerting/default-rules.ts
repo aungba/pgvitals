@@ -1,5 +1,6 @@
 import { alertRules, db, monitoredDatabases } from "@pgvitals/db";
 import { asc, eq } from "drizzle-orm";
+import type { ChannelsConfig } from "./channels.js";
 import type { AlertType } from "./fingerprint.js";
 
 /* ===================================================================
@@ -53,18 +54,17 @@ export function formatAlertType(type: string): string {
   return ALERT_TYPE_NAMES[type as AlertType] ?? type;
 }
 
-type Channels = Record<string, unknown>;
 
 /**
  * A database's channels. They are stored on each rule, and older versions saved them one
  * rule at a time, so rules can differ: `differ` says so and `channels` combines them.
  */
-export function databaseChannels(rules: Array<{ channels: unknown; updatedAt: Date }>): { channels: Channels; differ: boolean } {
+export function databaseChannels(rules: Array<{ channels: unknown; updatedAt: Date }>): { channels: ChannelsConfig; differ: boolean } {
   const all = [...rules]
     .sort((a, b) => a.updatedAt.getTime() - b.updatedAt.getTime())
-    .map((r) => (r.channels ?? {}) as Channels);
-  const channels: Channels = Object.assign({}, ...all); // the latest saved wins
-  const asText = (c: Channels) => JSON.stringify(Object.keys(c).sort().map((k) => [k, c[k]]));
+    .map((r) => (r.channels ?? {}) as ChannelsConfig);
+  const channels: ChannelsConfig = Object.assign({}, ...all); // the latest saved wins
+  const asText = (c: ChannelsConfig) => JSON.stringify(Object.keys(c).sort().map((k) => [k, c[k as keyof ChannelsConfig]]));
   return { channels, differ: all.some((c) => asText(c) !== asText(channels)) };
 }
 

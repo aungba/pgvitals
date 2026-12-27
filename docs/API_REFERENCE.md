@@ -87,8 +87,15 @@ PG Vitals exposes a fully documented REST and Server-Sent Events (SSE) API built
 | :--- | :--- | :--- |
 | `GET` | `/api/databases/:id/hints` | Retrieve active diagnostic hints (connection hogs, blocking chains, idle transactions) |
 | `GET` | `/api/databases/:id/hints/history` | Retrieve historical diagnostic incidents with timeframe filtering |
-| `GET` | `/api/databases/:id/alerts` | List configured alert rules and notification channels |
-| `POST` | `/api/databases/:id/alerts` | Create or update alert channels (Slack, PagerDuty, Email, Webhook) |
+| `GET` | `/api/databases/:id/alerts` | List alerts (`status=active\|resolved`, `from`, `to`, `limit`, `offset`). Answers `{ alerts, total }` |
+| `GET` | `/api/databases/:id/alerts/:alertId` | One alert |
+| `GET` | `/api/databases/:id/alert-rules` | Alert rules and channels. Saved secrets are only named, never sent |
+| `POST` | `/api/databases/:id/alert-rules` | Create or change a rule (`alertType`, `thresholdValue`, `cooldownMinutes`, `enabled`) |
+| `PUT` | `/api/databases/:id/alert-channels` | Set the channels. A secret that is missing or empty stays as saved, and `null` removes it |
+| `POST` | `/api/databases/:id/alert-rules/test` | Send a test to one channel (`channel`, `config`) |
+| `GET` | `/api/databases/:id/log-insights` | Server events of a period (`from`, `to`). Answers `{ insights, complete }` |
+| `GET` | `/api/databases/:id/error-stats` | Counts of a period (`from`, `to`). Answers `{ points, totals, checkedAt }` |
+| `GET` | `/api/databases/:id/schema-events` | Schema changes of a period (`from`, `to`, `limit` up to 1,000). Answers `{ events, total, checkedAt }` |
 | `POST` | `/api/databases/:id/sessions/:pid/terminate` | Terminate a blocking backend process (`pg_terminate_backend`) |
 | `POST` | `/api/slack/actions` | Handle Slack interactive button actions (e.g. ChatOps termination) |
 
