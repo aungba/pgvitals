@@ -1120,6 +1120,7 @@ pm2 status
 | SSL certificate expired | `sudo certbot renew` | Check cron: `systemctl list-timers \| grep certbot` |
 | High memory usage | `pm2 monit` | PM2 auto-restarts at 512MB; check for leaks |
 | Migrations fail | Check `packages/db/.env` exists | `cp .env packages/db/.env && pnpm db:migrate` |
+| Jenkins stops with "Database migration failed" | The error above that message in the build log | Fix the cause and build again; PM2 was not restarted. "already exists" means the `drizzle.__drizzle_migrations` table does not list migrations that were applied by hand |
 
 ### Useful Commands
 

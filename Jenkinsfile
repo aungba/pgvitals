@@ -138,15 +138,18 @@ pipeline {
                             # Always copy root .env to sub-apps to ensure latest keys are active
                             [ -f .env ] && cp -f .env apps/collector/.env || true
                             [ -f .env ] && cp -f .env apps/web/.env || true
+                            # The migration step reads its DATABASE_URL from here
+                            [ -f .env ] && cp -f .env packages/db/.env || true
                         '
                     """
 
-                    // 3. Run database migrations on the remote server (non-blocking if already applied)
+                    // 3. Run database migrations on the remote server. Already applied ones are skipped.
+                    //    Stop on failure: the new version must not start on an outdated database
                     sh """
                         ssh -i ${SSH_KEY} -o StrictHostKeyChecking=no ${env.DEPLOY_USER}@${env.DEPLOY_HOST} '
                             cd ${env.APP_DIR}
                             export PATH="/usr/local/bin:\$PATH"
-                            pnpm db:migrate || echo "⚠️  Migration had errors (tables may already exist) — continuing..."
+                            pnpm db:migrate || { echo "✗ Database migration failed. Deployment stopped before the restart."; exit 1; }
                         '
                     """
 

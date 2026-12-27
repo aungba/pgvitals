@@ -1537,7 +1537,8 @@ pnpm dev                          # Start collector (3001) + web (3000)
 - **Jenkins:** checkout → build and unit test in `node:22-slim` → rsync to the server → migrate → restart PM2 → health check
 - **PM2:** `pgvitals-collector` (compiled `dist/`) and `pgvitals-web` (`next start`), one instance each
 - **Nginx:** serves one domain, `/api/` and `/health` to the collector and everything else to Next.js
-- The pipeline does not run typecheck, lint or E2E tests, and it continues if a migration fails
+- A failed migration or an unusable encryption key stops the deployment before the PM2 restart
+- The pipeline does not run typecheck, lint or E2E tests
 
 ---
 
@@ -1634,11 +1635,10 @@ Found by comparing this spec with commit `5683a7c`. The Slack endpoint, Stripe b
 | `resolved` alert filter | `routes/alerts.ts` | Filters in memory after `LIMIT`, so it can return too few rows |
 | `is_active` is a varchar | `packages/db/src/schema/organizations.ts` | Should be boolean |
 | Three tables are never purged | `collector/retention.ts` | See §6.11 |
-| Migration failures do not stop a deploy | `Jenkinsfile` | The app can start on an outdated schema |
 
 ### Environment & Configuration Notes
 
 | Note | Detail |
 |------|--------|
-| `.env` copies | Copy the root `.env` to `apps/collector/.env` and `packages/db/.env` for local development; Jenkins copies it to both apps on deploy |
+| `.env` copies | Copy the root `.env` to `apps/collector/.env` and `packages/db/.env` for local development; Jenkins copies it to both apps and `packages/db` on deploy |
 | No Dockerfile in repo | Production uses PM2, not containers |
