@@ -1,6 +1,6 @@
 import type { FastifyBaseLogger } from "fastify";
 import { db, logInsights, dbErrorStats, monitoredDatabases } from "@pgvitals/db";
-import { eq, desc, and } from "drizzle-orm";
+import { eq, desc } from "drizzle-orm";
 import { decrypt } from "../lib/encryption.js";
 import { safeQuery } from "../lib/safe-query.js";
 import { redactQueryLiterals } from "../lib/redact-query.js";

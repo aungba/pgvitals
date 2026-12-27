@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { db, monitoredDatabases, organizations } from "@pgvitals/db";
+import { db, monitoredDatabases } from "@pgvitals/db";
 import { eq, and } from "drizzle-orm";
 import { encrypt } from "../lib/encryption.js";
 import { config } from "../config.js";

@@ -407,7 +407,7 @@ PG Vitals exposes a fully documented REST and Server-Sent Events API powered by 
 | :--- | :--- | :--- |
 | `GET` | `/api/databases/:id/overview` | Returns latest connection utilization, active sessions, and database health metrics. |
 | `GET` | `/api/databases/:id/live-sessions` | Server-Sent Events (SSE) stream pushing real-time active sessions and lock events. |
-| `GET` | `/api/databases/:id/rollups` | Fetches pre-aggregated `5m`, `1h`, or `1d` metric rollups over a specified time window. |
+| `GET` | `/api/databases/:id/rollups` | **Not available yet**: answers with an error. Use `/snapshots` for past numbers. |
 | `GET` | `/api/databases/:id/queries` | Queries `pg_stat_statements` delta metrics with P95/P99 latency calculations. |
 | `GET` | `/api/databases/:id/indexes` | Lists unused, duplicate, invalid (`indisvalid = false`), and bloat-affected indexes. |
 | `GET` | `/api/databases/:id/health` | Latest health numbers, 24 hours of them, and what was counted in those 24 hours. |

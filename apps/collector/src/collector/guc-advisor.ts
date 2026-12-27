@@ -157,7 +157,7 @@ const SETTINGS: Record<string, { category: Category; about: string; judge: Judge
   max_wal_size: {
     category: "wal", about: "How much WAL can collect before a checkpoint starts early. Early checkpoints write more.",
     judge: atLeast,
-    risk: (current, target) => `Needs up to ${inUnits(target - (target % BYTES.MB), BYTES)} of disk space for WAL, and recovery after a crash takes longer.`,
+    risk: (_current, target) => `Needs up to ${inUnits(target - (target % BYTES.MB), BYTES)} of disk space for WAL, and recovery after a crash takes longer.`,
   },
   checkpoint_completion_target: {
     category: "wal", about: "Spreads the writes of a checkpoint over the time until the next one.",

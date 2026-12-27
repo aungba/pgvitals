@@ -9,31 +9,18 @@
   --text-muted:      var(--c-muted);
 
   --brand:           var(--c-link);
-  --brand-strong:    var(--c-link-hover);
   --brand-dim:       color-mix(in srgb, var(--c-link) 10%, transparent);
   --accent:          var(--c-link);
-  --accent-dim:      var(--brand-dim);
 
   --signal-healthy:  #0B7A55;
-  --signal-idle:     #5A78DC;
-  --signal-warning:  #B65200;
-  --signal-critical: var(--c-critical);
-
   --signal-healthy-dim:  color-mix(in srgb, var(--signal-healthy) 12%, transparent);
-  --signal-idle-dim:     color-mix(in srgb, var(--signal-idle) 12%, transparent);
-  --signal-warning-dim:  color-mix(in srgb, var(--signal-warning) 12%, transparent);
-  --signal-critical-dim: color-mix(in srgb, var(--signal-critical) 12%, transparent);
 
   --shadow-sm: var(--c-shadow);
   --shadow-md: 0 4px 16px rgba(19, 26, 43, 0.10);
-  --shadow-lg: 0 8px 32px rgba(19, 26, 43, 0.18);
   --shadow-glow-brand: 0 0 0 transparent;
 
   --scrollbar-thumb: var(--c-control);
   --scrollbar-thumb-hover: var(--c-muted);
-  --tooltip-bg: var(--c-panel);
-  --tooltip-border: var(--c-line);
-  --row-hover: var(--c-hover);
 
   --gradient-brand: linear-gradient(var(--c-button), var(--c-button));
   --gradient-surface: none;
@@ -49,11 +36,9 @@
   --space-md: 16px;
   --space-lg: 24px;
   --space-xl: 32px;
-  --space-2xl: 48px;
 
   --transition-fast: 150ms cubic-bezier(0.4, 0, 0.2, 1);
   --transition-base: 250ms cubic-bezier(0.4, 0, 0.2, 1);
-  --transition-slow: 400ms cubic-bezier(0.4, 0, 0.2, 1);
 
   --font-sans: var(--font-ui);
   --font-mono: var(--font-code);
@@ -61,8 +46,6 @@
 
 [data-theme="dark"] {
   --signal-healthy: #4CCB9A;
-  --signal-idle:    #8FA6EE;
-  --signal-warning: #FFB06B;
 }
 
 /* ---------- CSS Reset ---------- */
@@ -177,10 +160,6 @@ h4 { font-size: 1.1rem; }
 }
 
 /* ---------- Utility ---------- */
-.text-secondary {
-  color: var(--text-secondary);
-}
-
 /* ---------- Animations ---------- */
 
 @keyframes fadeInUp {
@@ -232,7 +211,6 @@ h4 { font-size: 1.1rem; }
   --space-md: 10px;
   --space-lg: 14px;
   --space-xl: 18px;
-  --space-2xl: 28px;
 
   width: 100%;
   min-width: 0;

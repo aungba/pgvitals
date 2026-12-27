@@ -205,7 +205,7 @@ pgvitals/
 │       ├── src/app/
 │       │   ├── layout.tsx            # Root layout, fonts and theme
 │       │   ├── page.tsx              # All databases, or the landing page
-│       │   ├── styles/tokens.css     # Colors and fonts of the redesign
+│       │   ├── styles/tokens.css     # Colors and fonts
 │       │   ├── globals.css           # Base styles, and those of Billing and Pricing
 │       │   ├── fonts/                # Figtree, IBM Plex Mono
 │       │   ├── design/               # Preview of the shared components (404 in production)
@@ -220,7 +220,7 @@ pgvitals/
 │       │   │   ├── fleet.ts, connectionHistory.ts, timeMarks.ts, format.ts
 │       │   ├── components/
 │       │   │   ├── shell/               # Sidebar, database switcher, account menu
-│       │   │   ├── ui/                  # Shared components of the redesign
+│       │   │   ├── ui/                  # Shared components
 │       │   │   ├── Fleet.tsx            # All databases
 │       │   │   ├── now/                 # The state of one database at a moment
 │       │   │   ├── queries/             # The Queries page
@@ -1115,7 +1115,7 @@ The menu of a database is defined once, in `lib/navigation.ts`:
 | Health | Health, Pooler |
 | Events | Alerts, Server events (`/logs`), Schema |
 
-- A group opens its first page, and shows its pages while one of them is open. That list goes away as the redesign merges the pages.
+- A group opens its first page, and shows its pages while one of them is open.
 - The sidebar can be minimized to icons. Hovering or focusing an icon then shows its name and pages. The choice is kept in `localStorage` key `pgvitals-sidebar`.
 - Outside a database, the menu shows Databases, Team and Billing.
 - Menus close on Escape, on a chosen link, and when focus or a click goes elsewhere.
@@ -1437,7 +1437,7 @@ User fills form on /databases/new
 
 ### 10.1 Color Palette
 
-The app is being redesigned. `specs/redesign-mockup/` shows what each screen contains. Its look was replaced by the "Studio" look: colorful tiles, a connection ring, a blocking tree and a wide dark chart. The preview page `/design` (not in production) shows that look with every shared component. Text is 13 px and gaps are 10 px, to keep screens compact.
+The app was redesigned; only Billing and Pricing still have the old look, until pricing is set up. `specs/redesign-mockup/` shows what each screen contains. Its look was replaced by the "Studio" look: colorful tiles, a connection ring, a blocking tree and a wide dark chart. The preview page `/design` (not in production) shows that look with every shared component. Text is 13 px and gaps are 10 px, to keep screens compact.
 
 The colors are in `styles/tokens.css`, with one block per theme. New code uses these `--c-` names. The old names in `globals.css` (`--bg`, `--surface`, `--brand`…) point to them until the last old page is gone.
 

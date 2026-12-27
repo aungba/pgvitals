@@ -1,4 +1,4 @@
-import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
+import type { FastifyRequest, FastifyReply } from "fastify";
 import { db, organizations, users } from "@pgvitals/db";
 import { eq } from "drizzle-orm";
 import { config } from "../config.js";

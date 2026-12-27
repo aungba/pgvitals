@@ -114,10 +114,6 @@ export interface Session {
   blockingPid: number | null;
 }
 
-export interface SessionsResponse {
-  sessions: Session[];
-}
-
 export interface SnapshotsResponse {
   snapshots: Snapshot[];
 }
@@ -369,65 +365,6 @@ export async function getSnapshots(
   return data.snapshots ?? [];
 }
 
-export interface MetricRollup {
-  id: string;
-  monitoredDbId: string;
-  resolution: "5m" | "1h" | "1d";
-  bucket: string;
-  activeConnectionsAvg: number | null;
-  activeConnectionsMax: number | null;
-  connectionCountAvg: number | null;
-  connectionCountMax: number | null;
-  idleInTxnMax: number | null;
-  avgQueryTimeMs: number | null;
-  maxQueryTimeMs: number | null;
-  totalCalls: number | null;
-  createdAt: string;
-}
-
-export async function getRollups(
-  id: string,
-  resolution: "5m" | "1h" | "1d" = "5m",
-  hours = 24,
-  token?: string,
-): Promise<MetricRollup[]> {
-  const params = new URLSearchParams();
-  params.set("resolution", resolution);
-  params.set("hours", hours.toString());
-  const data = await request<{ rollups: MetricRollup[] }>(
-    `/api/databases/${id}/rollups?${params.toString()}`,
-    { token },
-  );
-  return data.rollups ?? [];
-}
-
-export function subscribeLiveSessions(
-  id: string,
-  token?: string,
-  onData?: (data: { snapshotId?: string; timestamp?: string; sessions: Session[] }) => void,
-  onError?: (err: Event) => void,
-): () => void {
-  const url = `${API_URL}/api/databases/${id}/live-sessions${token ? `?token=${encodeURIComponent(token)}` : ""}`;
-  const eventSource = new EventSource(url);
-
-  eventSource.onmessage = (event) => {
-    try {
-      const parsed = JSON.parse(event.data);
-      onData?.(parsed);
-    } catch {
-      // ignore parse errors
-    }
-  };
-
-  eventSource.onerror = (err) => {
-    onError?.(err);
-  };
-
-  return () => {
-    eventSource.close();
-  };
-}
-
 /** The newest first. `complete` is false when there were more. */
 export const getIncidents = (id: string, period: { from: string; to?: string }) =>
   request<{ incidents: Incident[]; complete: boolean; checkedAt: string | null }>(`/api/databases/${id}/hints?${new URLSearchParams(period)}`);
@@ -504,14 +441,6 @@ export async function getAlert(dbId: string, alertId: string): Promise<Alert> {
   return (await request<{ alert: Alert }>(`/api/databases/${dbId}/alerts/${encodeURIComponent(alertId)}`)).alert;
 }
 
-export async function getActiveAlerts(dbId: string, token?: string): Promise<Alert[]> {
-  const data = await request<{ alerts: Alert[] }>(
-    `/api/databases/${dbId}/alerts/active`,
-    { token },
-  );
-  return data.alerts ?? [];
-}
-
 export async function getAlertSettings(dbId: string, token?: string): Promise<AlertSettings> {
   return request<AlertSettings>(`/api/databases/${dbId}/alert-rules`, { token });
 }
@@ -545,34 +474,6 @@ export async function createAlertRule(
     { method: "POST", body: JSON.stringify(payload), token },
   );
   return data.rule;
-}
-
-export async function updateAlertRule(
-  dbId: string,
-  ruleId: string,
-  payload: {
-    thresholdValue?: number;
-    cooldownMinutes?: number;
-    enabled?: boolean;
-  },
-  token?: string,
-): Promise<AlertRule> {
-  const data = await request<{ rule: AlertRule }>(
-    `/api/databases/${dbId}/alert-rules/${ruleId}`,
-    { method: "PUT", body: JSON.stringify(payload), token },
-  );
-  return data.rule;
-}
-
-export async function deleteAlertRule(
-  dbId: string,
-  ruleId: string,
-  token?: string,
-): Promise<void> {
-  await request<{ success: boolean }>(
-    `/api/databases/${dbId}/alert-rules/${ruleId}`,
-    { method: "DELETE", token },
-  );
 }
 
 /** Sends a test message. The settings don't have to be saved. */

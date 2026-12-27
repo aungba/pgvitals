@@ -4,8 +4,7 @@
   gap: 10px;
 }
 
-.form p,
-.muted {
+.form p {
   color: var(--c-muted);
 }
 
