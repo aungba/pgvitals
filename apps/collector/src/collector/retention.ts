@@ -1,308 +1,93 @@
 import type { FastifyBaseLogger } from "fastify";
-import { db, snapshots, sessionsSnapshot, rootCauseHints, alerts, queryStats, explainCaptures, indexRecommendations, tableBloatStats, dbHealthSnapshots, querySuggestions, tableSizeHistory, replicationSnapshots, replicationSlotSnapshots, autovacuumStarvationEvents, logInsights, dbErrorStats, monitoredDatabases, organizations, queryPlanSnapshots, poolerSnapshots, schemaEvents, schemaSnapshots } from "@pgvitals/db";
-import { lt, and, isNotNull, eq, inArray } from "drizzle-orm";
+import {
+  alerts, autovacuumStarvationEvents, db, dbErrorStats, dbHealthSnapshots, explainCaptures, indexRecommendations, logInsights,
+  monitoredDatabases, organizations, poolerSnapshots, queryPlanSnapshots, queryStats, querySuggestions, replicationSlotSnapshots,
+  replicationSnapshots, rootCauseHints, schemaEvents, schemaSnapshots, sessionsSnapshot, snapshots, tableBloatStats, tableSizeHistory,
+} from "@pgvitals/db";
+import { and, eq, inArray, isNotNull, lt, type SQL } from "drizzle-orm";
+import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
+import { computeEffectivePlan } from "../middleware/auth.js";
+import { getLimits } from "../middleware/plan-limits.js";
 
 /* ===================================================================
-   Data Retention — purges old data beyond the retention window.
-   Respects per-org plan tiers: Free=24h, Pro=30d, Team=90d.
+   Data Retention — deletes data older than the organization's plan keeps:
+   1 day on Free, 30 days on Pro and during the trial, 90 days on Team
    =================================================================== */
 
-/** Retention days per plan tier (spec: Free=24h, Pro=30d, Team=90d) */
-const RETENTION_BY_TIER: Record<string, number> = {
-  free: 1,
-  pro: 30,
-  team: 90,
-};
-const DEFAULT_RETENTION_DAYS = 30;
+const DAY_MS = 24 * 60 * 60_000;
 
-/**
- * Builds a map of monitoredDbId → retentionDays based on the org's plan tier.
- */
-async function buildRetentionMap(
-  log: FastifyBaseLogger
-): Promise<Map<string, number>> {
-  const retentionMap = new Map<string, number>();
-
-  try {
-    const rows = await db
-      .select({
-        dbId: monitoredDatabases.id,
-        planTier: organizations.planTier,
-      })
-      .from(monitoredDatabases)
-      .innerJoin(organizations, eq(monitoredDatabases.orgId, organizations.id));
-
-    for (const row of rows) {
-      retentionMap.set(row.dbId, RETENTION_BY_TIER[row.planTier] ?? DEFAULT_RETENTION_DAYS);
-    }
-  } catch (err) {
-    log.warn({ err }, "Failed to build retention map, falling back to default retention");
-  }
-
-  return retentionMap;
+interface Purged {
+  table: PgTable;
+  time: PgColumn;
+  dbId: PgColumn;
+  /** Which old rows may go. The others stay whatever their age. */
+  only?: SQL;
 }
 
-/** Groups cutoff entries by their cutoff date to batch deletes */
-function groupCutoffs(cutoffByDb: Map<string, Date>): Map<number, { cutoff: Date; dbIds: string[] }> {
-  const groups = new Map<number, { cutoff: Date; dbIds: string[] }>();
-  for (const [dbId, cutoff] of cutoffByDb) {
-    const key = cutoff.getTime();
-    if (!groups.has(key)) {
-      groups.set(key, { cutoff, dbIds: [] });
-    }
-    groups.get(key)!.dbIds.push(dbId);
+const PURGED: Record<string, Purged> = {
+  sessions: { table: sessionsSnapshot, time: sessionsSnapshot.timestamp, dbId: sessionsSnapshot.monitoredDbId },
+  snapshots: { table: snapshots, time: snapshots.timestamp, dbId: snapshots.monitoredDbId },
+  hints: { table: rootCauseHints, time: rootCauseHints.detectedAt, dbId: rootCauseHints.monitoredDbId },
+  // An open alert stays until it is resolved
+  alerts: { table: alerts, time: alerts.firedAt, dbId: alerts.monitoredDbId, only: isNotNull(alerts.resolvedAt) },
+  queryStats: { table: queryStats, time: queryStats.capturedAt, dbId: queryStats.monitoredDbId },
+  explains: { table: explainCaptures, time: explainCaptures.capturedAt, dbId: explainCaptures.monitoredDbId },
+  indexRecommendations: {
+    table: indexRecommendations, time: indexRecommendations.detectedAt, dbId: indexRecommendations.monitoredDbId,
+    only: eq(indexRecommendations.dismissed, true),
+  },
+  tableBloat: { table: tableBloatStats, time: tableBloatStats.capturedAt, dbId: tableBloatStats.monitoredDbId },
+  health: { table: dbHealthSnapshots, time: dbHealthSnapshots.capturedAt, dbId: dbHealthSnapshots.monitoredDbId },
+  suggestions: {
+    table: querySuggestions, time: querySuggestions.detectedAt, dbId: querySuggestions.monitoredDbId,
+    only: eq(querySuggestions.dismissed, true),
+  },
+  tableSizes: { table: tableSizeHistory, time: tableSizeHistory.capturedAt, dbId: tableSizeHistory.monitoredDbId },
+  replication: { table: replicationSnapshots, time: replicationSnapshots.capturedAt, dbId: replicationSnapshots.monitoredDbId },
+  slots: { table: replicationSlotSnapshots, time: replicationSlotSnapshots.capturedAt, dbId: replicationSlotSnapshots.monitoredDbId },
+  logInsights: { table: logInsights, time: logInsights.capturedAt, dbId: logInsights.monitoredDbId },
+  errorStats: { table: dbErrorStats, time: dbErrorStats.capturedAt, dbId: dbErrorStats.monitoredDbId },
+  plans: { table: queryPlanSnapshots, time: queryPlanSnapshots.capturedAt, dbId: queryPlanSnapshots.monitoredDbId },
+  pooler: { table: poolerSnapshots, time: poolerSnapshots.capturedAt, dbId: poolerSnapshots.monitoredDbId },
+  schemaEvents: { table: schemaEvents, time: schemaEvents.detectedAt, dbId: schemaEvents.monitoredDbId },
+  schemaSnapshots: { table: schemaSnapshots, time: schemaSnapshots.capturedAt, dbId: schemaSnapshots.monitoredDbId },
+  starvation: {
+    table: autovacuumStarvationEvents, time: autovacuumStarvationEvents.capturedAt, dbId: autovacuumStarvationEvents.monitoredDbId,
+  },
+};
+
+/** The databases by how many days of data their plan keeps. */
+async function databasesByRetention(): Promise<Map<number, string[]>> {
+  const rows = await db
+    .select({ id: monitoredDatabases.id, planTier: organizations.planTier, trialEndsAt: organizations.trialEndsAt })
+    .from(monitoredDatabases)
+    .innerJoin(organizations, eq(monitoredDatabases.orgId, organizations.id));
+  const groups = new Map<number, string[]>();
+  for (const { id, ...org } of rows) {
+    const { retentionDays } = getLimits(org.planTier, computeEffectivePlan(org).isTrialActive);
+    groups.set(retentionDays, [...(groups.get(retentionDays) ?? []), id]);
   }
   return groups;
 }
 
 /**
- * Purges data older than the retention period, respecting plan tier.
- * Runs as a scheduled job (daily).
- *
- * Deletes in order:
- * 1. sessions_snapshot (hypertable)
- * 2. snapshots (hypertable)
- * 3. root_cause_hints (regular table)
- * 4. resolved alerts (regular table, keeps active alerts)
- * 5. query_stats (hypertable)
- * 6. explain_captures (regular table)
- * 7–14. index_recommendations, table_bloat_stats, db_health_snapshots,
- *        query_suggestions, table_size_history, replication_snapshots,
- *        log_insights, db_error_stats
+ * Deletes what is older than each plan keeps. Runs on startup and once a day.
+ * Throws, and deletes nothing, when the plans can't be read.
  */
-export async function purgeOldData(
-  log: FastifyBaseLogger,
-  retentionDaysOverride?: number
-): Promise<{ deletedSnapshots: number; deletedSessions: number; deletedHints: number; deletedAlerts: number; deletedQueryStats: number; deletedExplains: number; deletedIndexRecs: number; deletedBloatStats: number; deletedHealthSnapshots: number; deletedSuggestions: number; deletedSizeHistory: number; deletedReplicationSnapshots: number; deletedLogInsights: number; deletedErrorStats: number; deletedPlanSnapshots: number; deletedPoolerSnapshots: number; deletedSchemaEvents: number; deletedSchemaSnaps: number; deletedSlotSnapshots: number; deletedStarvation: number }> {
-  // Build per-database retention map from plan tiers
-  const retentionMap = retentionDaysOverride != null
-    ? new Map<string, number>() // unused when override is set
-    : await buildRetentionMap(log);
-
-  const defaultDays = retentionDaysOverride ?? DEFAULT_RETENTION_DAYS;
-  const defaultCutoff = new Date();
-  defaultCutoff.setDate(defaultCutoff.getDate() - defaultDays);
-
-  log.info(
-    { defaultRetentionDays: defaultDays, dbSpecificRetentions: retentionMap.size },
-    "Starting data retention purge"
-  );
-
-  // Group databases by their retention cutoff to batch deletes
-  const cutoffByDb = new Map<string, Date>();
-  for (const [dbId, days] of retentionMap) {
-    const cutoff = new Date();
-    cutoff.setDate(cutoff.getDate() - days);
-    cutoffByDb.set(dbId, cutoff);
-  }
-
-  /**
-   * Helper: delete old rows from a table with monitoredDbId, respecting per-DB retention.
-   */
-  async function purgeMonitoredTable(
-    table: never,
-    timestampCol: never,
-    idCol: never,
-    monitoredDbIdCol: never,
-    tableName?: string
-  ): Promise<number> {
-    try {
-      if (retentionDaysOverride != null || retentionMap.size === 0) {
-        const result = await db
-          .delete(table)
-          .where(lt(timestampCol, defaultCutoff))
-          .returning({ id: idCol });
-        return result.length;
-      }
-
-      let totalDeleted = 0;
-      for (const { cutoff, dbIds } of groupCutoffs(cutoffByDb).values()) {
-        const result = await db
-          .delete(table)
-          .where(
-            and(
-              lt(timestampCol, cutoff),
-              inArray(monitoredDbIdCol, dbIds)
-            )
-          )
-          .returning({ id: idCol });
-        totalDeleted += result.length;
-      }
-      return totalDeleted;
-    } catch (err) {
-      log.warn({ err, table: tableName }, "Retention purge skipped for table (may not exist yet)");
-      return 0;
-    }
-  }
-
-  // 1. Delete old sessions_snapshot rows
-  const deletedSessions = await purgeMonitoredTable(
-    sessionsSnapshot as never, sessionsSnapshot.timestamp as never,
-    sessionsSnapshot.id as never, sessionsSnapshot.monitoredDbId as never
-  );
-
-  // 2. Delete old snapshots
-  const deletedSnapshots = await purgeMonitoredTable(
-    snapshots as never, snapshots.timestamp as never,
-    snapshots.id as never, snapshots.monitoredDbId as never
-  );
-
-  // 3. Delete old root_cause_hints
-  const deletedHints = await purgeMonitoredTable(
-    rootCauseHints as never, rootCauseHints.detectedAt as never,
-    rootCauseHints.id as never, rootCauseHints.monitoredDbId as never
-  );
-
-  // 4. Delete old RESOLVED alerts (keep active alerts regardless of age)
-  let deletedAlerts = 0;
-  try {
-    if (retentionDaysOverride != null || retentionMap.size === 0) {
-      const alertsResult = await db
-        .delete(alerts)
-        .where(and(lt(alerts.firedAt, defaultCutoff), isNotNull(alerts.resolvedAt)))
-        .returning({ id: alerts.id });
-      deletedAlerts = alertsResult.length;
-    } else {
-      for (const { cutoff, dbIds } of groupCutoffs(cutoffByDb).values()) {
-        const result = await db
-          .delete(alerts)
-          .where(and(lt(alerts.firedAt, cutoff), isNotNull(alerts.resolvedAt), inArray(alerts.monitoredDbId, dbIds)))
-          .returning({ id: alerts.id });
-        deletedAlerts += result.length;
+export async function purgeOldData(log: FastifyBaseLogger): Promise<void> {
+  const groups = await databasesByRetention();
+  const now = Date.now();
+  const deleted: Record<string, number> = {};
+  for (const [name, { table, time, dbId, only }] of Object.entries(PURGED)) {
+    deleted[name] = 0;
+    for (const [days, ids] of groups) {
+      try {
+        const result = await db.delete(table).where(and(lt(time, new Date(now - days * DAY_MS)), inArray(dbId, ids), only));
+        deleted[name] += result.count;
+      } catch (err) {
+        log.warn({ err, table: name }, "Retention purge failed for a table");
       }
     }
-  } catch (err) {
-    log.warn({ err }, "Retention purge skipped for alerts (may not exist yet)");
   }
-
-  // 5. Delete old query_stats
-  const deletedQueryStats = await purgeMonitoredTable(
-    queryStats as never, queryStats.capturedAt as never,
-    queryStats.id as never, queryStats.monitoredDbId as never
-  );
-
-  // 6. Delete old explain_captures
-  const deletedExplains = await purgeMonitoredTable(
-    explainCaptures as never, explainCaptures.capturedAt as never,
-    explainCaptures.id as never, explainCaptures.monitoredDbId as never
-  );
-
-  // 7. Delete old dismissed index_recommendations
-  let deletedIndexRecs = 0;
-  try {
-    if (retentionDaysOverride != null || retentionMap.size === 0) {
-      const r = await db.delete(indexRecommendations)
-        .where(and(lt(indexRecommendations.detectedAt, defaultCutoff), eq(indexRecommendations.dismissed, true)))
-        .returning({ id: indexRecommendations.id });
-      deletedIndexRecs = r.length;
-    } else {
-      for (const { cutoff, dbIds } of groupCutoffs(cutoffByDb).values()) {
-        const r = await db.delete(indexRecommendations)
-          .where(and(lt(indexRecommendations.detectedAt, cutoff), eq(indexRecommendations.dismissed, true), inArray(indexRecommendations.monitoredDbId, dbIds)))
-          .returning({ id: indexRecommendations.id });
-        deletedIndexRecs += r.length;
-      }
-    }
-  } catch (err) {
-    log.warn({ err }, "Retention purge skipped for index_recommendations (may not exist yet)");
-  }
-
-  // 8. Delete old table_bloat_stats
-  const deletedBloatStats = await purgeMonitoredTable(
-    tableBloatStats as never, tableBloatStats.capturedAt as never,
-    tableBloatStats.id as never, tableBloatStats.monitoredDbId as never
-  );
-
-  // 9. Delete old db_health_snapshots
-  const deletedHealthSnapshots = await purgeMonitoredTable(
-    dbHealthSnapshots as never, dbHealthSnapshots.capturedAt as never,
-    dbHealthSnapshots.id as never, dbHealthSnapshots.monitoredDbId as never
-  );
-
-  // 10. Delete old dismissed query_suggestions
-  let deletedSuggestions = 0;
-  try {
-    if (retentionDaysOverride != null || retentionMap.size === 0) {
-      const r = await db.delete(querySuggestions)
-        .where(and(lt(querySuggestions.detectedAt, defaultCutoff), eq(querySuggestions.dismissed, true)))
-        .returning({ id: querySuggestions.id });
-      deletedSuggestions = r.length;
-    } else {
-      for (const { cutoff, dbIds } of groupCutoffs(cutoffByDb).values()) {
-        const r = await db.delete(querySuggestions)
-          .where(and(lt(querySuggestions.detectedAt, cutoff), eq(querySuggestions.dismissed, true), inArray(querySuggestions.monitoredDbId, dbIds)))
-          .returning({ id: querySuggestions.id });
-        deletedSuggestions += r.length;
-      }
-    }
-  } catch (err) {
-    log.warn({ err }, "Retention purge skipped for query_suggestions (may not exist yet)");
-  }
-
-  // 11. Delete old table_size_history
-  const deletedSizeHistory = await purgeMonitoredTable(
-    tableSizeHistory as never, tableSizeHistory.capturedAt as never,
-    tableSizeHistory.id as never, tableSizeHistory.monitoredDbId as never
-  );
-
-  // 12. Delete old replication_snapshots
-  const deletedReplicationSnapshots = await purgeMonitoredTable(
-    replicationSnapshots as never, replicationSnapshots.capturedAt as never,
-    replicationSnapshots.id as never, replicationSnapshots.monitoredDbId as never
-  );
-
-  // 13. Delete old log_insights
-  const deletedLogInsights = await purgeMonitoredTable(
-    logInsights as never, logInsights.capturedAt as never,
-    logInsights.id as never, logInsights.monitoredDbId as never
-  );
-
-  // 14. Delete old db_error_stats
-  const deletedErrorStats = await purgeMonitoredTable(
-    dbErrorStats as never, dbErrorStats.capturedAt as never,
-    dbErrorStats.id as never, dbErrorStats.monitoredDbId as never
-  );
-
-  // 15. Delete old query_plan_snapshots
-  const deletedPlanSnapshots = await purgeMonitoredTable(
-    queryPlanSnapshots as never, queryPlanSnapshots.capturedAt as never,
-    queryPlanSnapshots.id as never, queryPlanSnapshots.monitoredDbId as never
-  );
-
-  // 16. Delete old pooler_snapshots
-  const deletedPoolerSnapshots = await purgeMonitoredTable(
-    poolerSnapshots as never, poolerSnapshots.capturedAt as never,
-    poolerSnapshots.id as never, poolerSnapshots.monitoredDbId as never
-  );
-
-  // 17. Delete old schema_events
-  const deletedSchemaEvents = await purgeMonitoredTable(
-    schemaEvents as never, schemaEvents.detectedAt as never,
-    schemaEvents.id as never, schemaEvents.monitoredDbId as never
-  );
-
-  // 18. Delete old schema_snapshots
-  const deletedSchemaSnaps = await purgeMonitoredTable(
-    schemaSnapshots as never, schemaSnapshots.capturedAt as never,
-    schemaSnapshots.id as never, schemaSnapshots.monitoredDbId as never
-  );
-
-  // 19. Delete old replication_slot_snapshots
-  const deletedSlotSnapshots = await purgeMonitoredTable(
-    replicationSlotSnapshots as never, replicationSlotSnapshots.capturedAt as never,
-    replicationSlotSnapshots.id as never, replicationSlotSnapshots.monitoredDbId as never
-  );
-
-  // 20. Delete old autovacuum_starvation_events
-  const deletedStarvation = await purgeMonitoredTable(
-    autovacuumStarvationEvents as never, autovacuumStarvationEvents.capturedAt as never,
-    autovacuumStarvationEvents.id as never, autovacuumStarvationEvents.monitoredDbId as never
-  );
-
-  log.info(
-    { deletedSnapshots, deletedSessions, deletedHints, deletedAlerts, deletedQueryStats, deletedExplains, deletedIndexRecs, deletedBloatStats, deletedHealthSnapshots, deletedSuggestions, deletedSizeHistory, deletedReplicationSnapshots, deletedLogInsights, deletedErrorStats, deletedPlanSnapshots, deletedPoolerSnapshots, deletedSchemaEvents, deletedSchemaSnaps, deletedSlotSnapshots, deletedStarvation },
-    "Data retention purge complete"
-  );
-
-  return { deletedSnapshots, deletedSessions, deletedHints, deletedAlerts, deletedQueryStats, deletedExplains, deletedIndexRecs, deletedBloatStats, deletedHealthSnapshots, deletedSuggestions, deletedSizeHistory, deletedReplicationSnapshots, deletedLogInsights, deletedErrorStats, deletedPlanSnapshots, deletedPoolerSnapshots, deletedSchemaEvents, deletedSchemaSnaps, deletedSlotSnapshots, deletedStarvation };
+  log.info({ deleted }, "Data retention purge complete");
 }

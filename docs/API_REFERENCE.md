@@ -31,10 +31,9 @@ PG Vitals exposes a fully documented REST and Server-Sent Events (SSE) API built
 | `GET` | `/api/databases` | List all registered databases for the organization |
 | `POST` | `/api/databases` | Register a new monitored database |
 | `GET` | `/api/databases/:id` | Get database connection details & status |
-| `PUT` | `/api/databases/:id` | Update database settings |
+| `PATCH` | `/api/databases/:id` | Set the number of CPU cores (`cpuCores`) |
 | `DELETE` | `/api/databases/:id` | Unregister and stop monitoring a database |
-| `POST` | `/api/databases/test-connection` | Test connectivity, latency, and extensions before registering |
-| `POST` | `/api/databases/discover` | Auto-discover schemas and installed extensions |
+| `POST` | `/api/databases/validate` | Try an address without saving it (`connectionString`). Answers `{ details }`: version, database, user, connection limit, and what the user may see |
 
 ---
 
@@ -103,7 +102,23 @@ PG Vitals exposes a fully documented REST and Server-Sent Events (SSE) API built
 | `GET` | `/api/databases/:id/error-stats` | Counts of a period (`from`, `to`). Answers `{ points, totals, checkedAt }` |
 | `GET` | `/api/databases/:id/schema-events` | Schema changes of a period (`from`, `to`, `limit` up to 1,000). Answers `{ events, total, checkedAt }` |
 | `POST` | `/api/databases/:id/sessions/:pid/terminate` | Terminate a blocking backend process (`pg_terminate_backend`) |
-| `POST` | `/api/slack/actions` | Handle Slack interactive button actions (e.g. ChatOps termination) |
+| `POST` | `/api/webhooks/slack/interactions` | For Slack buttons. Switched off unless `SLACK_SIGNING_SECRET` is set, and no message has a button yet |
+
+---
+
+### 7. Organization & Team
+
+| Method | Route | Description |
+| :--- | :--- | :--- |
+| `GET` | `/api/org` | Your organization, and your `role` in it |
+| `PUT` | `/api/org` | Change its name (owners and admins) |
+| `GET` | `/api/org/members` | People and open invitations. `invited` marks an invitation, `you` marks yourself, and `email` is null when it can't be read |
+| `POST` | `/api/org/members` | Invite someone (`email`, `role`: `admin` or `member`). No email is sent |
+| `PUT` | `/api/org/members/:memberId` | Change a role (owners) |
+| `DELETE` | `/api/org/members/:memberId` | Remove someone or cancel an invitation (owners and admins) |
+| `GET` | `/api/invitations` | Invitations waiting for you |
+| `POST` | `/api/invitations/:id/accept` | Join that organization |
+| `POST` | `/api/invitations/:id/decline` | Delete the invitation |
 
 ---
 

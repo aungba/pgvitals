@@ -6,6 +6,8 @@ import { config } from "../config.js";
 import { scheduleDatabase, unscheduleDatabase } from "../collector/scheduler.js";
 import { authMiddleware, requireRole } from "../middleware/auth.js";
 import { checkDatabaseLimit, getLimits } from "../middleware/plan-limits.js";
+import { inspectDatabase } from "../lib/inspect-database.js";
+import { describeError } from "../lib/describe-error.js";
 import { createRecommendedRules } from "../alerting/default-rules.js";
 
 interface RegisterDatabaseBody {
@@ -48,7 +50,9 @@ export default async function databaseRoutes(app: FastifyInstance): Promise<void
     { preHandler: [authMiddleware, checkDatabaseLimit, requireRole('owner', 'admin')] },
     async (request, reply) => {
       try {
-        const { name, connectionString, environment } = request.body;
+        const { environment } = request.body;
+        const name = request.body.name?.trim();
+        const connectionString = request.body.connectionString?.trim();
 
         if (!name || !connectionString) {
           return reply.status(400).send({
@@ -200,100 +204,22 @@ export default async function databaseRoutes(app: FastifyInstance): Promise<void
   );
 
   /**
-   * POST /api/databases/validate — Test a connection string during onboarding.
-   * Returns database version, name, and max_connections.
+   * POST /api/databases/validate — Tries a connection before it is saved.
+   * Returns the version, the connection limit, and what the user may see and do.
    */
-  app.post<{ Body: { connectionString: string } }>(
+  app.post<{ Body: { connectionString?: string } | undefined }>(
     "/api/databases/validate",
     { preHandler: [authMiddleware, requireRole('owner', 'admin')] },
     async (request, reply) => {
-      const { connectionString } = request.body as { connectionString: string };
-      if (!connectionString) {
-        return reply.status(400).send({ success: false, error: "connectionString is required" });
+      const connectionString = request.body?.connectionString?.trim();
+      if (!connectionString) return reply.status(400).send({ error: "Enter the address of the database" });
+      if (!/^postgres(ql)?:\/\//.test(connectionString)) {
+        return reply.status(400).send({ error: "The address must start with postgresql://" });
       }
-
-      // Dynamic import to avoid circular deps
-      const postgres = (await import("postgres")).default;
-      const client = postgres(connectionString, {
-        max: 1,
-        idle_timeout: 5,
-        connect_timeout: 10,
-      });
-
       try {
-        const [versionRow] = await client`SELECT version() AS version`;
-        const [maxConnRow] = await client`SHOW max_connections`;
-        const [dbRow] = await client`SELECT current_database() AS db_name`;
-
-        await client.end({ timeout: 5 });
-
-        return reply.send({
-          success: true,
-          details: {
-            version: (versionRow.version as string).split(" ").slice(0, 2).join(" "),
-            maxConnections: parseInt(maxConnRow.max_connections as string, 10),
-            databaseName: dbRow.db_name,
-          },
-        });
+        return reply.send({ details: await inspectDatabase(connectionString, request.log) });
       } catch (err) {
-        try { await client.end({ timeout: 3 }); } catch { /* ignore */ }
-        const message = err instanceof Error ? err.message : "Unknown error";
-        return reply.status(400).send({ success: false, error: message });
-      }
-    }
-  );
-
-  /**
-   * POST /api/databases/capabilities — Detect optional extensions.
-   */
-  app.post<{ Body: { connectionString: string } }>(
-    "/api/databases/capabilities",
-    { preHandler: [authMiddleware, requireRole('owner', 'admin')] },
-    async (request, reply) => {
-      const { connectionString } = request.body as { connectionString: string };
-      if (!connectionString) {
-        return reply.status(400).send({ error: "connectionString is required" });
-      }
-
-      const postgres = (await import("postgres")).default;
-      const client = postgres(connectionString, {
-        max: 1,
-        idle_timeout: 5,
-        connect_timeout: 10,
-      });
-
-      try {
-        const extensions = await client`
-          SELECT extname FROM pg_extension 
-          WHERE extname IN ('pg_stat_statements', 'hypopg')
-        `;
-        const extNames = extensions.map((r) => r.extname as string);
-
-        // Check PgBouncer — attempt to connect to admin port
-        let pgbouncer = false;
-        try {
-          // Look for a setting that suggests PgBouncer is involved
-          const [poolerCheck] = await client`
-            SELECT current_setting('server_version', true) AS sv
-          `;
-          // PgBouncer's admin console returns different version format
-          // This is a heuristic — not definitive
-          pgbouncer = false; // Default: can't detect from app DB alone
-        } catch {
-          pgbouncer = false;
-        }
-
-        await client.end({ timeout: 5 });
-
-        return reply.send({
-          pgStatStatements: extNames.includes("pg_stat_statements"),
-          hypopg: extNames.includes("hypopg"),
-          pgbouncer,
-        });
-      } catch (err) {
-        try { await client.end({ timeout: 3 }); } catch { /* ignore */ }
-        const message = err instanceof Error ? err.message : "Unknown error";
-        return reply.status(400).send({ error: message });
+        return reply.status(400).send({ error: describeError(err) });
       }
     }
   );

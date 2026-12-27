@@ -2,11 +2,15 @@ import type { FastifyInstance } from "fastify";
 import { db, monitoredDatabases, organizations, users } from "@pgvitals/db";
 import { and, eq, inArray, isNull, ne } from "drizzle-orm";
 import { authMiddleware } from "../middleware/auth.js";
-import { getVerifiedEmails } from "../lib/clerk-user.js";
+import { getPrimaryEmails, getVerifiedEmails } from "../lib/clerk-user.js";
 
 /* ===================================================================
    Organization & Team Management Routes — Multi-tenancy
    =================================================================== */
+
+/** Someone who signed in without an invitation is saved with this instead of an address. */
+const PLACEHOLDER = "@clerk.user";
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default async function orgRoutes(app: FastifyInstance): Promise<void> {
   /**
@@ -31,6 +35,8 @@ export default async function orgRoutes(app: FastifyInstance): Promise<void> {
           planTier: org.planTier,
           createdAt: org.createdAt.toISOString(),
         },
+        // Of the person who asks: the page shows only what they can change
+        role: request.auth.role,
       });
     } catch (err) {
       request.log.error({ err }, "Failed to get organization");
@@ -77,25 +83,28 @@ export default async function orgRoutes(app: FastifyInstance): Promise<void> {
   );
 
   /**
-   * GET /api/org/members — List team members.
+   * GET /api/org/members — The people of the organization, and open invitations.
+   * `email` is null when Clerk, which has the address, can't be reached.
    */
   app.get("/api/org/members", { preHandler: [authMiddleware] }, async (request, reply) => {
     try {
-      const members = await db
-        .select({
-          id: users.id,
-          email: users.email,
-          role: users.role,
-          createdAt: users.createdAt,
-        })
-        .from(users)
-        .where(eq(users.orgId, request.auth.orgId));
+      const members = await db.select().from(users).where(eq(users.orgId, request.auth.orgId)).orderBy(users.createdAt);
+      const unknown = members.flatMap((m) => (m.clerkUserId && m.email.endsWith(PLACEHOLDER) ? [m.clerkUserId] : []));
+      const emails = unknown.length
+        ? await getPrimaryEmails(unknown).catch((err) => {
+            request.log.warn({ err }, "Couldn't read email addresses from Clerk");
+            return new Map<string, string>();
+          })
+        : new Map<string, string>();
 
       return reply.send({
         members: members.map((m) => ({
           id: m.id,
-          email: m.email,
+          email: m.email.endsWith(PLACEHOLDER) ? (emails.get(m.clerkUserId ?? "") ?? null) : m.email,
           role: m.role,
+          // An owner is never invited. Without Clerk, the only one has no account to link
+          invited: !m.clerkUserId && m.role !== "owner",
+          you: m.id === request.auth.userId,
           createdAt: m.createdAt.toISOString(),
         })),
       });
@@ -116,6 +125,12 @@ export default async function orgRoutes(app: FastifyInstance): Promise<void> {
         const { email, role = "member" } = request.body;
         if (!email?.trim()) {
           return reply.status(400).send({ error: "email is required" });
+        }
+        if (!EMAIL.test(email.trim())) {
+          return reply.status(400).send({ error: "This is not an email address" });
+        }
+        if (role !== "admin" && role !== "member") {
+          return reply.status(400).send({ error: "role must be 'admin' or 'member'" });
         }
 
         // Only owners/admins can invite
