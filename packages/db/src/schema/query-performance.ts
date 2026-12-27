@@ -2,7 +2,6 @@ import {
   pgTable,
   uuid,
   varchar,
-  integer,
   timestamp,
   jsonb,
   doublePrecision,
@@ -22,7 +21,8 @@ import { monitoredDatabases } from "./organizations.js";
  * Query stats table — stores per-query-fingerprint metrics from pg_stat_statements.
  * Will be converted to a TimescaleDB hypertable via migration SQL.
  *
- * Stores DELTA metrics (diff between consecutive polls), not cumulative.
+ * Most columns are pg_stat_statements' running totals since its last reset. The period
+ * columns say what happened since the previous check, and are null when that isn't known.
  * Uses composite primary key (id + captured_at) for TimescaleDB partitioning.
  */
 export const queryStats = pgTable(
@@ -37,7 +37,7 @@ export const queryStats = pgTable(
       .notNull(),
     queryid: bigint("queryid", { mode: "number" }).notNull(),
     queryText: varchar("query_text", { length: 2000 }).notNull(),
-    calls: integer("calls").notNull(),
+    calls: bigint("calls", { mode: "number" }).notNull(),
     totalTimeMs: doublePrecision("total_time_ms").notNull(),
     meanTimeMs: doublePrecision("mean_time_ms").notNull(),
     maxTimeMs: doublePrecision("max_time_ms").notNull(),
@@ -62,6 +62,13 @@ export const queryStats = pgTable(
     blkReadTime: doublePrecision("blk_read_time"),
     blkWriteTime: doublePrecision("blk_write_time"),
     ioTimePercentage: doublePrecision("io_time_percentage"),
+    periodStartedAt: timestamp("period_started_at", { withTimezone: true }),
+    periodCalls: bigint("period_calls", { mode: "number" }),
+    periodTimeMs: doublePrecision("period_time_ms"),
+    periodRows: bigint("period_rows", { mode: "number" }),
+    periodBlksHit: bigint("period_blks_hit", { mode: "number" }),
+    periodBlksRead: bigint("period_blks_read", { mode: "number" }),
+    periodTempBlksWritten: bigint("period_temp_blks_written", { mode: "number" }),
   },
   (table) => [
     primaryKey({ columns: [table.id, table.capturedAt] }),

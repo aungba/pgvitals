@@ -126,7 +126,7 @@ pnpm db:seed
 |----|-----------|-------|----------------|--------|-------|
 | TC-050 | Query stats page loads | 1. Navigate to `/databases/[id]/queries` | Query table loads with top queries | ⬜ | Requires `pg_stat_statements` extension. Automated: `monitoring.spec.ts` |
 | TC-051 | Query sorting | 1. Click "Total Time", "Calls", "Mean Time" | Table re-sorts correctly | ⬜ | |
-| TC-052 | Query trend badges | 1. Wait for 2+ collection cycles<br>2. Check query rows | ↑/↓ trend badges show week-over-week changes | ⬜ | |
+| TC-052 | What changed | 1. Choose 1h on the Queries page<br>2. Make a query slower and wait for 2 checks<br>3. Click "Biggest Change" | The query is first, with its time before and after and "Slower" | ⬜ | Needs data for the hour before. Automated: `query-periods.spec.ts` |
 | TC-053 | EXPLAIN capture | 1. Click "Explain" on a query<br>2. Wait for result | EXPLAIN plan displayed with formatted JSON, warnings flagged | ⬜ | |
 | TC-054 | Query redaction | 1. Run queries with literal values (e.g., `WHERE name = 'John'`)<br>2. Check stored query text | Literals replaced with `$1`, `$N` — no PII visible | ⬜ | |
 | TC-055 | Query suggestions panel | 1. Check queries page for suggestions panel | Suggestions show with severity, collapsed by default, expandable | ⬜ | |
@@ -242,6 +242,9 @@ pnpm db:seed
 | TC-135 | Turn on recommended alerts | 1. Open the Alerts page of a database added before this version<br>2. Click "Turn on recommended alerts" | Only missing alerts are added; saved rules, including ones turned off, don't change | ⬜ | Automated: `alerts.spec.ts`, `tests-integration/default-alerts.test.ts` |
 | TC-136 | One message for many alerts | 1. Save a Slack URL<br>2. Leave several sessions idle in transaction past the threshold, all found by the same check | One Slack message with the number of other alerts; each alert is listed in Alert History | ⬜ | Slack itself is faked in `tests-integration/alerting.test.ts` |
 | TC-137 | Replication, WAL and lock queue thresholds | 1. Change the threshold of each rule<br>2. Cause a value on each side of it | Alerts only from the saved threshold | ⬜ | Replica lag needs a real replica. Automated: `tests-integration/alert-thresholds.test.ts` |
+| TC-138 | Queries in a chosen period | 1. Choose Custom, enter From and To, Apply<br>2. Reload | Only queries from that period, with its numbers; the period stays | ⬜ | Automated: `query-periods.spec.ts` |
+| TC-139 | Queries around an alert | 1. In Alert History, click "Queries at this time" | The Queries page shows 30 minutes either side of the alert | ⬜ | Automated: `query-periods.spec.ts` |
+| TC-140 | Statistics reset | 1. Run `SELECT pg_stat_statements_reset()` on the monitored database<br>2. Wait for a check | No negative or sudden huge numbers | ⬜ | Automated: `tests-integration/query-windows.test.ts` |
 
 ---
 
@@ -263,8 +266,8 @@ pnpm db:seed
 | Team Management | 7 | | | | |
 | UI / UX | 10 | | | | |
 | Retention & Security | 4 | | | | |
-| Spec 5 Extended Features (Phase 11) | 14 | | | | |
-| **TOTAL** | **91** | | | | |
+| Spec 5 Extended Features (Phase 11) | 17 | | | | |
+| **TOTAL** | **94** | | | | |
 
 ### Approval
 

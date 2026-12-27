@@ -4039,3 +4039,70 @@ h4 { font-size: 1.1rem; }
 
 
 
+
+/* ---------- Queries: period picker and change labels ---------- */
+.query-period,
+.query-period-custom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm) var(--space-md);
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.query-period {
+  margin-bottom: var(--space-md);
+}
+
+.query-period select,
+.query-period input {
+  padding: 5px 8px;
+  font-size: 0.8rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--text-primary);
+}
+
+.query-period .tab-button {
+  text-transform: none;
+  font-size: 0.75rem;
+  padding: 5px 12px;
+}
+
+.link-button {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: var(--brand);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.query-period-custom .btn-primary {
+  padding: 5px 14px;
+  font-size: 0.8rem;
+}
+
+.query-change {
+  font-family: var(--font-sans, inherit);
+  font-size: 0.65rem;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+  color: var(--signal-warning);
+  background: var(--signal-warning-dim);
+}
+
+.query-change-slower {
+  color: var(--signal-critical);
+  background: var(--signal-critical-dim);
+}
+
+.query-change-new {
+  color: var(--brand);
+  background: var(--brand-dim);
+}

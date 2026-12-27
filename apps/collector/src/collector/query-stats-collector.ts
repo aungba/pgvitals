@@ -1,12 +1,15 @@
+import { createHash } from "node:crypto";
 import type { FastifyBaseLogger } from "fastify";
 import { db, queryStats, monitoredDatabases } from "@pgvitals/db";
 import { eq } from "drizzle-orm";
 import { decrypt } from "../lib/encryption.js";
+import { getRedis } from "../lib/redis.js";
 import { safeQuery } from "../lib/safe-query.js";
 import { redactUtilityLiterals } from "../lib/redact-query.js";
 import { config } from "../config.js";
 
 import { estimatePercentiles } from "./percentile-calculator.js";
+import { busiest, diffReadings, type Counters, type Reading } from "./query-counters.js";
 
 /* ===================================================================
    Query Stats Collector — polls pg_stat_statements for query metrics
@@ -14,6 +17,7 @@ import { estimatePercentiles } from "./percentile-calculator.js";
 
 /** Raw row from pg_stat_statements */
 interface PgStatStatementsRow {
+  userid: string;
   queryid: string;
   query_text: string;
   calls: string;
@@ -34,8 +38,30 @@ const CHECK_EXTENSION_QUERY = `
 SELECT 1 FROM pg_extension WHERE extname = 'pg_stat_statements'
 `;
 
-const PG_STAT_STATEMENTS_QUERY = `
+const TOP_QUERIES = 100;
+/** Room for statements that are dropped once their text is known. */
+const SPARE_QUERIES = 10;
+
+/** Every statement's counters. Leaving the text out (false) keeps this cheap for thousands of them. */
+const COUNTERS_QUERY = `
 SELECT
+  userid::text || ':' || queryid::text AS key,
+  SUM(calls)::float8 AS calls,
+  SUM(total_exec_time)::float8 AS "timeMs",
+  SUM(rows)::float8 AS rows,
+  SUM(shared_blks_hit)::float8 AS "blksHit",
+  SUM(shared_blks_read)::float8 AS "blksRead",
+  SUM(temp_blks_written)::float8 AS "tempBlksWritten"
+FROM pg_stat_statements(false)
+WHERE queryid IS NOT NULL
+  AND dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
+GROUP BY 1
+`;
+
+/** The statements with the most time overall, plus the given ones ("userid:queryid"). */
+const statementsQuery = (keys: string[]) => `
+SELECT
+  userid::text,
   queryid::text,
   LEFT(query, 2000) AS query_text,
   calls::text,
@@ -48,17 +74,44 @@ SELECT
   shared_blks_hit::text,
   shared_blks_read::text,
   COALESCE(temp_blks_written, 0)::text AS temp_blks_written,
-  COALESCE(blk_read_time, 0)::text AS blk_read_time,
-  COALESCE(blk_write_time, 0)::text AS blk_write_time
-FROM pg_stat_statements
-WHERE queryid IS NOT NULL
+  -- PostgreSQL 17 renamed these two
+  COALESCE(to_jsonb(s)->>'shared_blk_read_time', to_jsonb(s)->>'blk_read_time', '0') AS blk_read_time,
+  COALESCE(to_jsonb(s)->>'shared_blk_write_time', to_jsonb(s)->>'blk_write_time', '0') AS blk_write_time
+FROM (
+  SELECT *, ROW_NUMBER() OVER (ORDER BY total_exec_time DESC) AS position
+  FROM pg_stat_statements
+  WHERE queryid IS NOT NULL
   -- The view covers every database on the server
   AND dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
   AND query NOT LIKE '%pg_stat_statements%'
   AND calls > 0
+) s
+WHERE position <= ${TOP_QUERIES}
+  OR userid::text || ':' || queryid::text = ANY ('{${keys.join(",")}}'::text[])
 ORDER BY total_exec_time DESC
-LIMIT 100
 `;
+
+/** Reads the counters. `period` is what changed since the previous check, or null if that isn't known. */
+async function readPeriod(monitoredDbId: string, encryptedUrl: string, connectionString: string) {
+  const at = Date.now();
+  const rows = await safeQuery<Array<Counters & { key: string }>>(connectionString, COUNTERS_QUERY, { timeoutMs: 15000 });
+  const reading: Reading = { at, counters: Object.fromEntries(rows.map(({ key, ...counters }) => [key, counters])) };
+
+  // A changed connection string can mean another server, whose counters don't compare
+  const server = createHash("sha256").update(encryptedUrl).digest("hex").slice(0, 16);
+  const redisKey = `pgvitals:query-counters:${monitoredDbId}:${server}`;
+  const saved = await getRedis().get(redisKey);
+  const previous = saved ? (JSON.parse(saved) as Reading) : null;
+
+  // Saved before the results are: a check that fails later is lost, but never counted twice
+  if (!previous || previous.at < at) {
+    await getRedis().set(redisKey, JSON.stringify(reading), "EX", 3600);
+  }
+  // One number for a long gap would say nothing about when it happened
+  const maxGapMs = Math.max(3 * config.queryStatsIntervalMs, 60_000);
+  const counters = diffReadings(previous, reading, maxGapMs);
+  return { readAt: new Date(at), period: counters && { startedAt: new Date(previous!.at), counters } };
+}
 
 /**
  * Checks if pg_stat_statements extension is available on the target database.
@@ -118,10 +171,12 @@ export async function collectQueryStats(
   log.info({ monitoredDbId }, "Collecting query stats");
 
   let rows: PgStatStatementsRow[];
+  let reading: Awaited<ReturnType<typeof readPeriod>>;
   try {
+    reading = await readPeriod(monitoredDbId, monitoredDb.connectionStringEncrypted, connectionString);
     rows = await safeQuery<PgStatStatementsRow[]>(
       connectionString,
-      PG_STAT_STATEMENTS_QUERY,
+      statementsQuery(reading.period ? busiest(reading.period.counters, TOP_QUERIES + SPARE_QUERIES) : []),
       { timeoutMs: 15000 }
     );
   } catch (err: unknown) {
@@ -154,7 +209,8 @@ export async function collectQueryStats(
   );
 
   // 6. Insert rows into query_stats
-  const now = new Date();
+  const { readAt: now, period } = reading;
+  const counted = new Set<string>();
   const statsRows = rows.map((r) => {
     const totalTimeMs = parseFloat(r.total_time_ms || "0");
     const meanTimeMs = parseFloat(r.mean_time_ms || "0");
@@ -168,6 +224,11 @@ export async function collectQueryStats(
     const ioTimePercentage = totalTimeMs > 0
       ? Math.round(((blkReadTime + blkWriteTime) / totalTimeMs) * 10000) / 100
       : 0;
+
+    // A statement has two rows if it also runs inside functions. Its period covers both.
+    const key = `${r.userid}:${r.queryid}`;
+    const inPeriod = counted.has(key) ? undefined : period?.counters.get(key);
+    counted.add(key);
 
     return {
       monitoredDbId,
@@ -193,6 +254,15 @@ export async function collectQueryStats(
       blkReadTime,
       blkWriteTime,
       ioTimePercentage,
+      ...(period && {
+        periodStartedAt: period.startedAt,
+        periodCalls: inPeriod?.calls ?? 0,
+        periodTimeMs: inPeriod?.timeMs ?? 0,
+        periodRows: inPeriod?.rows ?? 0,
+        periodBlksHit: inPeriod?.blksHit ?? 0,
+        periodBlksRead: inPeriod?.blksRead ?? 0,
+        periodTempBlksWritten: inPeriod?.tempBlksWritten ?? 0,
+      }),
     };
   });
 

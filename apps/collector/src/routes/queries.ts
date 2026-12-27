@@ -8,9 +8,10 @@ import { checkPgStatStatements } from "../collector/query-stats-collector.js";
 import { captureExplain } from "../collector/explain-capture.js";
 import { estimatePercentiles } from "../collector/percentile-calculator.js";
 import { authMiddleware, requireRole } from "../middleware/auth.js";
-import { requireFeature } from "../middleware/plan-limits.js";
+import { getLimits, requireFeature } from "../middleware/plan-limits.js";
 import { analyzePlanRegression } from "../collector/plan-regression-collector.js";
 import { optimizeQueryWithAi } from "../collector/ai-query-optimizer.js";
+import { compareWindows, querySeries, queryWindow, type WindowQuery, type WindowSort } from "../collector/query-windows.js";
 
 /* ===================================================================
    Query Performance Routes — Phase 4
@@ -26,6 +27,25 @@ async function verifyDbOwnership(dbId: string, orgId: string): Promise<boolean> 
     .where(and(eq(monitoredDatabases.id, dbId), eq(monitoredDatabases.orgId, orgId)))
     .limit(1);
   return !!mdb;
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+interface PeriodQuerystring {
+  from?: string;
+  to?: string;
+}
+
+/** The period asked for, no older than the plan's history. */
+function parsePeriod({ from, to }: PeriodQuerystring, retentionDays: number): { from: Date; to: Date } | { error: string } {
+  const now = Date.now();
+  const start = Date.parse(from!);
+  const end = to ? Math.min(Date.parse(to), now) : now;
+  if (Number.isNaN(start) || Number.isNaN(end)) return { error: "from and to must be dates" };
+  if (start >= end) return { error: "from must be earlier than to, and in the past" };
+  const oldest = now - retentionDays * DAY_MS;
+  if (end <= oldest) return { error: `Your plan keeps ${retentionDays} days of history` };
+  return { from: new Date(Math.max(start, oldest)), to: new Date(end) };
 }
 
 export default async function queryRoutes(app: FastifyInstance): Promise<void> {
@@ -72,10 +92,14 @@ export default async function queryRoutes(app: FastifyInstance): Promise<void> {
   /**
    * GET /api/databases/:id/queries
    * List top queries, sorted by total_time, calls, mean_time, rows, or temp_blks.
+   *
+   * With `from` (and optionally `to`): what ran in that period, and what changed since the
+   * comparison period: `previous` (just before, default), `day` or `week` (same time earlier).
+   * Also sorts by `change`. Without `from`: totals since the statistics were last reset.
    */
   app.get<{
     Params: { id: string };
-    Querystring: { sort?: string; limit?: string; offset?: string };
+    Querystring: PeriodQuerystring & { sort?: string; limit?: string; offset?: string; compare?: string };
   }>(
     "/api/databases/:id/queries",
     { preHandler: [authMiddleware, requireFeature('queryPerformanceEnabled')] },
@@ -89,6 +113,46 @@ export default async function queryRoutes(app: FastifyInstance): Promise<void> {
         // Verify database belongs to this org
         if (!await verifyDbOwnership(id, request.auth.orgId)) {
           return reply.status(404).send({ error: "Database not found" });
+        }
+
+        if (request.query.from !== undefined) {
+          const { planTier, isTrialActive } = request.auth;
+          const period = parsePeriod(request.query, getLimits(planTier, isTrialActive).retentionDays);
+          if ("error" in period) return reply.status(400).send(period);
+
+          const { from, to } = period;
+          const length = to.getTime() - from.getTime();
+          const compare = request.query.compare ?? "previous";
+          const shift = { previous: length, day: DAY_MS, week: 7 * DAY_MS }[compare];
+          if (shift === undefined) {
+            return reply.status(400).send({ error: "compare must be previous, day or week" });
+          }
+          if (shift < length) {
+            return reply.status(400).send({ error: "The period is too long for this comparison" });
+          }
+          const earlier = (date: Date) => new Date(date.getTime() - shift);
+
+          const [current, comparison] = await Promise.all([
+            queryWindow(id, from, to),
+            queryWindow(id, earlier(from), earlier(to)),
+          ]);
+          const top = await compareWindows(id, current, comparison, { sort: sortBy as WindowSort, limit, offset });
+          const describe = (w: typeof current) => ({
+            from: w.from.toISOString(),
+            to: w.to.toISOString(),
+            coveredMinutes: Math.round(w.coveredMinutes),
+          });
+          const all = [...current.queries.values()];
+          return reply.send({
+            queries: top.map(serializeWindowQuery),
+            latestCapturedAt: null,
+            window: {
+              ...describe(current),
+              totalCalls: all.reduce((sum, q) => sum + q.calls, 0),
+              totalTimeMs: all.reduce((sum, q) => sum + q.timeMs, 0),
+            },
+            comparison: describe(comparison),
+          });
         }
 
         // Get the latest captured_at timestamp for this database
@@ -233,9 +297,10 @@ export default async function queryRoutes(app: FastifyInstance): Promise<void> {
 
   /**
    * GET /api/databases/:id/queries/:queryid
-   * Get single query detail with time series data.
+   * Get single query detail with time series data. With `from`, the series covers that
+   * period; without it, the running totals of the last 24 hours.
    */
-  app.get<{ Params: { id: string; queryid: string } }>(
+  app.get<{ Params: { id: string; queryid: string }; Querystring: PeriodQuerystring }>(
     "/api/databases/:id/queries/:queryid",
     { preHandler: [authMiddleware, requireFeature('queryPerformanceEnabled')] },
     async (request, reply) => {
@@ -263,6 +328,16 @@ export default async function queryRoutes(app: FastifyInstance): Promise<void> {
 
         if (!latest) {
           return reply.status(404).send({ error: "Query not found" });
+        }
+
+        if (request.query.from !== undefined) {
+          const { planTier, isTrialActive } = request.auth;
+          const period = parsePeriod(request.query, getLimits(planTier, isTrialActive).retentionDays);
+          if ("error" in period) return reply.status(400).send(period);
+          return reply.send({
+            query: serializeQueryStat(latest),
+            timeSeries: await querySeries(id, qid, period.from, period.to),
+          });
         }
 
         // Get time series for the last 24h
@@ -834,6 +909,29 @@ export default async function queryRoutes(app: FastifyInstance): Promise<void> {
       }
     }
   );
+}
+
+/** The fields of serializeQueryStat that exist for a period, plus the change. */
+function serializeWindowQuery(q: WindowQuery) {
+  return {
+    id: String(q.queryid),
+    queryid: q.queryid,
+    queryText: q.queryText,
+    calls: q.calls,
+    totalTimeMs: q.timeMs,
+    meanTimeMs: q.meanTimeMs,
+    // PostgreSQL only keeps these since the last reset
+    maxTimeMs: null,
+    minTimeMs: null,
+    rowsReturned: q.rows,
+    rowsPerCall: Math.round((q.rows / q.calls) * 100) / 100,
+    sharedBlksHit: q.blksHit,
+    sharedBlksRead: q.blksRead,
+    tempBlksWritten: q.tempBlksWritten,
+    pctOfTotalTime: q.pctOfTotalTime,
+    meanTimeTrend: q.change?.meanTimePct ?? null,
+    change: q.change,
+  };
 }
 
 /** Serializes a queryStats row for API response (converts Date and bigint). */

@@ -238,7 +238,13 @@ CREATE EXTENSION IF NOT EXISTS pg_stat_statements;`}
         <h3>Step-by-Step Query Optimization Workflow</h3>
         <ol>
           <li>
-            <strong>Sort by Impact:</strong> Click the <strong>Total Time %</strong> column header to sort queries by their total cumulative consumption of database CPU and I/O resources.
+            <strong>Choose a Period:</strong> Pick 1h to 30d, or <strong>Custom</strong> for exact times. Each number then covers only that period. PG Vitals checks every 5 minutes, and PostgreSQL counts a query when it finishes.
+          </li>
+          <li>
+            <strong>See What Changed:</strong> Click <strong>Biggest Change</strong> to list the queries that added the most database time since the period before. <strong>Slower</strong> means the average time rose by 30% or more. In Alert History, <strong>Queries at this time</strong> opens the period around an alert.
+          </li>
+          <li>
+            <strong>Sort by Impact:</strong> Click the <strong>Total Time %</strong> column header to sort queries by their share of database CPU and I/O resources.
           </li>
           <li>
             <strong>Check the Heuristic Advice Badge:</strong> PG Vitals automatically classifies query patterns and displays targeted optimization advice:

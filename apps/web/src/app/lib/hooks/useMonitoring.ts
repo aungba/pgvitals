@@ -88,7 +88,7 @@ export function useQueriesList(
 ) {
   return useQuery<{ queries: QueryStat[]; latestCapturedAt: string | null }, Error>({
     queryKey: ["queries", dbId, sort, limit, token],
-    queryFn: () => getQueries(dbId, sort, limit, token),
+    queryFn: () => getQueries(dbId, sort, undefined, limit),
     enabled: !!dbId,
     refetchInterval: 15_000,
     ...options,

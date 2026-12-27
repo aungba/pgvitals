@@ -1,6 +1,7 @@
 import type { FastifyBaseLogger } from "fastify";
 import { alerts, db, queryStats, queryPlanSnapshots, monitoredDatabases } from "@pgvitals/db";
-import { eq, and, desc, inArray, isNull, like, ne, sql } from "drizzle-orm";
+import { compareWindows, queryWindow } from "./query-windows.js";
+import { eq, and, desc, inArray, isNull, like, sql } from "drizzle-orm";
 import { decrypt } from "../lib/encryption.js";
 import { config } from "../config.js";
 import { generateFingerprint } from "../alerting/fingerprint.js";
@@ -234,8 +235,7 @@ export async function collectPlanSnapshots(
     .orderBy(desc(queryStats.totalTimeMs))
     .limit(20);
 
-  // ── Auto-trigger: find queries with mean_time regression >30% ──
-  // Compare latest two query_stats captures to detect regressions
+  // ── Auto-trigger: queries that recently became slower ──
   const autoTriggerQueries = await findRegressionTriggerQueries(
     monitoredDbId,
     latestCapture.capturedAt,
@@ -410,72 +410,26 @@ export async function collectPlanSnapshots(
    they're not in the top 20 by total time.
    =================================================================== */
 
-/**
- * Find queries whose mean_time has regressed >30% between the two
- * most recent query_stats captures.
- */
+/** Find queries that were slower in the last 15 minutes than in the hour before. */
 async function findRegressionTriggerQueries(
   monitoredDbId: string,
   latestCapturedAt: Date,
   log: FastifyBaseLogger
 ): Promise<Array<{ queryid: number; queryText: string }>> {
   try {
-    // Get the second-latest capture time
-    const prevCaptures = await db
-      .select({ capturedAt: queryStats.capturedAt })
-      .from(queryStats)
-      .where(
-        and(
-          eq(queryStats.monitoredDbId, monitoredDbId),
-          ne(queryStats.capturedAt, latestCapturedAt)
-        )
-      )
-      .orderBy(desc(queryStats.capturedAt))
-      .limit(1);
+    const minutesBefore = (minutes: number) => new Date(latestCapturedAt.getTime() - minutes * 60_000);
+    const [recent, hourBefore] = await Promise.all([
+      queryWindow(monitoredDbId, minutesBefore(15), latestCapturedAt),
+      queryWindow(monitoredDbId, minutesBefore(75), minutesBefore(15)),
+    ]);
+    const slower = (await compareWindows(monitoredDbId, recent, hourBefore, { sort: "change", limit: 100 }))
+      .filter((q) => q.change?.status === "slower")
+      .slice(0, 20);
 
-    if (prevCaptures.length === 0) return [];
-
-    const prevCapturedAt = prevCaptures[0].capturedAt;
-
-    // Join latest vs previous stats, find queries where mean_time increased >30%
-    const regressedRows = await db.execute(sql`
-      SELECT
-        curr.queryid,
-        curr.query_text,
-        curr.mean_time_ms AS curr_mean,
-        prev.mean_time_ms AS prev_mean
-      FROM query_stats curr
-      JOIN query_stats prev
-        ON curr.queryid = prev.queryid
-        AND curr.monitored_db_id = prev.monitored_db_id
-      WHERE curr.monitored_db_id = ${monitoredDbId}
-        AND curr.captured_at = ${latestCapturedAt.toISOString()}::timestamptz
-        AND prev.captured_at = ${prevCapturedAt.toISOString()}::timestamptz
-        AND prev.mean_time_ms > 0
-        AND curr.mean_time_ms > prev.mean_time_ms * 1.3
-        AND curr.calls > 10
-      ORDER BY (curr.mean_time_ms - prev.mean_time_ms) DESC
-      LIMIT 20
-    `);
-
-    const results = regressedRows as unknown as Array<{
-      queryid: string | number;
-      query_text: string;
-      curr_mean: number;
-      prev_mean: number;
-    }>;
-
-    if (results.length > 0) {
-      log.info(
-        { monitoredDbId, count: results.length },
-        "Auto-trigger: queries with >30% mean_time regression"
-      );
+    if (slower.length > 0) {
+      log.info({ monitoredDbId, count: slower.length }, "Auto-trigger: queries slower than in the hour before");
     }
-
-    return results.map((r) => ({
-      queryid: typeof r.queryid === "string" ? parseInt(r.queryid, 10) : r.queryid,
-      queryText: r.query_text,
-    }));
+    return slower.map(({ queryid, queryText }) => ({ queryid, queryText }));
   } catch (err) {
     log.warn({ err }, "Failed to find regression trigger queries");
     return [];

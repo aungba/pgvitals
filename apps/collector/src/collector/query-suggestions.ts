@@ -1,6 +1,7 @@
 import type { FastifyBaseLogger } from "fastify";
 import { db, queryStats, querySuggestions } from "@pgvitals/db";
-import { eq, and, gte, lt, desc } from "drizzle-orm";
+import { compareWindows, queryWindow } from "./query-windows.js";
+import { eq, and, lt, desc } from "drizzle-orm";
 import { analyzeSqlAdvice } from "./sql-advisor.js";
 import { evaluateIoStall } from "./rules/io-stall-rule.js";
 
@@ -259,50 +260,28 @@ export async function analyzeQuerySuggestions(
     }
   }
 
-  // Rule 4: Week-over-week Regression — compare mean_time from 7 days ago
-  const sevenDaysAgo = new Date();
-  sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
-  const eightDaysAgo = new Date();
-  eightDaysAgo.setDate(eightDaysAgo.getDate() - 8);
-
-  for (const stat of latestStats) {
-    try {
-      // Find a snapshot from approximately 7 days ago
-      const [oldStat] = await db
-        .select()
-        .from(queryStats)
-        .where(
-          and(
-            eq(queryStats.monitoredDbId, monitoredDbId),
-            eq(queryStats.queryid, stat.queryid),
-            gte(queryStats.capturedAt, eightDaysAgo)
-          )
-        )
-        .orderBy(queryStats.capturedAt)
-        .limit(1);
-
-      if (oldStat && oldStat.meanTimeMs > 0) {
-        const pctChange = ((stat.meanTimeMs - oldStat.meanTimeMs) / oldStat.meanTimeMs) * 100;
-        if (pctChange > 30) {
-          suggestions.push({
-            queryid: stat.queryid,
-            queryText: stat.queryText,
-            suggestionType: "regression",
-            title: "Performance regression detected",
-            description: `This query has slowed ${Math.round(pctChange)}% over 7 days (${oldStat.meanTimeMs.toFixed(1)}ms → ${stat.meanTimeMs.toFixed(1)}ms). Check table growth, missing VACUUM, or a recent schema change.`,
-            severity: pctChange > 100 ? "critical" : "warning",
-            metadata: {
-              currentMeanMs: stat.meanTimeMs,
-              previousMeanMs: oldStat.meanTimeMs,
-              pctChange: Math.round(pctChange),
-              queryText: stat.queryText.slice(0, 200),
-            },
-          });
-        }
-      }
-    } catch {
-      // Skip regression check if comparison fails
-    }
+  // Rule 4: Regression — the last 24 hours against the same 24 hours a week earlier
+  const day = 24 * 60 * 60 * 1000;
+  const to = latestCapture.capturedAt;
+  const from = new Date(to.getTime() - day);
+  const weekBefore = (date: Date) => new Date(date.getTime() - 7 * day);
+  const [thisWeek, lastWeek] = await Promise.all([
+    queryWindow(monitoredDbId, from, to),
+    queryWindow(monitoredDbId, weekBefore(from), weekBefore(to)),
+  ]);
+  for (const q of await compareWindows(monitoredDbId, thisWeek, lastWeek, { sort: "change" })) {
+    if (q.change?.status !== "slower" || q.change.comparedWith !== "period") continue;
+    const previousMeanMs = q.change.previousMeanTimeMs!;
+    const pctChange = Math.round(q.change.meanTimePct!);
+    suggestions.push({
+      queryid: q.queryid,
+      queryText: q.queryText,
+      suggestionType: "regression",
+      title: "Performance regression detected",
+      description: `This query was ${pctChange}% slower in the last 24 hours than in the same 24 hours a week earlier (${previousMeanMs.toFixed(1)}ms → ${q.meanTimeMs.toFixed(1)}ms). Check table growth, missing VACUUM, or a recent schema change.`,
+      severity: pctChange > 100 ? "critical" : "warning",
+      metadata: { currentMeanMs: q.meanTimeMs, previousMeanMs, pctChange, queryText: q.queryText.slice(0, 200) },
+    });
   }
 
   // 4. Clear previous non-dismissed suggestions for this DB

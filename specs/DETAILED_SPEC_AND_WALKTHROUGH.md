@@ -149,6 +149,8 @@ pgvitals/
 │   │   │   │   ├── connection-collector.ts  # pg_stat_activity + pg_locks polling
 │   │   │   │   ├── rules-engine.ts   # 8 heuristic rules → root-cause hints
 │   │   │   │   ├── query-stats-collector.ts # pg_stat_statements polling
+│   │   │   │   ├── query-counters.ts  # Difference between two pg_stat_statements readings
+│   │   │   │   ├── query-windows.ts   # What queries did in a period, and what changed
 │   │   │   │   ├── explain-capture.ts      # On-demand EXPLAIN plan capture
 │   │   │   │   ├── index-advisor.ts  # Unused/missing index detection
 │   │   │   │   ├── vacuum-health-collector.ts # Table bloat + DB health metrics
@@ -179,14 +181,15 @@ pgvitals/
 │   │   │   │   └── plan-limits.ts    # Plan-based feature gating
 │   │   │   └── lib/
 │   │   │       ├── encryption.ts     # AES-256-GCM encrypt/decrypt + KeyProvider
+│   │   │       ├── redis.ts          # Redis connection shared by BullMQ and the collectors
 │   │   │       ├── safe-query.ts     # Read-only SQL execution + timer leak prevention
 │   │   │       ├── client-pool.ts    # Managed target DB connection pool (LRU + idle eviction)
 │   │   │       ├── session-broadcaster.ts # Pub/sub event broadcaster for multi-client SSE live streaming
 │   │   │       ├── redact-query.ts   # Query text literal & comment redaction (PII)
 │   │   │       ├── explain-executor.ts # EXPLAIN with parameter handling
 │   │   │       └── slack-blocks.ts   # Terminate-button Slack payload (unused, see §13)
-│   │   ├── tests-integration/        # Vitest tests on a real Postgres (90 tests, 8 files)
-│   │   ├── tests/                    # Vitest unit tests (217 tests, 21 files)
+│   │   ├── tests-integration/        # Vitest tests on a real Postgres (104 tests, 9 files)
+│   │   ├── tests/                    # Vitest unit tests (225 tests, 22 files)
 │   │   │   ├── encryption.test.ts
 │   │   │   ├── redact-query.test.ts
 │   │   │   ├── fingerprint.test.ts
@@ -242,7 +245,7 @@ pgvitals/
 │       │       └── team/page.tsx        # Organization & team settings
 │       ├── src/middleware.ts           # Clerk route protection
 │       ├── e2e/                        # Playwright tests, mocked API (10 tests, 5 files)
-│       ├── e2e-fullstack/              # Playwright tests, real stack (17 tests, 6 files)
+│       ├── e2e-fullstack/              # Playwright tests, real stack (20 tests, 7 files)
 │       ├── package.json
 │       ├── next.config.ts
 │       └── tsconfig.json
@@ -318,7 +321,7 @@ pgvitals/
 | **Frontend** | Next.js | 15 | React framework + App Router |
 | **Styling** | Vanilla CSS | — | Custom design system with CSS variables |
 | **Charts** | Recharts | 2.x | Area charts, reference lines, tooltips + custom SVG gauges |
-| **Testing** | Vitest | 4.1 | Unit tests (217 tests in 21 files) |
+| **Testing** | Vitest | 4.1 | Unit tests (225 tests in 22 files) |
 | **E2E Testing** | Playwright | 1.62 | 10 tests with a mocked API, 12 against a real collector, Postgres and Redis |
 | **Auth** | Clerk | `@clerk/nextjs` 7, `@clerk/backend` 3 | Sign-in, JWT verification |
 | **Billing** | Stripe | 22 | Checkout, portal, webhooks |
@@ -445,13 +448,15 @@ erDiagram
 
 **`query_stats`** — Per-query fingerprint metrics:
 - `pct_of_total_time` — precomputed percentage of total database time
-- Sorted by `total_exec_time DESC`, limited to top 100 per poll
+- Per check: the top 100 by all-time total, plus the top 100 by time since the previous check
+- Most columns are running totals since PostgreSQL's statistics were last reset
+- `period_started_at`, `period_calls`, `period_time_ms`, `period_rows`, `period_blks_hit`, `period_blks_read`, `period_temp_blks_written` — what happened since the previous check. NULL when that isn't known, and in rows from before migration `0019`
 - `stddev_exec_time`, `p95_exec_time`, `p99_exec_time`, `variance_ratio` — tail latency estimates
 - `blk_read_time`, `blk_write_time`, `io_time_percentage` — I/O timing (needs `track_io_timing`)
 
 ### 5.5 Migrations
 
-20 SQL files in `drizzle/`, 19 of them in the Drizzle journal:
+21 SQL files in `drizzle/`, 20 of them in the Drizzle journal:
 
 | Migration | Content |
 |-----------|---------|
@@ -476,6 +481,7 @@ erDiagram
 | `0016_add_trial_columns.sql` | Trial columns on organizations |
 | `0017_table_size_history_indexes.sql` | Table size history indexes |
 | `0018_server_connections_cpu_pressure.sql` | Server-wide connection and on-CPU counts, CPU cores, `cpu_pressure` and `plan_regression` alert types |
+| `0019_query_periods.sql` | Per-check query columns. `calls` becomes `bigint`, which rewrites `query_stats` and locks it meanwhile (about 1 s for 860,000 rows in a test) |
 
 The `migrate.ts` script runs Drizzle migrations **then** creates six TimescaleDB hypertables idempotently via raw SQL. The other five are created inside migrations `0008`, `0009` and `0011`.
 
@@ -722,10 +728,27 @@ Generates unique strings per alert type:
 **File:** `src/collector/query-stats-collector.ts`
 
 1. Checks if `pg_stat_statements` extension is installed
-2. Queries top 100 queries of the monitored database by `total_exec_time DESC`
-3. Computes `pct_of_total_time` for each query
-4. Masks literals in utility statements, which Postgres keeps as written (e.g. `ALTER ROLE ... PASSWORD`)
-5. Inserts into `query_stats` table
+2. Reads every statement's counters without its text, and subtracts the previous check's counters (`query-counters.ts`). Those are kept in Redis for an hour, so a collector restart loses nothing
+   - A counter that is new or went down counts from zero: the statistics were reset or the entry was replaced
+   - The first check, and one after a gap of more than 3 intervals, saves no period
+3. Reads the text and totals of the top 100 by all-time total and the top 100 by time since the previous check. Works with the I/O columns PostgreSQL 17 renamed
+4. Computes `pct_of_total_time` for each query
+5. Masks literals in utility statements, which Postgres keeps as written (e.g. `ALTER ROLE ... PASSWORD`)
+6. Inserts into `query_stats` table
+
+#### Comparing periods (`src/collector/query-windows.ts`)
+
+Adds up the checks of a period per query, whichever database user ran it, and compares it with another period by calls and time per minute of data:
+
+| Label | Meaning |
+|-------|---------|
+| `slower` | Average time up 30% or more, with at least 5 calls on both sides |
+| `more_calls` | Calls per minute at least doubled, and not slower |
+| `new` | Never ran before the period |
+
+A query that wasn't among those saved in the comparison period is compared with all its calls before the period (`comparedWith: "history"`). Without data for the comparison period, nothing is claimed. The detail is one check (5 minutes), and PostgreSQL counts a query when it finishes, so one that is still running doesn't appear.
+
+Used by the Queries page, the regression suggestion (last 24 hours against the same 24 hours a week earlier) and the choice of plans to capture.
 
 ### 6.8 EXPLAIN Capture
 
@@ -903,7 +926,7 @@ Delta computation:
 
 Detects structural execution plan changes, cost spikes, and degraded access paths:
 
-1. **Snapshots**: Every 5 minutes, captures `EXPLAIN (FORMAT JSON)` for the top 20 queries by total time, up to 20 whose mean time rose over 30%, up to 20 whose latest plan scans a large table, and any with an open regression alert.
+1. **Snapshots**: Every 5 minutes, captures `EXPLAIN (FORMAT JSON)` for the top 20 queries by total time, up to 20 that were at least 30% slower in the last 15 minutes than in the hour before, up to 20 whose latest plan scans a large table, and any with an open regression alert.
 2. **Multi-Factor Regression Scoring (`analyzePlanRegression`)**:
    - **Cost Surge**: Flags planner cost spikes $\ge 30\%$ as `warning` and $\ge 100\%$ as `critical`.
    - **Index Degradation**: Flags transitions from `Index Scan` / `Index Only Scan` to `Seq Scan`, surfacing the unindexed table name and row estimate.
@@ -1053,7 +1076,7 @@ Replication and log insights are meant to be Pro+, but their routes do not enfor
 | `/databases/[id]` | `databases/[id]/page.tsx` | Database detail — overview stats, feature subnav, root blocker alert banner, auto-refresh controller, point-in-time session replay ("Time-Travel") mode with Prev/Next step scrubber, connection chart with click-to-replay & timeframe toggles (15m, 1h, 6h, 24h, 7d, ALL), searchable sessions table with state filters |
 | `/databases/[id]/hints` | `databases/[id]/hints/page.tsx` | Root Cause Hints & Incident Logs — chronological log of heuristic rules engine detections, lock contention storms, KPI metrics, search, time range filtering, deep diagnostic inspector drawer with culprit SQL copy, and CSV/JSON export |
 | `/databases/[id]/alerts` | `databases/[id]/alerts/page.tsx` | 12 alert rules, "Turn on recommended alerts", history + feedback (thumbs up/down), and one set of channels for the database (Slack, Email, PagerDuty, Teams, Webhook) |
-| `/databases/[id]/queries` | `databases/[id]/queries/page.tsx` | Query performance — workload KPI strip, search & filter chips, sortable table with inline workload heat bars, statement detail drawer with SQL syntax formatting, copy button, dual-metric latency/volume trend charts, on-demand EXPLAIN & HypoPG simulation bridge |
+| `/databases/[id]/queries` | `databases/[id]/queries/page.tsx` | Query performance — period picker (1h to 30d, custom, or since reset) with a comparison period, kept in the page address; before/after times with Slower, More calls and New labels, "Biggest Change" sorting; workload KPI strip, search & filter chips, sortable table with inline workload heat bars, statement detail drawer with SQL syntax formatting, copy button, dual-metric latency/volume trend charts, on-demand EXPLAIN & HypoPG simulation bridge |
 | `/databases/[id]/indexes` | `databases/[id]/indexes/page.tsx` | Index advisor — default table view (toggleable to cards), reclaimable disk space & seq scan summary, search, sort, filter chips, CONCURRENTLY safe DDL, expandable indexdef, HypoPG simulation |
 | `/databases/[id]/health` | `databases/[id]/health/page.tsx` | Health score banner (0-100) + 4-tab layout (Overview/VACUUM & Bloat/Storage/Replication) with search, sort, filter, expandable rows, copy-to-clipboard VACUUM commands, disk growth sparklines |
 | `/databases/[id]/logs` | `databases/[id]/logs/page.tsx` | Log insights — errors, deadlocks, rollbacks |
@@ -1086,7 +1109,7 @@ Replication and log insights are meant to be Pro+, but their routes do not enfor
 | `StatsCard` | Metric display card (value + label) with automatic thousands separators |
 | `StatusBadge` | Environment badge (production/staging/development) |
 | `AlertBanner` | Active alert notification banner |
-| `AlertHistory` | Timeline of past alerts with thumbs up/down feedback buttons |
+| `AlertHistory` | Timeline of past alerts with thumbs up/down feedback buttons and a link to the queries around each alert |
 | `ScrollToTop` | Floating pill button for smooth 1-click return to top on long dashboard views |
 | `ThemeToggle` | Dark/light mode toggle (persisted to `localStorage`) |
 | `ErrorBoundary` | React class Error Boundary with retry trigger to isolate chart/table failures |
@@ -1204,8 +1227,8 @@ Standardized `@tanstack/react-query` hooks with window-focus revalidation, autom
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `GET` | `/api/databases/:id/query-stats/status` | Check pg_stat_statements availability |
-| `GET` | `/api/databases/:id/queries` | List top queries (`?sort=total_time\|calls\|mean_time\|rows`) |
-| `GET` | `/api/databases/:id/queries/:queryid` | Query detail + 24h time series |
+| `GET` | `/api/databases/:id/queries` | List top queries (`?sort=total_time\|calls\|mean_time\|rows\|temp_blks`) since the last reset. With `from` and optional `to`: that period only, compared with `compare=previous\|day\|week`; also `sort=change`. Limited to the plan's history |
+| `GET` | `/api/databases/:id/queries/:queryid` | Query detail + 24h time series, or the period given by `from` and `to` |
 | `GET` | `/api/databases/:id/queries/percentiles` | Tail latency percentiles ($P_{50}, P_{95}, P_{99}$) and variance ratio |
 | `GET` | `/api/databases/:id/io-diagnostics` | Storage I/O wait times and `track_io_timing` status |
 | `POST` | `/api/databases/:id/queries/:queryid/explain` | Trigger EXPLAIN capture |
@@ -1360,7 +1383,7 @@ sequenceDiagram
     Redis->>Worker: Trigger query-stats:{dbId} job
     Worker->>CDB: Check pg_stat_statements extension
     alt Extension available
-        Worker->>CDB: Query pg_stat_statements (top 100)
+        Worker->>CDB: Query pg_stat_statements (all counters, then the top queries)
         Worker->>Worker: Compute pct_of_total_time
         Worker->>TDB: INSERT query_stats rows
     end
@@ -1503,7 +1526,7 @@ pnpm dev                          # Start collector (3001) + web (3000)
 | `pnpm build` | All | Build all packages |
 | `pnpm lint` | All | Lint all packages |
 | `pnpm typecheck` | All | Type-check all packages |
-| `pnpm test` | All | Run Vitest test suite (217 tests) |
+| `pnpm test` | All | Run Vitest test suite (225 tests) |
 | `pnpm test:watch` | All | Run Vitest in watch mode |
 | `pnpm test:e2e` | Web | Run Playwright tests (needs a built web app) |
 | `pnpm test:e2e:ui` | Web | Run Playwright in UI mode |
@@ -1534,7 +1557,7 @@ pnpm dev                          # Start collector (3001) + web (3000)
 | 3 | Multi-tenancy | ✅ Invites are accepted or declined after sign-in; no invite email is sent | ✅ Team settings page, sidebar nav and invitation banner | **Complete** |
 | 4 | Query Performance (pg_stat_statements) | ✅ Full | ✅ Full | **Complete** |
 | 4 | EXPLAIN Capture | ✅ On-demand + warning parser | ✅ Full | **Complete** |
-| 4 | Query Trend Delta (week-over-week) | ✅ 7-day comparison | ✅ ↑/↓ badge per query | **Complete** |
+| 4 | Query Speed by Period | ✅ Any period against the one before, yesterday or last week | ✅ Period picker, before/after times | **Complete** |
 | 5 | Index Advisor | ✅ Unused + missing detection | ✅ Full + HypoPG simulation | **Complete** |
 | 5 | HypoPG Index Simulation | ❌ Always reports zero cost | ✅ Inline UI on missing index cards | **Broken** |
 | 5 | Cache Hit Ratio Monitor | ✅ DB-level + per-table (`pg_statio_user_tables`) | ✅ Health page table + chart | **Complete** |
@@ -1566,7 +1589,7 @@ pnpm dev                          # Start collector (3001) + web (3000)
 | — | Email Alerting | ✅ Nodemailer SMTP + HTML templates | ✅ SMTP config form + test button | **Complete** |
 | — | Query Text Redaction | ⚠️ Sessions redacted, hints and alerts not | — | **Partial** |
 | — | Plan-based Feature Gating | ⚠️ Not on replication, logs, pooler, config or AI routes | — | **Partial** |
-| — | Test Suite | ✅ Vitest (217 tests, 21 files) | ✅ Playwright (10 mocked, 17 full-stack) | **Complete** |
+| — | Test Suite | ✅ Vitest (225 tests, 22 files) | ✅ Playwright (10 mocked, 20 full-stack) | **Complete** |
 
 > [!IMPORTANT]
 > Status here means the feature works end to end, not only that code exists. §13 explains each Partial, Broken or Not working entry.
@@ -1575,7 +1598,7 @@ pnpm dev                          # Start collector (3001) + web (3000)
 
 ## 13. Known Gaps & Technical Debt
 
-Found by comparing this spec with commit `5683a7c`. The Slack endpoint, Stripe billing and onboarding wizard (failed after creating the database, and sent no login token), connection history over 1 hour, table growth forecasts, collection failing on long queries, unmasked cut-off values, writes through the read-only path, the public encryption key fallback, cross-organization access to alert feedback, alert rules, index recommendations, query plans, schema events and pooler stats, unusable invites, early-resolving 5-minute alerts, PagerDuty resolution, query stats from other databases, automatic plan captures, raw query text in hints and alerts, connection counts that missed other databases, silent alerts on a full server, unused alert thresholds, new databases without alerts, channels erased by saving a rule and one message per stuck session are fixed. Paths are relative to `apps/collector/src/` unless noted.
+Found by comparing this spec with commit `5683a7c`. The Slack endpoint, Stripe billing and onboarding wizard (failed after creating the database, and sent no login token), connection history over 1 hour, table growth forecasts, collection failing on long queries, unmasked cut-off values, writes through the read-only path, the public encryption key fallback, cross-organization access to alert feedback, alert rules, index recommendations, query plans, schema events and pooler stats, unusable invites, early-resolving 5-minute alerts, PagerDuty resolution, query stats from other databases, automatic plan captures, raw query text in hints and alerts, connection counts that missed other databases, silent alerts on a full server, unused alert thresholds, new databases without alerts, channels erased by saving a rule, one message per stuck session, query numbers that were all-time averages and failed query collection on PostgreSQL 17 are fixed. Paths are relative to `apps/collector/src/` unless noted.
 
 ### Security
 

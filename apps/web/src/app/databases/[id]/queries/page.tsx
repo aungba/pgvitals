@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useEffect, useState, useCallback, useMemo } from "react";
-import { useParams } from "next/navigation";
+import React, { useEffect, useRef, useState, useCallback, useMemo } from "react";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import {
+  ApiError,
   getDatabase,
   getQueries,
   getQueryDetail,
@@ -15,6 +16,8 @@ import {
 } from "../../../lib/api";
 import type {
   Database,
+  QueryList,
+  QueryPoint,
   QueryStat,
   ExplainCapture,
   QuerySuggestion,
@@ -33,15 +36,35 @@ import { useChartColors } from "../../../lib/useChartColors";
 import { analyzeSqlAdvice } from "../../../lib/sqlAdvisor";
 import Link from "next/link";
 import AiQueryModal from "../../../components/AiQueryModal";
+import QueryPeriodPicker from "../../../components/QueryPeriodPicker";
+import { choiceToSearch, formatMinutes, formatPeriod, parseChoice, toPeriod, type PeriodChoice } from "../../../lib/queryPeriod";
 
 /* ===================================================================
    Query Performance Page — Enhanced UI Design & Diagnostics Suite
    =================================================================== */
 
-type SortBy = "total_time" | "calls" | "mean_time" | "rows" | "temp_blks";
-type TableSortKey = "queryText" | "calls" | "totalTimeMs" | "meanTimeMs" | "pctOfTotalTime" | "rowsReturned" | "rowsPerCall";
+type SortBy = "total_time" | "change" | "calls" | "mean_time" | "rows" | "temp_blks";
+type TableSortKey = "queryText" | "calls" | "totalTimeMs" | "meanTimeMs" | "pctOfTotalTime" | "rowsReturned" | "rowsPerCall" | "tempBlksWritten" | "change";
 type QueryFilterType = "all" | "select" | "dml" | "slow" | "high_impact" | "regressing";
 type ChartMetric = "mean_time" | "calls";
+
+/** The table column that matches each sorting tab. */
+const COLUMN_FOR_SORT: Record<SortBy, TableSortKey> = {
+  total_time: "pctOfTotalTime",
+  change: "change",
+  calls: "calls",
+  mean_time: "meanTimeMs",
+  rows: "rowsReturned",
+  temp_blks: "tempBlksWritten",
+};
+
+const CHANGE_LABELS = { slower: "Slower", more_calls: "More calls", new: "New" };
+
+const isSlower = (q: QueryStat) => (q.change === undefined ? (q.meanTimeTrend ?? 0) > 10 : q.change?.status === "slower");
+const formatAdded = (ms?: number) =>
+  ms === undefined ? "—" : Math.abs(ms) < 0.05 ? "0" : `${ms < 0 ? "−" : "+"}${formatMs(Math.abs(ms))}`;
+/** Database time added per minute. Without a comparison, everything counts. */
+const addedTime = (q: QueryStat) => q.change?.extraMsPerMin ?? q.totalTimeMs;
 
 function formatMs(ms: number): string {
   if (ms < 1) return `${(ms * 1000).toFixed(0)}µs`;
@@ -109,6 +132,13 @@ export default function QueriesPage() {
   const params = useParams();
   const id = params.id as string;
   const colors = useChartColors();
+  const router = useRouter();
+  const search = useSearchParams().toString();
+  const choice = useMemo(() => parseChoice(new URLSearchParams(search)), [search]);
+  const setChoice = (next: PeriodChoice) => {
+    if (next.range === "reset" && sortBy === "change") selectSort("total_time");
+    router.replace(`/databases/${id}/queries?${choiceToSearch(next)}`, { scroll: false });
+  };
 
   const [database, setDatabase] = useState<Database | null>(null);
   const [queries, setQueries] = useState<QueryStat[]>([]);
@@ -116,6 +146,9 @@ export default function QueriesPage() {
   const [loading, setLoading] = useState(true);
   const [extensionAvailable, setExtensionAvailable] = useState<boolean | null>(null);
   const [latestCapturedAt, setLatestCapturedAt] = useState<string | null>(null);
+  const [period, setPeriod] = useState<Pick<QueryList, "window" | "comparison">>({});
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const latestRequest = useRef(0);
 
   // Search & Filter state
   const [searchQuery, setSearchQuery] = useState("");
@@ -127,7 +160,7 @@ export default function QueriesPage() {
 
   // Detail panel state
   const [selectedQuery, setSelectedQuery] = useState<QueryStat | null>(null);
-  const [timeSeries, setTimeSeries] = useState<QueryStat[]>([]);
+  const [timeSeries, setTimeSeries] = useState<QueryPoint[]>([]);
   const [explains, setExplains] = useState<ExplainCapture[]>([]);
   const [detailLoading, setDetailLoading] = useState(false);
   const [explainLoading, setExplainLoading] = useState(false);
@@ -148,32 +181,55 @@ export default function QueriesPage() {
   const [showAllSuggestions, setShowAllSuggestions] = useState(false);
 
   const fetchData = useCallback(async () => {
+    // A slow answer for an earlier choice must not replace a newer one
+    const thisRequest = ++latestRequest.current;
+    const dates = toPeriod(choice);
     try {
       const [db, status, result] = await Promise.all([
         getDatabase(id),
         getQueryStatsStatus(id),
-        getQueries(id, sortBy),
+        getQueries(id, sortBy, dates && { ...dates, compare: choice.compare }),
       ]);
+      if (thisRequest !== latestRequest.current) return;
       setDatabase(db);
       setExtensionAvailable(status.available);
       setQueries(result.queries);
       setLatestCapturedAt(result.latestCapturedAt);
+      setPeriod({ window: result.window, comparison: result.comparison });
+      setSelectedQuery((selected) => result.queries.find((q) => q.queryid === selected?.queryid) ?? null);
+      setLoadError(null);
       try {
         const sugData = await getQuerySuggestions(id);
         setSuggestions(sugData.suggestions);
       } catch {
         // suggestions are optional
       }
-    } catch {
-      // ignore
+    } catch (err) {
+      if (thisRequest === latestRequest.current) {
+        setQueries([]);
+        setPeriod({});
+        setLoadError(err instanceof ApiError ? err.message : "Couldn't load the queries. Try again.");
+      }
     } finally {
       setLoading(false);
     }
-  }, [id, sortBy]);
+  }, [id, sortBy, choice]);
 
   useEffect(() => {
     fetchData();
   }, [fetchData]);
+
+  const selectedId = selectedQuery?.queryid;
+  useEffect(() => {
+    if (selectedId === undefined) return;
+    let current = true;
+    getQueryDetail(id, selectedId, toPeriod(choice))
+      .then((detail) => current && setTimeSeries(detail.timeSeries))
+      .catch(() => current && setTimeSeries([]));
+    return () => {
+      current = false;
+    };
+  }, [id, selectedId, choice]);
 
   // Load detail panel when a query is selected
   const handleSelectQuery = async (query: QueryStat) => {
@@ -184,11 +240,7 @@ export default function QueriesPage() {
     const table = extractTableName(query.queryText);
     setSimDdl(table ? `CREATE INDEX idx_${table}_opt ON ${table} ()` : "");
     try {
-      const [detail, explainList] = await Promise.all([
-        getQueryDetail(id, query.queryid),
-        getExplainCaptures(id, query.queryid),
-      ]);
-      setTimeSeries(detail.timeSeries);
+      const explainList = await getExplainCaptures(id, query.queryid);
       setExplains(explainList.explains);
     } catch {
       // ignore
@@ -235,10 +287,12 @@ export default function QueriesPage() {
   };
 
   // Workload KPIs
-  const totalCalls = useMemo(() => queries.reduce((s, q) => s + q.calls, 0), [queries]);
-  const totalDbTimeMs = useMemo(() => queries.reduce((s, q) => s + q.totalTimeMs, 0), [queries]);
+  const totalCalls = useMemo(() => period.window?.totalCalls ?? queries.reduce((s, q) => s + q.calls, 0), [queries, period]);
+  const totalDbTimeMs = useMemo(() => period.window?.totalTimeMs ?? queries.reduce((s, q) => s + q.totalTimeMs, 0), [queries, period]);
   const avgWorkloadLatency = useMemo(() => (totalCalls > 0 ? totalDbTimeMs / totalCalls : 0), [totalCalls, totalDbTimeMs]);
   const highImpactCount = useMemo(() => queries.filter((q) => q.pctOfTotalTime >= 15 || q.meanTimeMs >= 100).length, [queries]);
+
+  const slowerCount = useMemo(() => queries.filter(isSlower).length, [queries]);
 
   // Filtered and Sorted Queries
   const filteredAndSortedQueries = useMemo(() => {
@@ -265,7 +319,7 @@ export default function QueriesPage() {
     } else if (filterType === "high_impact") {
       result = result.filter((q) => q.pctOfTotalTime >= 15);
     } else if (filterType === "regressing") {
-      result = result.filter((q) => (q.meanTimeTrend ?? 0) > 10);
+      result = result.filter(isSlower);
     }
 
     // Sort
@@ -289,11 +343,21 @@ export default function QueriesPage() {
           const rpcB = b.calls > 0 ? b.rowsReturned / b.calls : 0;
           return dir * (rpcA - rpcB);
         }
+        case "tempBlksWritten":
+          return dir * (a.tempBlksWritten - b.tempBlksWritten);
+        case "change":
+          return dir * (addedTime(a) - addedTime(b));
         default:
           return 0;
       }
     });
   }, [queries, searchQuery, filterType, tableSortKey, tableSortDir]);
+
+  function selectSort(key: SortBy) {
+    setSortBy(key);
+    setTableSortKey(COLUMN_FOR_SORT[key]);
+    setTableSortDir("desc");
+  }
 
   function handleTableSort(key: TableSortKey) {
     if (tableSortKey === key) {
@@ -355,6 +419,12 @@ export default function QueriesPage() {
     );
   }
 
+  const { window: shown, comparison } = period;
+  const comparing = (comparison?.coveredMinutes ?? 0) > 0;
+  const shownMinutes = shown ? (Date.parse(shown.to) - Date.parse(shown.from)) / 60_000 : 0;
+  const missingMinutes = shown ? shownMinutes - shown.coveredMinutes : 0;
+  const noData = shown !== undefined && shown.coveredMinutes === 0 && queries.length === 0;
+
   const selectedTable = selectedQuery ? extractTableName(selectedQuery.queryText) : null;
 
   return (
@@ -389,6 +459,12 @@ export default function QueriesPage() {
           </div>
         </div>
         <div className="detail-header-right">
+          {shown && (
+            <span style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>
+              {formatPeriod(shown)}
+              {comparing && `, compared with ${formatPeriod(comparison!)}`}
+            </span>
+          )}
           {latestCapturedAt && (
             <span style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>
               Captured: {new Date(latestCapturedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
@@ -429,6 +505,32 @@ export default function QueriesPage() {
         </div>
       ) : (
         <>
+          <QueryPeriodPicker choice={choice} onChange={setChoice} />
+          {loadError && <div className="alert alert-warning" role="alert">{loadError}</div>}
+          {noData ? (
+            <div className="alert alert-warning">
+              {choice.range === "custom"
+                ? "No data was recorded in this period."
+                : "Collecting. The first numbers appear after two checks, about 10 minutes."}{" "}
+              <button className="link-button" onClick={() => setChoice({ range: "reset", compare: choice.compare })}>
+                Show totals since the last reset
+              </button>
+            </div>
+          ) : (
+            shown && (
+              <>
+                {missingMinutes > Math.max(10, shownMinutes * 0.1) && (
+                  <div className="alert alert-warning">
+                    Data for {formatMinutes(shown.coveredMinutes)} of {formatMinutes(shownMinutes)}.
+                  </div>
+                )}
+                {!comparing && comparison && (
+                  <div className="alert alert-warning">Nothing to compare with: no data for {formatPeriod(comparison)}.</div>
+                )}
+              </>
+            )
+          )}
+
           {/* Workload KPI Strip */}
           <div
             style={{
@@ -442,13 +544,13 @@ export default function QueriesPage() {
               <div style={{ fontSize: "1.8rem", fontWeight: 700, color: "var(--brand)", fontFamily: "var(--font-mono)" }}>
                 {formatNumber(totalCalls)}
               </div>
-              <div style={{ fontSize: "0.8rem", color: "var(--text-muted)", marginTop: 4 }}>Total Calls (24h)</div>
+              <div style={{ fontSize: "0.8rem", color: "var(--text-muted)", marginTop: 4 }}>{shown ? "Calls in This Period" : "Calls Since Reset"}</div>
             </div>
             <div className="glass-card-static" style={{ padding: "var(--space-lg)", textAlign: "center" }}>
               <div style={{ fontSize: "1.8rem", fontWeight: 700, color: "var(--text-primary)", fontFamily: "var(--font-mono)" }}>
                 {formatHours(totalDbTimeMs)}
               </div>
-              <div style={{ fontSize: "0.8rem", color: "var(--text-muted)", marginTop: 4 }}>Cumulative DB Time</div>
+              <div style={{ fontSize: "0.8rem", color: "var(--text-muted)", marginTop: 4 }}>{shown ? "Database Time in This Period" : "Database Time Since Reset"}</div>
             </div>
             <div className="glass-card-static" style={{ padding: "var(--space-lg)", textAlign: "center" }}>
               <div
@@ -468,13 +570,13 @@ export default function QueriesPage() {
                 style={{
                   fontSize: "1.8rem",
                   fontWeight: 700,
-                  color: highImpactCount > 0 ? "var(--signal-warning)" : "var(--signal-healthy)",
+                  color: (comparing ? slowerCount : highImpactCount) > 0 ? "var(--signal-warning)" : "var(--signal-healthy)",
                   fontFamily: "var(--font-mono)",
                 }}
               >
-                {highImpactCount}
+                {comparing ? slowerCount : highImpactCount}
               </div>
-              <div style={{ fontSize: "0.8rem", color: "var(--text-muted)", marginTop: 4 }}>Tuning Hotspots</div>
+              <div style={{ fontSize: "0.8rem", color: "var(--text-muted)", marginTop: 4 }}>{comparing ? "Slower Queries" : "Tuning Hotspots"}</div>
             </div>
           </div>
 
@@ -532,6 +634,7 @@ export default function QueriesPage() {
                   <div className="tab-bar">
                     {([
                       ["total_time", "Total Time"],
+                      ...(comparing ? [["change", "Biggest Change"]] : []),
                       ["calls", "Calls"],
                       ["mean_time", "Avg Time"],
                       ["rows", "Rows"],
@@ -540,7 +643,7 @@ export default function QueriesPage() {
                       <button
                         key={key}
                         className={`tab-button ${sortBy === key ? "active" : ""}`}
-                        onClick={() => setSortBy(key)}
+                        onClick={() => selectSort(key)}
                         style={{ fontSize: "0.75rem", padding: "5px 10px" }}
                       >
                         {label}
@@ -558,7 +661,7 @@ export default function QueriesPage() {
                     { key: "dml" as const, label: "✏️ DML (Writes)" },
                     { key: "slow" as const, label: "🐢 Slow (>100ms)" },
                     { key: "high_impact" as const, label: "🔥 Heavy (>15% DB)" },
-                    { key: "regressing" as const, label: "📈 Regressing" },
+                    { key: "regressing" as const, label: "📈 Slower Than Before" },
                   ].map((chip) => (
                     <button
                       key={chip.key}
@@ -856,7 +959,8 @@ export default function QueriesPage() {
                         <tr style={{ borderBottom: "2px solid var(--border)", textAlign: "left" }}>
                           <SortHeader label="Query / SQL Statement" sortKey="queryText" />
                           <SortHeader label="Calls" sortKey="calls" align="right" style={{ width: 85 }} />
-                          <SortHeader label="Avg Time" sortKey="meanTimeMs" align="right" style={{ width: 105 }} />
+                          <SortHeader label="Avg Time" sortKey="meanTimeMs" align="right" style={{ width: comparing ? 190 : 105 }} />
+                          {comparing && <SortHeader label="Added / min" sortKey="change" align="right" style={{ width: 105 }} />}
                           <SortHeader label="% DB Time" sortKey="pctOfTotalTime" align="left" style={{ width: 130 }} />
                           <SortHeader label="Total Time" sortKey="totalTimeMs" align="right" style={{ width: 95 }} />
                           <SortHeader label="Rows/Call" sortKey="rowsPerCall" align="right" style={{ width: 80 }} />
@@ -898,7 +1002,7 @@ export default function QueriesPage() {
                                 style={{
                                   fontFamily: "var(--font-mono)",
                                   fontSize: "0.8rem",
-                                  maxWidth: 280,
+                                  maxWidth: comparing && selectedQuery ? 150 : 280,
                                   overflow: "hidden",
                                   textOverflow: "ellipsis",
                                   whiteSpace: "nowrap",
@@ -921,8 +1025,21 @@ export default function QueriesPage() {
                                 }}
                               >
                                 <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                                  {q.change?.status === "slower" && q.change.previousMeanTimeMs !== null && (
+                                    <span
+                                      style={{ color: "var(--text-muted)", whiteSpace: "nowrap" }}
+                                      title={q.change.comparedWith === "history" ? "Its average before this period" : "In the comparison period"}
+                                    >
+                                      {formatMs(q.change.previousMeanTimeMs)} →
+                                    </span>
+                                  )}
                                   {formatMs(q.meanTimeMs)}
-                                  {q.meanTimeTrend != null && Math.abs(q.meanTimeTrend) >= 5 && (
+                                  {q.change?.status && (
+                                    <span className={`query-change query-change-${q.change.status}`}>
+                                      {CHANGE_LABELS[q.change.status]}
+                                    </span>
+                                  )}
+                                  {q.change === undefined && q.meanTimeTrend != null && Math.abs(q.meanTimeTrend) >= 5 && (
                                     <span
                                       style={{
                                         fontSize: "0.65rem",
@@ -948,6 +1065,15 @@ export default function QueriesPage() {
                                   )}
                                 </div>
                               </td>
+                              {comparing && (
+                                <td
+                                  className="alert-table-td"
+                                  style={{ fontFamily: "var(--font-mono)", textAlign: "right", whiteSpace: "nowrap" }}
+                                  title="Database time per minute, compared with the other period"
+                                >
+                                  {formatAdded(q.change?.extraMsPerMin)}
+                                </td>
+                              )}
                               {/* Workload Impact Bar */}
                               <td className="alert-table-td" style={{ minWidth: 120 }}>
                                 <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -1024,7 +1150,7 @@ export default function QueriesPage() {
 
             {/* Right Column: Query Detail & Diagnostics Panel */}
             {selectedQuery && (
-              <div style={{ flex: "0 0 450px", minWidth: 340 }}>
+              <div style={{ flex: "0 1 450px", minWidth: "min(340px, 100%)" }}>
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "var(--space-md)" }}>
                   <div className="section-title" style={{ marginBottom: 0 }}>Statement Inspector</div>
                   <button
@@ -1171,12 +1297,25 @@ export default function QueriesPage() {
                       value={formatMs(selectedQuery.meanTimeMs)}
                       color={selectedQuery.meanTimeMs > 100 ? "var(--signal-warning)" : undefined}
                     />
-                    <StatMini
-                      label="Max Latency"
-                      value={formatMs(selectedQuery.maxTimeMs)}
-                      color={selectedQuery.maxTimeMs > 1000 ? "var(--signal-critical)" : undefined}
-                    />
-                    <StatMini label="Min Latency" value={formatMs(selectedQuery.minTimeMs)} />
+                    {selectedQuery.maxTimeMs !== null && (
+                      <StatMini
+                        label="Max Latency"
+                        value={formatMs(selectedQuery.maxTimeMs)}
+                        color={selectedQuery.maxTimeMs > 1000 ? "var(--signal-critical)" : undefined}
+                      />
+                    )}
+                    {selectedQuery.minTimeMs !== null && (
+                      <StatMini label="Min Latency" value={formatMs(selectedQuery.minTimeMs)} />
+                    )}
+                    {selectedQuery.change?.previousMeanTimeMs != null && (
+                      <StatMini label="Mean Latency Before" value={formatMs(selectedQuery.change.previousMeanTimeMs)} />
+                    )}
+                    {selectedQuery.change?.previousCallsPerMin != null && shown && (
+                      <StatMini
+                        label="Calls per Minute"
+                        value={`${selectedQuery.change.previousCallsPerMin.toFixed(1)} → ${(selectedQuery.calls / Math.max(shown.coveredMinutes, 1)).toFixed(1)}`}
+                      />
+                    )}
                     <StatMini label="Rows Returned" value={formatNumber(selectedQuery.rowsReturned)} />
                     <StatMini
                       label="Buffer Cache Hit"
@@ -1191,12 +1330,12 @@ export default function QueriesPage() {
                     <StatMini label="% of DB Time" value={`${selectedQuery.pctOfTotalTime.toFixed(1)}%`} />
                   </div>
 
-                  {/* 24-Hour Dual-Metric Historical Sparkline */}
+                  {/* Latency or calls over the period */}
                   {!detailLoading && timeSeries.length > 1 && (
                     <div style={{ marginBottom: "var(--space-lg)" }}>
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "var(--space-sm)" }}>
                         <div style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--text-secondary)" }}>
-                          24h Trend: {chartMetric === "mean_time" ? "Mean Latency" : "Call Volume"}
+                          {shown ? "This Period" : "Totals, Last 24h"}: {chartMetric === "mean_time" ? "Mean Latency" : "Call Volume"}
                         </div>
                         <div style={{ display: "flex", gap: 4 }}>
                           <button
@@ -1220,7 +1359,11 @@ export default function QueriesPage() {
                       <ResponsiveContainer width="100%" height={130}>
                         <LineChart
                           data={timeSeries.map((ts) => ({
-                            time: new Date(ts.capturedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+                            time: new Date(ts.capturedAt).toLocaleString([], {
+                              ...(shownMinutes > 24 * 60 && { month: "short", day: "numeric" }),
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            }),
                             value: chartMetric === "mean_time" ? ts.meanTimeMs : ts.calls,
                           }))}
                         >

@@ -17,13 +17,13 @@ test.describe("Monitoring a real database", () => {
     await page.waitForURL("/");
     await expect(page.locator(".db-card", { hasText: "orders-db" })).toBeVisible();
 
-    // The page lists the top 50 by total time, including the collector's own queries, so take a while
-    await stack.targetDb`SELECT sum(total) AS e2e_marker FROM e2e_orders, pg_sleep(0.2) WHERE customer_id = ${7}`;
-
     const [{ id }] = await stack.listDatabases();
     await expect(async () => {
+      // Again on each try: only what runs between two checks counts. The page lists the top 50
+      // by time, including the collector's own queries, so take a while
+      await stack.targetDb`SELECT sum(total) AS e2e_marker FROM e2e_orders, pg_sleep(0.2) WHERE customer_id = ${7}`;
       await page.goto(`/databases/${id}/queries`);
-      await expect(page.locator("tr.alert-table-row", { hasText: "e2e_marker" })).toBeVisible({ timeout: 2_000 });
+      await expect(page.locator("tr.alert-table-row", { hasText: "e2e_marker" }).first()).toBeVisible({ timeout: 2_000 });
     }).toPass({ timeout: 30_000 });
   });
 

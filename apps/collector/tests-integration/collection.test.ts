@@ -113,12 +113,13 @@ describe("plan captures", () => {
   const QUERY = "SELECT email FROM plan_test WHERE id = $1";
   const FILLER = 25;
 
-  /** One row per query. The filler takes the whole top 20, so `queries` need another reason to be captured. */
+  /** One row per query. `mean` is the average in that check; the all-time average never moves. The filler takes the whole top 20, so `queries` need another reason to be captured. */
   async function saveStats(minutesAgo: number, queries: Array<{ queryid: number; text?: string; mean?: number; user?: number }>) {
-    const row = (queryid: number, queryText: string, meanTimeMs: number, totalTimeMs: number) => ({
+    const row = (queryid: number, queryText: string, mean: number, totalTimeMs: number) => ({
       monitoredDbId: dbId, capturedAt: new Date(Date.now() - minutesAgo * 60_000), queryid, queryText,
-      calls: 100, totalTimeMs, meanTimeMs, maxTimeMs: 1, minTimeMs: 1, rowsReturned: 1,
+      calls: 1e6, totalTimeMs, meanTimeMs: 1, maxTimeMs: 1, minTimeMs: 1, rowsReturned: 1,
       sharedBlksHit: 1, sharedBlksRead: 0, tempBlksWritten: 0, pctOfTotalTime: 1,
+      periodStartedAt: new Date(Date.now() - (minutesAgo + 5) * 60_000), periodCalls: 100, periodTimeMs: mean * 100,
     });
     await db.insert(queryStats).values([
       ...Array.from({ length: FILLER }, (_, i) => row(1000 + i, `SELECT ${i}`, 1, 1e6)),
@@ -158,7 +159,7 @@ describe("plan captures", () => {
   });
 
   it("happen for a query that got over 30% slower", async () => {
-    await saveStats(5, [{ queryid: 1 }, { queryid: 2 }]);
+    await saveStats(20, [{ queryid: 1 }, { queryid: 2 }]);
     await saveStats(0, [{ queryid: 1, mean: 2 }, { queryid: 2, mean: 1.1 }]);
     await collectPlanSnapshots(dbId, log);
     expect(await captured(1)).toHaveLength(1);
@@ -179,7 +180,7 @@ describe("plan captures", () => {
   it("keep a regression alert open until the plan recovers", async () => {
     const text = "SELECT email FROM plan_test WHERE id = $1 AND id > 0";
     await savePlan(1, 5);
-    await saveStats(5, [{ queryid: 1, text }]);
+    await saveStats(20, [{ queryid: 1, text }]);
     await saveStats(0, [{ queryid: 1, text, mean: 5 }]);
 
     await target`DROP INDEX plan_test_id`;
@@ -188,27 +189,27 @@ describe("plan captures", () => {
       expect(await openAlerts()).toHaveLength(1);
 
       // No longer slower than before, and the plan is the same as last time, but still bad
-      await saveStats(-1, [{ queryid: 1, text, mean: 5 }]);
+      await saveStats(-20, [{ queryid: 1, text }]);
       await runCheck();
       expect(await captured(1)).toHaveLength(3);
       expect(await openAlerts()).toHaveLength(1);
 
       // The plan can't be captured
-      await saveStats(-2, [{ queryid: 1, text: "SELECT nope FROM missing_table" }]);
+      await saveStats(-21, [{ queryid: 1, text: "SELECT nope FROM missing_table" }]);
       await runCheck();
       expect(await openAlerts()).toHaveLength(1);
     } finally {
       await target`CREATE INDEX plan_test_id ON plan_test (id)`;
       await target`ANALYZE plan_test`;
     }
-    await saveStats(-3, [{ queryid: 1, text }]);
+    await saveStats(-22, [{ queryid: 1, text }]);
     await runCheck();
     expect(await openAlerts()).toHaveLength(0);
   });
 
   it("accept a regression as normal after a day", async () => {
     await savePlan(1, 5, { planShapeHash: "x", topNodeType: "Index Scan", estimatedCost: 1 });
-    await saveStats(5, [{ queryid: 1 }]);
+    await saveStats(20, [{ queryid: 1 }]);
     await saveStats(0, [{ queryid: 1, mean: 5 }]);
     await runCheck();
     expect(await openAlerts()).toHaveLength(1);
@@ -218,7 +219,7 @@ describe("plan captures", () => {
   });
 
   it("capture a query run by two database users only once", async () => {
-    await saveStats(5, [{ queryid: 1 }]);
+    await saveStats(20, [{ queryid: 1 }]);
     await saveStats(0, [{ queryid: 1, mean: 5 }, { queryid: 1, mean: 6 }]);
     await savePlan(1, 5, { estimatedCost: 1 });
     const plans = await collectPlanSnapshots(dbId, log);

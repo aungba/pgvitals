@@ -1,7 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import React from "react";
 import type { Alert } from "../lib/api";
+import { queriesAround } from "../lib/queryPeriod";
 
 /* ===================================================================
    AlertHistory — Table of fired alerts with status and severity
@@ -178,6 +180,12 @@ export default function AlertHistory({ alerts, onFeedback }: AlertHistoryProps) 
                   }}
                 >
                   {formatTime(alert.firedAt)}
+                  <Link
+                    href={queriesAround(alert.monitoredDbId, alert.firedAt)}
+                    style={{ display: "block", fontFamily: "var(--font-sans, inherit)", fontSize: "0.75rem", color: "var(--brand)" }}
+                  >
+                    Queries at this time
+                  </Link>
                 </td>
                 <td className="alert-table-td">
                   <span

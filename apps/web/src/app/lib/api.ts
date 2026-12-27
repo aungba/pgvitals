@@ -550,17 +550,58 @@ export interface QueryStat {
   calls: number;
   totalTimeMs: number;
   meanTimeMs: number;
-  maxTimeMs: number;
-  minTimeMs: number;
+  /** Null for a period: PostgreSQL only keeps these since the last reset. */
+  maxTimeMs: number | null;
+  minTimeMs: number | null;
   rowsReturned: number;
   rowsPerCall: number;
   sharedBlksHit: number;
   sharedBlksRead: number;
   tempBlksWritten: number;
   pctOfTotalTime: number;
-  meanTimeTrend: number | null; // % change vs 7 days ago (e.g. 32.5 means +32.5%)
-  firstSeen: string | null;
-  lastSeen: string | null;
+  /** % change of the average time (32.5 means +32.5%): against the comparison period, or 7 days ago without a period. */
+  meanTimeTrend: number | null;
+  firstSeen?: string | null;
+  lastSeen?: string | null;
+  /** Only for a period. Null when there is nothing to compare with. */
+  change?: QueryChange | null;
+}
+
+export interface QueryChange {
+  status: "slower" | "more_calls" | "new" | null;
+  previousMeanTimeMs: number | null;
+  previousCallsPerMin: number | null;
+  meanTimePct: number | null;
+  /** Milliseconds of database time per minute, added since the comparison period. */
+  extraMsPerMin: number;
+  comparedWith: "period" | "history" | null;
+}
+
+export interface QueryPeriod {
+  from: string;
+  /** Leave out for "until now". */
+  to?: string;
+}
+export type QueryComparison = "previous" | "day" | "week";
+
+interface QueryWindowInfo {
+  from: string;
+  to: string;
+  /** Minutes with data. */
+  coveredMinutes: number;
+}
+
+export interface QueryList {
+  queries: QueryStat[];
+  latestCapturedAt: string | null;
+  window?: QueryWindowInfo & { totalCalls: number; totalTimeMs: number };
+  comparison?: QueryWindowInfo;
+}
+
+export interface QueryPoint {
+  capturedAt: string;
+  calls: number;
+  meanTimeMs: number | null;
 }
 
 export interface ExplainCapture {
@@ -605,24 +646,23 @@ export async function getQueryStatsStatus(
 
 export async function getQueries(
   dbId: string,
-  sort: "total_time" | "calls" | "mean_time" | "rows" | "temp_blks" = "total_time",
+  sort: "total_time" | "calls" | "mean_time" | "rows" | "temp_blks" | "change" = "total_time",
+  /** Without a period: totals since the statistics were last reset. */
+  period?: QueryPeriod & { compare: QueryComparison },
   limit = 50,
-  token?: string,
-): Promise<{ queries: QueryStat[]; latestCapturedAt: string | null }> {
-  return request<{ queries: QueryStat[]; latestCapturedAt: string | null }>(
-    `/api/databases/${dbId}/queries?sort=${sort}&limit=${limit}`,
-    { token },
-  );
+): Promise<QueryList> {
+  const params = new URLSearchParams({ sort, limit: String(limit), ...period });
+  return request<QueryList>(`/api/databases/${dbId}/queries?${params}`);
 }
 
 export async function getQueryDetail(
   dbId: string,
   queryid: number,
-  token?: string,
-): Promise<{ query: QueryStat; timeSeries: QueryStat[] }> {
-  return request<{ query: QueryStat; timeSeries: QueryStat[] }>(
-    `/api/databases/${dbId}/queries/${queryid}`,
-    { token },
+  period?: QueryPeriod,
+): Promise<{ query: QueryStat; timeSeries: QueryPoint[] }> {
+  const params = new URLSearchParams({ ...period });
+  return request<{ query: QueryStat; timeSeries: QueryPoint[] }>(
+    `/api/databases/${dbId}/queries/${queryid}?${params}`,
   );
 }
 

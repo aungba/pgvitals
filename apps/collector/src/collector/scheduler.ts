@@ -1,6 +1,5 @@
 import { Queue, Worker } from "bullmq";
 import type { FastifyBaseLogger } from "fastify";
-import IORedis from "ioredis";
 import { db, monitoredDatabases } from "@pgvitals/db";
 import { DrizzleQueryError, eq } from "drizzle-orm";
 import { config } from "../config.js";
@@ -19,6 +18,7 @@ import { collectPlanSnapshots } from "./plan-regression-collector.js";
 import { collectPoolerStats } from "./pooler-collector.js";
 import { collectSchemaDiff } from "./schema-diff-collector.js";
 import { globalClientPool } from "../lib/client-pool.js";
+import { closeRedis, getRedis } from "../lib/redis.js";
 import type { GeneratedHint } from "./rules-engine.js";
 
 const QUEUE_NAME = "pgvitals-collect";
@@ -29,7 +29,6 @@ let queue: Queue | null = null;
 let queryStatsQueue: Queue | null = null;
 let worker: Worker | null = null;
 let queryStatsWorker: Worker | null = null;
-let redisConnection: IORedis | null = null;
 let retentionTimer: ReturnType<typeof setInterval> | null = null;
 
 /** Track consecutive failures per monitored database for meta-alerting */
@@ -38,18 +37,6 @@ const failureCountMap = new Map<string, number>();
 interface CollectJobData {
   monitoredDbId: string;
   dbName: string;
-}
-
-/**
- * Creates the shared Redis connection for BullMQ.
- */
-function getRedisConnection(): IORedis {
-  if (!redisConnection) {
-    redisConnection = new IORedis(config.redisUrl, {
-      maxRetriesPerRequest: null,
-    });
-  }
-  return redisConnection;
 }
 
 /** Error text that is safe to put in an alert. */
@@ -120,7 +107,7 @@ function buildMonitoringFailureHint(
  * 3. Starts a worker to process collection jobs
  */
 export async function startScheduler(log: FastifyBaseLogger): Promise<void> {
-  const connection = getRedisConnection();
+  const connection = getRedis();
 
   queue = new Queue(QUEUE_NAME, { connection });
 
@@ -456,10 +443,7 @@ export async function stopScheduler(log: FastifyBaseLogger): Promise<void> {
     queryStatsQueue = null;
   }
 
-  if (redisConnection) {
-    await redisConnection.quit();
-    redisConnection = null;
-  }
+  await closeRedis();
 
   if (retentionTimer) {
     clearInterval(retentionTimer);
