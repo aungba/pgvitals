@@ -938,12 +938,15 @@ reserve_pool_timeout = 5`}
 
         <h3>Step-by-Step Channel Configuration</h3>
         <ol>
-          <li>Navigate to <code>/databases/[id]/alerts</code> and click <strong>"Add Notification Channel"</strong>.</li>
-          <li>Select <strong>Slack Webhook</strong> and paste your Slack Incoming Webhook URL.</li>
-          <li>Configure built-in alert triggers (e.g. Connection Exhaustion at 80%, CPU Pressure, Monitoring Failure). Each one is off until you save it.</li>
-          <li>Click <strong>"Send Test Alert"</strong> to verify that your channel receives the payload.</li>
-          <li>Save the channel to enable automated monitoring.</li>
+          <li>Navigate to <code>/databases/[id]/alerts</code>. On paid plans and trials, a new database has its recommended alerts on. For an older one, click <strong>Turn on recommended alerts</strong>.</li>
+          <li>Enter one or more channels, such as a Slack webhook URL. Until you do, alerts only show in the dashboard.</li>
+          <li>For Slack and email, send a test message.</li>
+          <li>Click <strong>Save channels</strong>. Every alert for this database goes to them.</li>
+          <li>Change thresholds, or turn alerts on and off, under <strong>Alert Rules</strong>. Save each rule you change. CPU Pressure, Connection Spike and Stalled Replication Slot start off.</li>
         </ol>
+        <p>
+          Alerts of the same type share one message, so 47 stuck sessions send one, not 47. You get another when it gets worse, or when the cooldown is over (15 minutes by default). PagerDuty gets one incident per alert type.
+        </p>
       </div>
     ),
   },

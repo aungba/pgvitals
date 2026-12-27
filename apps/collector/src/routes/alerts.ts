@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { db, alerts, alertRules, monitoredDatabases } from "@pgvitals/db";
 import { eq, and, isNull, desc, inArray } from "drizzle-orm";
+import { ALERT_DEFAULTS, createRecommendedRules, databaseChannels, loadRules } from "../alerting/default-rules.js";
 import { sendTestNotification } from "../alerting/notifier.js";
 import { sendTestEmailNotification, type EmailConfig } from "../alerting/email-notifier.js";
 import { authMiddleware, requireRole } from "../middleware/auth.js";
@@ -22,12 +23,14 @@ async function verifyDbOwnership(dbId: string, orgId: string): Promise<boolean> 
   return !!mdb;
 }
 
+const CHANNELS = new Set(["slack", "email", "pagerduty", "teams", "webhook"]);
 const PERCENT_OF_LIMIT = new Set(["connection_hog", "connection_exhaustion"]);
 
 /** Returns what is wrong with a threshold, or null if it can be used. */
 function thresholdError(alertType: string, value: unknown): string | null {
   if (!Number.isInteger(value) || (value as number) < 1) return "Threshold must be a whole number of 1 or more";
   if (PERCENT_OF_LIMIT.has(alertType) && (value as number) > 100) return "Threshold can't be over 100%";
+  if (alertType === "lock_queue_storm" && (value as number) < 2) return "Threshold must be 2 sessions or more";
   return null;
 }
 
@@ -117,7 +120,7 @@ export default async function alertRoutes(app: FastifyInstance): Promise<void> {
   );
 
   /**
-   * GET /api/databases/:id/alert-rules — Get all alert rules for a database.
+   * GET /api/databases/:id/alert-rules — A database's alert rules and channels, and the defaults.
    */
   app.get<{ Params: { id: string } }>(
     "/api/databases/:id/alert-rules",
@@ -131,15 +134,68 @@ export default async function alertRoutes(app: FastifyInstance): Promise<void> {
           return reply.status(404).send({ error: "Database not found" });
         }
 
-        const rules = await db
-          .select()
-          .from(alertRules)
-          .where(eq(alertRules.monitoredDbId, id));
-
-        return reply.send({ rules });
+        const rules = await loadRules(id);
+        const { channels, differ } = databaseChannels(rules);
+        return reply.send({ rules, defaults: ALERT_DEFAULTS, channels, channelsDiffer: differ });
       } catch (err) {
         request.log.error({ err }, "Failed to list alert rules");
         return reply.status(500).send({ error: "Failed to list alert rules" });
+      }
+    }
+  );
+
+  /**
+   * POST /api/databases/:id/alert-rules/recommended — Turn on the recommended alerts that have no rule yet.
+   */
+  app.post<{ Params: { id: string } }>(
+    "/api/databases/:id/alert-rules/recommended",
+    { preHandler: [authMiddleware, requireRole('owner', 'admin'), requireFeature('alertingEnabled')] },
+    async (request, reply) => {
+      try {
+        const { id } = request.params;
+        if (!await verifyDbOwnership(id, request.auth.orgId)) {
+          return reply.status(404).send({ error: "Database not found" });
+        }
+        await db.transaction((tx) => createRecommendedRules(tx, id));
+        return reply.send({ rules: await loadRules(id) });
+      } catch (err) {
+        request.log.error({ err }, "Failed to turn on recommended alerts");
+        return reply.status(500).send({ error: "Failed to turn on recommended alerts" });
+      }
+    }
+  );
+
+  /**
+   * PUT /api/databases/:id/alert-channels — Set where all of a database's alerts are sent.
+   */
+  app.put<{ Params: { id: string }; Body: { channels: Record<string, unknown> } }>(
+    "/api/databases/:id/alert-channels",
+    { preHandler: [authMiddleware, requireRole('owner', 'admin'), requireFeature('alertingEnabled')] },
+    async (request, reply) => {
+      try {
+        const { id } = request.params;
+        const channels = request.body?.channels;
+        if (
+          !channels || typeof channels !== "object" || Array.isArray(channels) ||
+          !Object.keys(channels).every((name) => CHANNELS.has(name))
+        ) {
+          return reply.status(400).send({ error: `channels can only contain ${[...CHANNELS].join(", ")}` });
+        }
+        if (!await verifyDbOwnership(id, request.auth.orgId)) {
+          return reply.status(404).send({ error: "Database not found" });
+        }
+        const updated = await db
+          .update(alertRules)
+          .set({ channels, updatedAt: new Date() })
+          .where(eq(alertRules.monitoredDbId, id))
+          .returning({ id: alertRules.id });
+        if (updated.length === 0) {
+          return reply.status(409).send({ error: "Turn on at least one alert first" });
+        }
+        return reply.send({ channels });
+      } catch (err) {
+        request.log.error({ err }, "Failed to save alert channels");
+        return reply.status(500).send({ error: "Failed to save alert channels" });
       }
     }
   );
@@ -217,7 +273,7 @@ export default async function alertRoutes(app: FastifyInstance): Promise<void> {
               thresholdValue,
               cooldownMinutes: cooldownMinutes ?? 15,
               enabled: enabled ?? true,
-              channels: channels ?? {},
+              channels: channels ?? databaseChannels(await loadRules(id)).channels,
             })
             .returning();
 

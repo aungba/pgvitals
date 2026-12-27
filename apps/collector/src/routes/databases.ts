@@ -5,7 +5,8 @@ import { encrypt } from "../lib/encryption.js";
 import { config } from "../config.js";
 import { scheduleDatabase, unscheduleDatabase } from "../collector/scheduler.js";
 import { authMiddleware, requireRole } from "../middleware/auth.js";
-import { checkDatabaseLimit } from "../middleware/plan-limits.js";
+import { checkDatabaseLimit, getLimits } from "../middleware/plan-limits.js";
+import { createRecommendedRules } from "../alerting/default-rules.js";
 
 interface RegisterDatabaseBody {
   name: string;
@@ -60,21 +61,27 @@ export default async function databaseRoutes(app: FastifyInstance): Promise<void
         // Encrypt the connection string
         const encryptedConnectionString = encrypt(connectionString, config.encryptionKey);
 
-        const [newDb] = await db
-          .insert(monitoredDatabases)
-          .values({
-            orgId,
-            name,
-            connectionStringEncrypted: encryptedConnectionString,
-            environment: environment ?? "production",
-          })
-          .returning({
-            id: monitoredDatabases.id,
-            name: monitoredDatabases.name,
-            environment: monitoredDatabases.environment,
-            isActive: monitoredDatabases.isActive,
-            createdAt: monitoredDatabases.createdAt,
-          });
+        const { alertingEnabled } = getLimits(request.auth.planTier, request.auth.isTrialActive);
+
+        const newDb = await db.transaction(async (tx) => {
+          const [created] = await tx
+            .insert(monitoredDatabases)
+            .values({
+              orgId,
+              name,
+              connectionStringEncrypted: encryptedConnectionString,
+              environment: environment ?? "production",
+            })
+            .returning({
+              id: monitoredDatabases.id,
+              name: monitoredDatabases.name,
+              environment: monitoredDatabases.environment,
+              isActive: monitoredDatabases.isActive,
+              createdAt: monitoredDatabases.createdAt,
+            });
+          if (alertingEnabled) await createRecommendedRules(tx, created.id);
+          return created;
+        });
 
         // Add to the collection schedule
         await scheduleDatabase(newDb.id, newDb.name, request.log);

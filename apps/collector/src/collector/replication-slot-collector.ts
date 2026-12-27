@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { decrypt } from "../lib/encryption.js";
 import { safeQuery } from "../lib/safe-query.js";
 import { config } from "../config.js";
-import type { GeneratedHint } from "./rules-engine.js";
+import { loadThresholds, type GeneratedHint } from "./rules-engine.js";
 
 /* ===================================================================
    Replication Slot Collector & WAL Retention Sentinel — Phase 1
@@ -52,9 +52,10 @@ FROM pg_replication_slots r
 ORDER BY retained_bytes DESC
 `;
 
-/** Thresholds for replication slot alerting */
-const WAL_RETENTION_WARNING_BYTES = 250 * 1024 * 1024; // 250 MB
-const WAL_RETENTION_CRITICAL_BYTES = 1000 * 1024 * 1024; // 1 GB
+const MB = 1024 * 1024;
+/** An inactive slot that holds more than this is critical */
+const STALLED_SLOT_CRITICAL_BYTES = 250 * MB;
+const WAL_RETENTION_CRITICAL_BYTES = 1000 * MB;
 
 /** Format bytes into human-readable string */
 function formatBytes(bytes: number): string {
@@ -137,12 +138,18 @@ export async function collectReplicationSlots(
       "Replication slot stats collected"
     );
 
+    const { wal_retention_risk: walThresholdMb } = await loadThresholds(monitoredDbId);
+
     // Analyze replication slots for risk of WAL retention / disk full
     for (const slot of snapshotRows) {
       const { slotName, active, retainedBytes, walStatus, slotType } = slot;
 
+      // Postgres may already have removed WAL this slot needs, however little it holds
+      const isBroken = walStatus === "unreserved" || walStatus === "lost";
+      const value = isBroken ? undefined : retainedBytes / MB;
+
       // 1. Critical: WAL retention risk
-      if (retainedBytes >= WAL_RETENTION_CRITICAL_BYTES || walStatus === "unreserved" || walStatus === "lost") {
+      if (isBroken || retainedBytes >= WAL_RETENTION_CRITICAL_BYTES) {
         const readableSize = formatBytes(retainedBytes);
         hints.push({
           ruleType: "wal_retention_risk",
@@ -157,8 +164,9 @@ export async function collectReplicationSlots(
             active,
             suggested_remediation: `SELECT pg_drop_replication_slot('${slotName}');`,
           },
+          value,
         });
-      } else if (retainedBytes >= WAL_RETENTION_WARNING_BYTES) {
+      } else if (retainedBytes >= walThresholdMb * MB) {
         const readableSize = formatBytes(retainedBytes);
         hints.push({
           ruleType: "wal_retention_risk",
@@ -172,6 +180,7 @@ export async function collectReplicationSlots(
             wal_status: walStatus,
             active,
           },
+          value,
         });
       }
 
@@ -179,7 +188,7 @@ export async function collectReplicationSlots(
       if (!active) {
         hints.push({
           ruleType: "replication_slot_stalled",
-          severity: retainedBytes > WAL_RETENTION_WARNING_BYTES ? "critical" : "warning",
+          severity: retainedBytes > STALLED_SLOT_CRITICAL_BYTES ? "critical" : "warning",
           title: `Inactive replication slot: ${slotName}`,
           description: `Replication slot "${slotName}" (${slotType}) is currently INACTIVE. Any WAL generated will continue to accumulate on the primary until this consumer reconnects or the slot is dropped.`,
           metadata: {

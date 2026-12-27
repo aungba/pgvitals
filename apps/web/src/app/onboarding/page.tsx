@@ -3,7 +3,7 @@
 import React, { useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { ApiError, createDatabase, detectCapabilities, validateConnection } from "../lib/api";
+import { ApiError, createDatabase, detectCapabilities, saveAlertChannels, validateConnection } from "../lib/api";
 import type {
   ConnectionDetails,
   CreateDatabasePayload,
@@ -221,6 +221,17 @@ export default function OnboardingPage() {
       setCreating(false);
     }
   }, [dbName, connectionString, environment]);
+
+  const handleFinish = async () => {
+    if (!createdDbId) return router.push("/");
+    setError(null);
+    try {
+      if (slackUrl) await saveAlertChannels(createdDbId, { slack: { webhookUrl: slackUrl } });
+      router.push(`/databases/${createdDbId}/alerts`);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Couldn't save the Slack URL. Try again, or skip for now.");
+    }
+  };
 
   const renderStep = () => {
     switch (step) {
@@ -650,7 +661,7 @@ export default function OnboardingPage() {
                 Database Connected Successfully!
               </h2>
               <p style={{ color: "var(--text-secondary)", lineHeight: 1.6 }}>
-                Your first data collection is running now. Want to set up Slack alerts?
+                Your first data collection is running now, and on paid plans and trials the recommended alerts are on. Add Slack to be notified, or choose another channel on the Alerts page.
               </p>
             </div>
             <div style={{ marginBottom: "var(--space-lg)" }}>
@@ -690,7 +701,7 @@ export default function OnboardingPage() {
                 Skip for now
               </button>
               <button
-                onClick={() => router.push(createdDbId ? `/databases/${createdDbId}/alerts` : "/")}
+                onClick={handleFinish}
                 style={{
                   padding: "12px 32px",
                   background: "var(--brand)",
@@ -701,7 +712,7 @@ export default function OnboardingPage() {
                   fontWeight: 600,
                 }}
               >
-                {slackUrl ? "Save & View Dashboard →" : "Go to Dashboard →"}
+                {slackUrl ? "Save & View Alerts →" : "View Alerts →"}
               </button>
             </div>
           </div>

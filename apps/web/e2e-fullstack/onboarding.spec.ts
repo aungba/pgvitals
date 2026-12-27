@@ -36,6 +36,18 @@ test.describe("Setup wizard", () => {
     await expect(page.getByRole("heading", { name: "wizard-db" })).toBeVisible();
   });
 
+  test("saves the Slack URL for the new database's alerts", async ({ page, stack }) => {
+    await goToConnectionTest(page, TARGET_DB_URL);
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByRole("button", { name: /Create Database/ }).click();
+    await page.getByPlaceholder("https://hooks.slack.com/services/...").fill("https://hooks.slack.test/wizard");
+    await page.getByRole("button", { name: /Save & View Alerts/ }).click();
+    await page.waitForURL(/\/alerts$/);
+    await expect(page.getByLabel("Slack Webhook URL")).toHaveValue("https://hooks.slack.test/wizard");
+    const saved = await stack.appDb`SELECT DISTINCT channels->'slack'->>'webhookUrl' AS url FROM alert_rules`;
+    expect(saved).toEqual([{ url: "https://hooks.slack.test/wizard" }]);
+  });
+
   test("explains a wrong password", async ({ page }) => {
     await goToConnectionTest(page, TARGET_DB_URL.replace("e2e:e2e@", "e2e:wrong@"));
     await expect(page.getByText("Connection failed")).toBeVisible();

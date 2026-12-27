@@ -30,6 +30,9 @@ const HINT_THRESHOLDS = {
   connection_exhaustion: 80, // % of max_connections
   connection_spike: 50, // % increase
   cpu_pressure: 100, // % of CPU cores
+  lock_queue_storm: 2, // sessions blocked by one session
+  replication_lag: 30, // seconds
+  wal_retention_risk: 250, // MB
 } satisfies Partial<Record<AlertType, number>>;
 type Thresholds = Record<keyof typeof HINT_THRESHOLDS, number>;
 
@@ -76,7 +79,7 @@ export async function evaluateRules(
   hints.push(...checkMicroQueryLockStorm(result.sessions));
 
   // Check for cascading lock queue storms and blocking root blockers
-  hints.push(...checkLockQueueStorm(result.sessions, result.blockingPairs));
+  hints.push(...checkLockQueueStorm(result.sessions, result.blockingPairs, thresholds.lock_queue_storm));
 
   if (hints.length > 0) {
     const rows = hints.map((h) => ({
@@ -104,7 +107,7 @@ export async function evaluateRules(
  * An enabled alert rule can ask to be alerted earlier than the dashboard would show a hint.
  * One with a higher threshold doesn't hide the hint; the alerting engine filters it.
  */
-async function loadThresholds(monitoredDbId: string): Promise<Thresholds> {
+export async function loadThresholds(monitoredDbId: string): Promise<Thresholds> {
   const rules = await db
     .select({ type: alertRules.alertType, threshold: alertRules.thresholdValue })
     .from(alertRules)
@@ -403,10 +406,10 @@ function checkMicroQueryLockStorm(sessions: SessionRow[]): GeneratedHint[] {
  */
 function checkLockQueueStorm(
   sessions: SessionRow[],
-  blockingPairs: BlockingPair[]
+  blockingPairs: BlockingPair[],
+  threshold: number
 ): GeneratedHint[] {
   const hints: GeneratedHint[] = [];
-  if (blockingPairs.length < 2) return hints;
 
   const blockerCounts = new Map<number, number>();
   for (const pair of blockingPairs) {
@@ -419,7 +422,7 @@ function checkLockQueueStorm(
   }
 
   for (const [rootPid, blockedCount] of blockerCounts) {
-    if (blockedCount >= 2) {
+    if (blockedCount >= threshold) {
       const rootSession = sessionByPid.get(rootPid);
       const queryPreview = rootSession?.query_text?.substring(0, 100) ?? "idle / inactive";
       const isDdl = rootSession?.query_text
@@ -440,6 +443,7 @@ function checkLockQueueStorm(
           is_ddl: isDdl,
           suggested_remediation: `SELECT pg_terminate_backend(${rootPid});`,
         },
+        value: blockedCount,
       });
     }
   }

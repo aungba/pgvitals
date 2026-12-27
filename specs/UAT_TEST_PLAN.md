@@ -108,11 +108,11 @@ pnpm db:seed
 |----|-----------|-------|----------------|--------|-------|
 | TC-030 | View alert rules page | 1. Navigate to `/databases/[id]/alerts` | Alert rules configuration form loads | ⬜ | |
 | TC-031 | Create alert rule | 1. Enable "Connection Exhaustion" rule<br>2. Set threshold: 80%<br>3. Set cooldown: 5 minutes<br>4. Save | Rule saved, appears in rules list | ⬜ | |
-| TC-032 | Test Slack notification | 1. Enter Slack webhook URL<br>2. Click "Test Notification" | Slack message received with test alert format | ⬜ | Requires real Slack webhook |
+| TC-032 | Test Slack notification | 1. Enter Slack webhook URL<br>2. Click "Test" | Slack message received with test alert format | ⬜ | Requires real Slack webhook |
 | TC-033 | Test Email notification | 1. Configure SMTP settings<br>2. Enter recipient email<br>3. Click "Test Email" | Email received with HTML template, severity colors | ⬜ | Requires SMTP server |
-| TC-034 | Configure PagerDuty | 1. Enter PagerDuty routing key<br>2. Save | Config saved, visible in channel settings | ⬜ | |
-| TC-035 | Configure Teams webhook | 1. Enter Teams webhook URL<br>2. Save | Config saved, visible in channel settings | ⬜ | |
-| TC-036 | Configure generic webhook | 1. Enter webhook URL + optional secret<br>2. Save | Config saved, visible in channel settings | ⬜ | |
+| TC-034 | Configure PagerDuty | 1. Enter PagerDuty routing key<br>2. Click "Save channels"<br>3. Reload<br>4. Save any rule<br>5. Reload | Routing key is still there | ⬜ | Automated: `alerts.spec.ts` |
+| TC-035 | Configure Teams webhook | 1. Enter Teams webhook URL<br>2. Click "Save channels"<br>3. Reload | Config saved, visible in channel settings | ⬜ | |
+| TC-036 | Configure generic webhook | 1. Enter webhook URL + optional secret<br>2. Click "Save channels"<br>3. Reload | Config saved, visible in channel settings | ⬜ | |
 | TC-037 | Alert fires on threshold breach | 1. Create rule with low threshold<br>2. Wait for condition to match | Alert appears in AlertHistory with severity, type, description | ⬜ | |
 | TC-038 | Alert deduplication | 1. Trigger same condition twice within cooldown | Only ONE alert created (not duplicate) | ⬜ | |
 | TC-039 | Alert resolves | 1. Trigger alert<br>2. Fix the condition<br>3. Wait for next poll | Alert status changes to "resolved" with resolved_at timestamp | ⬜ | |
@@ -178,7 +178,7 @@ pnpm db:seed
 | TC-091 | Connection validation | 1. Enter valid connection string<br>2. Click "Validate" | Shows: PG version, DB name, max_connections | ⬜ | |
 | TC-092 | Invalid connection | 1. Enter bad connection string<br>2. Click "Validate" | Error message displayed, cannot proceed | ⬜ | |
 | TC-093 | Capability detection | 1. After validation, click "Detect" | Shows checkmarks for: pg_stat_statements, hypopg, pgbouncer | ⬜ | |
-| TC-094 | Complete wizard | 1. Walk through all 7 steps<br>2. Finish | Database registered, redirected to dashboard | ⬜ | Automated: `onboarding.spec.ts` |
+| TC-094 | Complete wizard | 1. Walk through all 7 steps<br>2. Finish | Database registered with its recommended alerts on; a Slack URL entered in the last step is saved; the Alerts page opens | ⬜ | Automated: `onboarding.spec.ts` |
 
 ---
 
@@ -234,10 +234,14 @@ pnpm db:seed
 | TC-127 | Remote Session Termination API | 1. POST `/api/databases/:id/sessions/:pid/terminate` with Admin role | Executes `pg_terminate_backend` and returns termination confirmation | ⬜ | Spec §6.2 |
 | TC-128 | Slack interaction endpoint | 1. POST a form-encoded `payload` to `/api/webhooks/slack/interactions` with a valid Slack signature<br>2. Repeat with a wrong signature<br>3. Repeat with `SLACK_SIGNING_SECRET` unset | 1. Backend PID is terminated<br>2. `401`, nothing terminated<br>3. `503`, nothing terminated | ⬜ | Spec §6.1. The Slack button itself is not sent yet. Automated: `security.spec.ts` (step 3 only) |
 | TC-129 | Writes on monitored databases are blocked | 1. POST `SELECT 1; DELETE FROM <table>` as `overrideQueryText` to `/api/databases/:id/queries/1/explain` | Error returned, no rows deleted | ⬜ | Automated: `tests-integration/read-only.test.ts` |
-| TC-130 | PagerDuty incident closes itself | 1. Set a PagerDuty routing key on an alert rule<br>2. Trigger the alert (e.g. create an unused replication slot)<br>3. Wait past the cooldown<br>4. Fix the problem | One incident opens, the reminder does not open another, and it resolves within one check | ⬜ | PagerDuty itself is faked in `tests-integration/alerting.test.ts` |
+| TC-130 | PagerDuty incident closes itself | 1. Save a PagerDuty routing key on the Alerts page<br>2. Trigger the alert (e.g. create an unused replication slot)<br>3. Wait past the cooldown<br>4. Fix the problem | One incident opens, the reminder does not open another, and it resolves within one check after the last alert of that type is gone | ⬜ | PagerDuty itself is faked in `tests-integration/alerting.test.ts` |
 | TC-131 | Connections to other databases count | 1. Open connections to another database on the same server<br>2. Open the monitored database's overview | The gauge includes them and lists them under "Other databases" | ⬜ | Automated: `tests-integration/capacity.test.ts` |
 | TC-132 | Full server alerts | 1. Save the "Connection Exhaustion" and "Monitoring Failure" rules<br>2. Fill the server until it refuses connections | Connection alert at the first refused check, monitoring failure after 3; both resolve when connections are freed | ⬜ | Automated: `tests-integration/capacity.test.ts` |
 | TC-133 | CPU pressure alert | 1. On the Alerts page, enter the CPU cores and save "CPU Pressure"<br>2. Run more busy queries at once than there are cores for over a minute | Alert and hint name the most common query; resolves when the load stops | ⬜ | Compare with the hosting provider's CPU graph. Automated: `alerts.spec.ts` |
+| TC-134 | New database alerts by default | 1. Add a database on a trial, Pro or Team plan<br>2. Open its Alerts page | 9 recommended alerts are on; Stalled Replication Slot, Connection Spike and CPU Pressure are off; a notice says alerts only show in the dashboard | ⬜ | Automated: `alerts.spec.ts`, `tests-integration/default-alerts.test.ts` |
+| TC-135 | Turn on recommended alerts | 1. Open the Alerts page of a database added before this version<br>2. Click "Turn on recommended alerts" | Only missing alerts are added; saved rules, including ones turned off, don't change | ⬜ | Automated: `alerts.spec.ts`, `tests-integration/default-alerts.test.ts` |
+| TC-136 | One message for many alerts | 1. Save a Slack URL<br>2. Leave several sessions idle in transaction past the threshold, all found by the same check | One Slack message with the number of other alerts; each alert is listed in Alert History | ⬜ | Slack itself is faked in `tests-integration/alerting.test.ts` |
+| TC-137 | Replication, WAL and lock queue thresholds | 1. Change the threshold of each rule<br>2. Cause a value on each side of it | Alerts only from the saved threshold | ⬜ | Replica lag needs a real replica. Automated: `tests-integration/alert-thresholds.test.ts` |
 
 ---
 
@@ -259,8 +263,8 @@ pnpm db:seed
 | Team Management | 7 | | | | |
 | UI / UX | 10 | | | | |
 | Retention & Security | 4 | | | | |
-| Spec 5 Extended Features (Phase 11) | 10 | | | | |
-| **TOTAL** | **87** | | | | |
+| Spec 5 Extended Features (Phase 11) | 14 | | | | |
+| **TOTAL** | **91** | | | | |
 
 ### Approval
 

@@ -1,4 +1,5 @@
 import type { FastifyBaseLogger } from "fastify";
+import { formatAlertType } from "./default-rules.js";
 import type { AlertPayload } from "./notifier.js";
 import * as crypto from "crypto";
 
@@ -22,6 +23,7 @@ export async function sendWebhookAlert(
 ): Promise<void> {
   const body = JSON.stringify({
     alert_type: alert.alertType,
+    alert_count: alert.alertCount ?? 1,
     severity: alert.severity,
     database: alert.databaseName,
     environment: alert.environment,
@@ -118,6 +120,7 @@ export async function sendPagerDutyAlert(
       group: alert.environment,
       custom_details: {
         ...alert.details,
+        alert_count: alert.alertCount ?? 1,
         root_cause_hint: alert.rootCauseHint,
         dashboard_url: alert.dashboardUrl,
         fired_at: alert.firedAt,
@@ -264,20 +267,4 @@ export async function sendTeamsAlert(
       "Teams webhook request failed"
     );
   }
-}
-
-function formatAlertType(type: string): string {
-  const names: Record<string, string> = {
-    idle_in_transaction: "Idle in Transaction",
-    connection_hog: "Connection Hog",
-    blocking_chain: "Blocking Chain",
-    connection_exhaustion: "Connection Exhaustion",
-    connection_spike: "Connection Spike",
-    replication_lag: "Replication Lag",
-    monitoring_failure: "Monitoring Failure",
-    pool_exhaustion: "Pool Exhaustion",
-    cpu_pressure: "CPU Pressure",
-    plan_regression: "Plan Regression",
-  };
-  return names[type] ?? type;
 }

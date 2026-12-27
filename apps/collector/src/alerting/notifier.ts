@@ -1,4 +1,5 @@
 import type { FastifyBaseLogger } from "fastify";
+import { formatAlertType } from "./default-rules.js";
 
 /* ===================================================================
    Slack Notification Service — sends alert messages via webhook
@@ -13,6 +14,8 @@ export interface AlertPayload {
   details: Record<string, unknown>;
   dashboardUrl?: string;
   firedAt: string;
+  /** How many open alerts of this type the message stands for. */
+  alertCount?: number;
 }
 
 /**
@@ -165,20 +168,4 @@ export async function sendTestNotification(
     log.error({ err }, "Test notification request failed");
     return { success: false, error: message };
   }
-}
-
-function formatAlertType(type: string): string {
-  const names: Record<string, string> = {
-    idle_in_transaction: "Idle in Transaction",
-    connection_hog: "Connection Hog",
-    blocking_chain: "Blocking Chain",
-    connection_exhaustion: "Connection Exhaustion",
-    connection_spike: "Connection Spike",
-    replication_lag: "Replication Lag",
-    monitoring_failure: "Monitoring Failure",
-    pool_exhaustion: "Pool Exhaustion",
-    cpu_pressure: "CPU Pressure",
-    plan_regression: "Plan Regression",
-  };
-  return names[type] ?? type;
 }

@@ -168,7 +168,8 @@ pgvitals/
 │   │   │   │   ├── rules/io-stall-rule.ts    # I/O stall heuristic
 │   │   │   │   └── retention.ts      # Tier-based data purge
 │   │   │   ├── alerting/
-│   │   │   │   ├── engine.ts         # Alert evaluation, dedup, fire/resolve
+│   │   │   │   ├── default-rules.ts  # Default thresholds, recommended rules, shared channels
+│   │   │   │   ├── engine.ts         # Alert evaluation, dedup, grouping, fire/resolve
 │   │   │   │   ├── fingerprint.ts    # Alert deduplication fingerprints
 │   │   │   │   ├── notifier.ts       # Slack webhook sender
 │   │   │   │   ├── email-notifier.ts # Email SMTP sender (Nodemailer)
@@ -184,7 +185,7 @@ pgvitals/
 │   │   │       ├── redact-query.ts   # Query text literal & comment redaction (PII)
 │   │   │       ├── explain-executor.ts # EXPLAIN with parameter handling
 │   │   │       └── slack-blocks.ts   # Terminate-button Slack payload (unused, see §13)
-│   │   ├── tests-integration/        # Vitest tests on a real Postgres (69 tests, 6 files)
+│   │   ├── tests-integration/        # Vitest tests on a real Postgres (90 tests, 8 files)
 │   │   ├── tests/                    # Vitest unit tests (217 tests, 21 files)
 │   │   │   ├── encryption.test.ts
 │   │   │   ├── redact-query.test.ts
@@ -241,7 +242,7 @@ pgvitals/
 │       │       └── team/page.tsx        # Organization & team settings
 │       ├── src/middleware.ts           # Clerk route protection
 │       ├── e2e/                        # Playwright tests, mocked API (10 tests, 5 files)
-│       ├── e2e-fullstack/              # Playwright tests, real stack (13 tests, 6 files)
+│       ├── e2e-fullstack/              # Playwright tests, real stack (17 tests, 6 files)
 │       ├── package.json
 │       ├── next.config.ts
 │       └── tsconfig.json
@@ -589,7 +590,7 @@ Each failed connection poll goes to the alerting engine as `monitoring_failure`,
 | 4 | `connection_exhaustion` | critical from 80%, else warning | ≥80% of max_connections, server-wide | Approaching connection limit; lists the busiest databases and checks for a pooler |
 | 5 | `connection_spike` | warning | ≥50% increase from previous snapshot (min 10 conns) | Sudden jump in connection count |
 | 6 | `micro_query_lock_storm` | warning / critical | ≥3 active sessions on the same write/lock statement; critical if any waits on a lock or ≥5 sessions | Concurrent statements contending on hot rows |
-| 7 | `lock_queue_storm` | critical | One session blocking ≥2 others | Root blocker of a lock cascade; flags DDL and suggests a terminate statement |
+| 7 | `lock_queue_storm` | critical | One session blocking ≥2 others (its default alert needs 5) | Root blocker of a lock cascade; flags DDL and suggests a terminate statement |
 | 8 | `cpu_pressure` | warning; critical from 200% | On-CPU sessions ≥100% of `cpu_cores`, averaged over 6 snapshots | More queries want CPU than there are cores. An estimate: PostgreSQL does not report CPU usage |
 
 Each rule generates `GeneratedHint` objects that are:
@@ -600,6 +601,29 @@ Each rule generates `GeneratedHint` objects that are:
 
 ### 6.6 Alerting System
 
+#### Default rules (`src/alerting/default-rules.ts`)
+
+`ALERT_DEFAULTS` is the one list of default thresholds. The Alerts page reads it through the API.
+
+| Alert type | On for a new database | Threshold |
+|------------|-----------------------|-----------|
+| `idle_in_transaction` | Yes | 300 s |
+| `connection_hog` | Yes | 70% |
+| `blocking_chain` | Yes | 30 s |
+| `connection_exhaustion` | Yes | 80% |
+| `monitoring_failure` | Yes | 3 failed checks |
+| `plan_regression` | Yes | none |
+| `replication_lag` | Yes | 30 s |
+| `wal_retention_risk` | Yes | 250 MB |
+| `lock_queue_storm` | Yes | 5 blocked sessions |
+| `replication_slot_stalled` | No: a consumer restart would alert | none |
+| `connection_spike` | No: compares only two checks | 50% |
+| `cpu_pressure` | No: needs `cpu_cores` | 100% |
+
+- Adding a database creates its recommended rules in the same transaction, if the plan includes alerting (trials do). They have no channels, so alerts show only in the dashboard until one is saved.
+- Existing databases, and organizations that upgrade from Free, use "Turn on recommended alerts". It adds only the missing types and never changes or re-enables a saved rule.
+- Channels are stored on each rule but set for the whole database. A new rule takes the channels the database already uses.
+
 #### Alerting Engine (`src/alerting/engine.ts`)
 
 **Pipeline per collection cycle:**
@@ -607,12 +631,16 @@ Each rule generates `GeneratedHint` objects that are:
 2. Map rule-engine hints to alert types via `hintToAlertType()`
 3. Generate deduplication fingerprint via `generateFingerprint()`
 4. For each hint:
-   - Skip it if its value is below the rule's threshold. Hints without a value (lock storms, plan regressions, replication, slots, pooler) have no adjustable threshold
-   - If matching active alert exists and cooldown elapsed → re-notify
-   - If no matching alert → insert new alert + notify
-5. Resolve open alerts that this check raised earlier and no longer detects, and close their PagerDuty incidents. Alerts whose rule was turned off are resolved too
+   - Skip it if its value is below the rule's threshold. Hints without a value have no adjustable threshold: plan regressions, stalled slots, the pooler, a replica that is not streaming, and a slot whose WAL is `unreserved` or `lost`
+   - If no open alert has its fingerprint → insert one. Every alert is stored and shown separately
+   - If the open alert was a warning and is now critical → update it
+5. Send at most one message per alert type. It describes the most severe alert and says how many more there are. It is sent when:
+   - the type had no open alerts before this check
+   - or an alert is critical and no critical one was sent within the cooldown
+   - or the rule's cooldown has passed since the type's last message, counting alerts that have since resolved
+6. Resolve open alerts that this check raised earlier and no longer detects. Alerts whose rule was turned off are resolved too. A PagerDuty incident closes when the last alert of its type resolves
 
-Steps 1–4 are in `evaluateHintsForDb()`. Step 5 runs only when the caller names the check that completed, because each check may only resolve its own alerts:
+Steps 1–5 are in `evaluateHintsForDb()`. Step 6 runs only when the caller names the check that completed, because each check may only resolve its own alerts:
 
 | Check | Interval | Alerts it resolves |
 |-------|----------|--------------------|
@@ -672,6 +700,7 @@ Generates unique strings per alert type:
 
 **Generic Webhook:**
 - Sends JSON POST to any HTTP endpoint
+- `alert_count` is the number of alerts the message covers
 - Optional HMAC-SHA256 signature via `X-PgVitals-Signature: sha256=<hex>` header
 - Retries once on 5xx responses
 - User-Agent: `PgVitals-Alert/1.0`
@@ -679,7 +708,7 @@ Generates unique strings per alert type:
 **PagerDuty:**
 - Posts to PagerDuty Events API v2 (`events.pagerduty.com/v2/enqueue`)
 - Maps alert severity to PagerDuty severity (critical/warning/error/info)
-- Sets `routing_key`, `dedup_key` (from alert fingerprint), `source`, `component`
+- Sets `routing_key`, `dedup_key` (`{alertType}:{dbId}`, one incident per type and database), `source`, `component`
 - Sends `trigger` when an alert fires (a reminder updates the same incident) and `resolve` when it clears
 - Retries once on 5xx, 429 or a network error
 
@@ -841,6 +870,7 @@ Also records per-table HOT update ratio, cache hit ratios and estimated bloat, t
 - Captures: replica name, state (streaming/catchup/startup), write/flush/replay lag intervals, client address
 - Silently skips databases with no replicas (zero overhead)
 - Inserts into `replication_snapshots` table
+- Emits `replication_lag` hints from the rule's threshold (30 s by default), or whenever a replica is not streaming
 
 ### 6.13 Log Insights Collector & Event Diagnostics Inspector
 
@@ -917,7 +947,7 @@ Detects DDL changes (CREATE/DROP table/column/index) via periodic schema diffing
 **File:** `src/collector/replication-slot-collector.ts`
 
 - Reads `pg_replication_slots` every 5 minutes and computes retained WAL per slot
-- Warning at 250 MB retained, critical at 1,000 MB
+- Warning from the rule's threshold (250 MB by default), critical at 1,000 MB
 - Emits `wal_retention_risk` and `replication_slot_stalled` hints
 
 ### 6.18 GUC Configuration Advisor
@@ -1022,7 +1052,7 @@ Replication and log insights are meant to be Pro+, but their routes do not enfor
 | `/databases/new` | `databases/new/page.tsx` | Form to register a new database (name, connection string, environment) |
 | `/databases/[id]` | `databases/[id]/page.tsx` | Database detail — overview stats, feature subnav, root blocker alert banner, auto-refresh controller, point-in-time session replay ("Time-Travel") mode with Prev/Next step scrubber, connection chart with click-to-replay & timeframe toggles (15m, 1h, 6h, 24h, 7d, ALL), searchable sessions table with state filters |
 | `/databases/[id]/hints` | `databases/[id]/hints/page.tsx` | Root Cause Hints & Incident Logs — chronological log of heuristic rules engine detections, lock contention storms, KPI metrics, search, time range filtering, deep diagnostic inspector drawer with culprit SQL copy, and CSV/JSON export |
-| `/databases/[id]/alerts` | `databases/[id]/alerts/page.tsx` | Alert rules + history + feedback (thumbs up/down) + multi-channel config (Slack, Email, PagerDuty, Teams, Webhook) |
+| `/databases/[id]/alerts` | `databases/[id]/alerts/page.tsx` | 12 alert rules, "Turn on recommended alerts", history + feedback (thumbs up/down), and one set of channels for the database (Slack, Email, PagerDuty, Teams, Webhook) |
 | `/databases/[id]/queries` | `databases/[id]/queries/page.tsx` | Query performance — workload KPI strip, search & filter chips, sortable table with inline workload heat bars, statement detail drawer with SQL syntax formatting, copy button, dual-metric latency/volume trend charts, on-demand EXPLAIN & HypoPG simulation bridge |
 | `/databases/[id]/indexes` | `databases/[id]/indexes/page.tsx` | Index advisor — default table view (toggleable to cards), reclaimable disk space & seq scan summary, search, sort, filter chips, CONCURRENTLY safe DDL, expandable indexdef, HypoPG simulation |
 | `/databases/[id]/health` | `databases/[id]/health/page.tsx` | Health score banner (0-100) + 4-tab layout (Overview/VACUUM & Bloat/Storage/Replication) with search, sort, filter, expandable rows, copy-to-clipboard VACUUM commands, disk growth sparklines |
@@ -1160,8 +1190,10 @@ Standardized `@tanstack/react-query` hooks with window-focus revalidation, autom
 |--------|----------|-------------|
 | `GET` | `/api/databases/:id/alerts` | List alerts (`?status=active\|resolved\|all`) |
 | `GET` | `/api/databases/:id/alerts/active` | List unresolved alerts |
-| `GET` | `/api/databases/:id/alert-rules` | List alert rules |
-| `POST` | `/api/databases/:id/alert-rules` | Create/update alert rule (upsert by type). `thresholdValue` is a whole number ≥1, and ≤100 for shares of the connection limit |
+| `GET` | `/api/databases/:id/alert-rules` | List alert rules, with the `defaults`, the shared `channels`, and `channelsDiffer` when older rules have different ones |
+| `POST` | `/api/databases/:id/alert-rules` | Create/update alert rule (upsert by type). `thresholdValue` is a whole number ≥1, ≤100 for shares of the connection limit, and ≥2 for `lock_queue_storm`. Without `channels`, a new rule takes the database's |
+| `POST` | `/api/databases/:id/alert-rules/recommended` | Add the recommended rules that are missing |
+| `PUT` | `/api/databases/:id/alert-channels` | Set the channels of every rule. `400` for an unknown channel, `409` if there are no rules |
 | `PUT` | `/api/databases/:id/alert-rules/:ruleId` | Update specific rule |
 | `DELETE` | `/api/databases/:id/alert-rules/:ruleId` | Delete rule |
 | `POST` | `/api/databases/:id/alert-rules/test` | Send test notification (Slack and/or Email) |
@@ -1534,7 +1566,7 @@ pnpm dev                          # Start collector (3001) + web (3000)
 | — | Email Alerting | ✅ Nodemailer SMTP + HTML templates | ✅ SMTP config form + test button | **Complete** |
 | — | Query Text Redaction | ⚠️ Sessions redacted, hints and alerts not | — | **Partial** |
 | — | Plan-based Feature Gating | ⚠️ Not on replication, logs, pooler, config or AI routes | — | **Partial** |
-| — | Test Suite | ✅ Vitest (217 tests, 21 files) | ✅ Playwright (10 mocked, 14 full-stack) | **Complete** |
+| — | Test Suite | ✅ Vitest (217 tests, 21 files) | ✅ Playwright (10 mocked, 17 full-stack) | **Complete** |
 
 > [!IMPORTANT]
 > Status here means the feature works end to end, not only that code exists. §13 explains each Partial, Broken or Not working entry.
@@ -1543,7 +1575,7 @@ pnpm dev                          # Start collector (3001) + web (3000)
 
 ## 13. Known Gaps & Technical Debt
 
-Found by comparing this spec with commit `5683a7c`. The Slack endpoint, Stripe billing and onboarding wizard (failed after creating the database, and sent no login token), connection history over 1 hour, table growth forecasts, collection failing on long queries, unmasked cut-off values, writes through the read-only path, the public encryption key fallback, cross-organization access to alert feedback, alert rules, index recommendations, query plans, schema events and pooler stats, unusable invites, early-resolving 5-minute alerts, PagerDuty resolution, query stats from other databases, automatic plan captures, raw query text in hints and alerts, connection counts that missed other databases, silent alerts on a full server and unused alert thresholds are fixed. Paths are relative to `apps/collector/src/` unless noted.
+Found by comparing this spec with commit `5683a7c`. The Slack endpoint, Stripe billing and onboarding wizard (failed after creating the database, and sent no login token), connection history over 1 hour, table growth forecasts, collection failing on long queries, unmasked cut-off values, writes through the read-only path, the public encryption key fallback, cross-organization access to alert feedback, alert rules, index recommendations, query plans, schema events and pooler stats, unusable invites, early-resolving 5-minute alerts, PagerDuty resolution, query stats from other databases, automatic plan captures, raw query text in hints and alerts, connection counts that missed other databases, silent alerts on a full server, unused alert thresholds, new databases without alerts, channels erased by saving a rule and one message per stuck session are fixed. Paths are relative to `apps/collector/src/` unless noted.
 
 ### Security
 
@@ -1559,14 +1591,15 @@ Found by comparing this spec with commit `5683a7c`. The Slack endpoint, Stripe b
 | Invites send no email | `routes/org.ts` | Invited people only see the invite after signing in, so they have to be told |
 | HypoPG results are always zero | `collector/hypopg-simulator.ts` | `parsePlan()` does not unwrap the `Plan` key |
 | Slack terminate button is never sent | `lib/slack-blocks.ts`, `alerting/notifier.ts` | Sending it to customers first needs a signing secret per organization and an ownership check |
-| Onboarding wizard drops two inputs | `apps/web/src/app/onboarding/page.tsx` | The organization name and Slack URL are never saved, though the button says "Save". No page links to the wizard |
+| Onboarding wizard drops the organization name | `apps/web/src/app/onboarding/page.tsx` | The name is never saved. No page links to the wizard |
 | Rollups do not work | `collector/rollup-collector.ts`, `packages/db/drizzle/` | Nothing schedules them and no migration creates `metric_rollups` |
 | `/pricing` is not a public route | `apps/web/src/middleware.ts` | Signed-out visitors are sent to sign-in |
 | PgBouncer connection cannot be configured | `routes/databases.ts` | The Pooler page stays empty unless the column is set by hand |
 | Trial data is purged after 1 day | `collector/retention.ts` | Retention ignores trial status |
 | Generic plans are never used | `lib/explain-executor.ts` | `safeQuery` rejects `PREPARE`, so plans rely on substituted values |
 | Deleting a database leaves its PagerDuty incidents open | `routes/databases.ts` | No `resolve` event is sent |
-| Five alert types cannot be turned on in the UI | `apps/web/src/app/databases/[id]/alerts/page.tsx` | `replication_lag`, `pool_exhaustion`, `wal_retention_risk`, `replication_slot_stalled` and `lock_queue_storm` need an API call |
+| `pool_exhaustion` cannot be turned on in the UI | `apps/web/src/app/databases/[id]/alerts/page.tsx` | It needs an API call, and a PgBouncer connection, which cannot be configured either |
+| Alerts continue without a paid plan | `alerting/engine.ts` | Rules keep alerting after a trial ends or a plan is downgraded |
 | PG Vitals' own queries fill the Queries page | `collector/query-stats-collector.ts`, `routes/queries.ts` | The page lists the top 50 by total time. On a quiet database, monitoring queries can push the customer's own off the list |
 | Two alert types never fire | `alerting/fingerprint.ts` | `invalid_indexes` and `checkpoint_sync_stall` have no emitter |
 | Plan gates missing | Replication, logs, pooler, config and AI routes | Free orgs can use Pro features |

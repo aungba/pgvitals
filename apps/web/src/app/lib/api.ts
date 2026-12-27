@@ -411,6 +411,23 @@ export interface Alert {
   feedbackAt: string | null;
 }
 
+export interface AlertChannels {
+  slack?: { webhookUrl: string };
+  email?: { smtpHost: string; smtpPort: number; smtpUser: string; smtpPass: string; useTls: boolean; fromAddress: string; toAddresses: string[] };
+  pagerduty?: { routingKey: string };
+  teams?: { webhookUrl: string };
+  webhook?: { url: string; secret?: string };
+}
+
+export interface AlertSettings {
+  rules: AlertRule[];
+  /** Every alert type the app can turn on */
+  defaults: { alertType: string; thresholdValue: number; recommended: boolean }[];
+  channels: AlertChannels;
+  /** Rules saved by older versions can have different channels */
+  channelsDiffer: boolean;
+}
+
 export interface AlertRule {
   id: string;
   monitoredDbId: string;
@@ -418,10 +435,7 @@ export interface AlertRule {
   thresholdValue: number;
   cooldownMinutes: number;
   enabled: boolean;
-  channels: {
-    slack?: { webhookUrl: string };
-    email?: { smtpHost: string; smtpPort: number; smtpUser: string; smtpPass: string; useTls: boolean; fromAddress: string; toAddresses: string[] };
-  };
+  channels: AlertChannels;
   createdAt: string;
   updatedAt: string;
 }
@@ -448,12 +462,22 @@ export async function getActiveAlerts(dbId: string, token?: string): Promise<Ale
   return data.alerts ?? [];
 }
 
-export async function getAlertRules(dbId: string, token?: string): Promise<AlertRule[]> {
-  const data = await request<{ rules: AlertRule[] }>(
-    `/api/databases/${dbId}/alert-rules`,
-    { token },
-  );
-  return data.rules;
+export async function getAlertSettings(dbId: string, token?: string): Promise<AlertSettings> {
+  return request<AlertSettings>(`/api/databases/${dbId}/alert-rules`, { token });
+}
+
+/** Turns on the recommended alerts that have no rule yet. */
+export async function turnOnRecommendedAlerts(dbId: string, token?: string): Promise<void> {
+  await request(`/api/databases/${dbId}/alert-rules/recommended`, { method: "POST", body: "{}", token });
+}
+
+/** Sets where all of a database's alerts are sent. */
+export async function saveAlertChannels(dbId: string, channels: AlertChannels, token?: string): Promise<void> {
+  await request(`/api/databases/${dbId}/alert-channels`, {
+    method: "PUT",
+    body: JSON.stringify({ channels }),
+    token,
+  });
 }
 
 export async function createAlertRule(
@@ -463,10 +487,6 @@ export async function createAlertRule(
     thresholdValue: number;
     cooldownMinutes?: number;
     enabled?: boolean;
-    channels?: {
-      slack?: { webhookUrl: string };
-      email?: { smtpHost: string; smtpPort: number; smtpUser: string; smtpPass: string; useTls: boolean; fromAddress: string; toAddresses: string[] };
-    };
   },
   token?: string,
 ): Promise<AlertRule> {
@@ -484,10 +504,6 @@ export async function updateAlertRule(
     thresholdValue?: number;
     cooldownMinutes?: number;
     enabled?: boolean;
-    channels?: {
-      slack?: { webhookUrl: string };
-      email?: { smtpHost: string; smtpPort: number; smtpUser: string; smtpPass: string; useTls: boolean; fromAddress: string; toAddresses: string[] };
-    };
   },
   token?: string,
 ): Promise<AlertRule> {

@@ -956,6 +956,12 @@ h4 { font-size: 1.1rem; }
   color: var(--signal-healthy);
 }
 
+.alert-warning {
+  background: var(--signal-warning-dim);
+  border: 1px solid color-mix(in srgb, var(--signal-warning) 40%, transparent);
+  color: var(--text-primary);
+}
+
 .alert-error {
   background: var(--signal-critical-dim);
   border: 1px solid color-mix(in srgb, var(--signal-critical) 25%, transparent);

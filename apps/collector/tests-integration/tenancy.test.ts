@@ -121,7 +121,7 @@ it("no database route answers for another organization's database", async () => 
 
   // Enough of a body to get past each route's own validation
   const payload = {
-    alertType: "connection_spike", thresholdValue: 1, cpuCores: 4, webhookUrl: "http://127.0.0.1:1", queryText: "SELECT 1",
+    alertType: "connection_spike", thresholdValue: 1, cpuCores: 4, channels: {}, webhookUrl: "http://127.0.0.1:1", queryText: "SELECT 1",
     ddl: "CREATE INDEX ON t (id)", indexDdl: "CREATE INDEX ON t (id)", testQuery: "SELECT 1", query: "SELECT 1", sql: "SELECT 1",
   };
   const answered: string[] = [];

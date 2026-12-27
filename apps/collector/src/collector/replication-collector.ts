@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { decrypt } from "../lib/encryption.js";
 import { safeQuery } from "../lib/safe-query.js";
 import { config } from "../config.js";
-import type { GeneratedHint } from "./rules-engine.js";
+import { loadThresholds, type GeneratedHint } from "./rules-engine.js";
 
 /* ===================================================================
    Replication Lag Collector — Phase 7
@@ -63,8 +63,6 @@ FROM pg_stat_replication
 ORDER BY byte_lag DESC
 `;
 
-// Thresholds for replication lag alerting
-const REPLICATION_LAG_WARNING_SECONDS = 30;
 const REPLICATION_LAG_CRITICAL_SECONDS = 120;
 
 /**
@@ -140,6 +138,8 @@ export async function collectReplicationLag(
       "Replication lag stats collected"
     );
 
+    const { replication_lag: threshold } = await loadThresholds(monitoredDbId);
+
     // --- Generate replication lag hints with root-cause differentiation ---
     for (const r of rows) {
       const replicaName = r.application_name || "unknown";
@@ -170,7 +170,7 @@ export async function collectReplicationLag(
       }
 
       // Rule: Replication time lag exceeds thresholds
-      if (timeLagSeconds != null && timeLagSeconds > REPLICATION_LAG_WARNING_SECONDS) {
+      if (timeLagSeconds != null && timeLagSeconds >= threshold) {
         const isCritical = timeLagSeconds > REPLICATION_LAG_CRITICAL_SECONDS;
 
         // Root-cause differentiation
@@ -198,6 +198,7 @@ export async function collectReplicationLag(
             replication_state: state,
             client_addr: r.client_addr,
           },
+          value: timeLagSeconds,
         });
       }
     }

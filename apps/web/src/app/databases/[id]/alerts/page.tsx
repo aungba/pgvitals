@@ -1,19 +1,21 @@
 "use client";
 
-import React, { useEffect, useState, useCallback } from "react";
+import React, { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import {
   getDatabase,
   getAlerts,
-  getAlertRules,
+  getAlertSettings,
+  saveAlertChannels,
+  turnOnRecommendedAlerts,
   createAlertRule,
   updateAlertRule,
   setCpuCores,
   testAlertNotification,
   submitAlertFeedback,
 } from "../../../lib/api";
-import type { Database, Alert, AlertRule } from "../../../lib/api";
+import type { Database, Alert, AlertChannels, AlertSettings } from "../../../lib/api";
 import AlertHistory from "../../../components/AlertHistory";
 
 /* ===================================================================
@@ -26,9 +28,10 @@ interface AlertTypeInfo {
   description: string;
   /** Left out when the check has no adjustable threshold */
   unit?: string;
-  defaultThreshold: number;
+  min?: number;
 }
 
+/** Thresholds, and which alerts are recommended, come from the API. */
 const ALERT_TYPES: AlertTypeInfo[] = [
   {
     type: "idle_in_transaction",
@@ -36,7 +39,6 @@ const ALERT_TYPES: AlertTypeInfo[] = [
     description:
       "Alert when a session stays in 'idle in transaction' state for at least this long.",
     unit: "seconds",
-    defaultThreshold: 300,
   },
   {
     type: "connection_hog",
@@ -44,7 +46,6 @@ const ALERT_TYPES: AlertTypeInfo[] = [
     description:
       "Alert when a single application uses at least this share of max_connections, across every database on the server.",
     unit: "percent",
-    defaultThreshold: 70,
   },
   {
     type: "blocking_chain",
@@ -52,7 +53,6 @@ const ALERT_TYPES: AlertTypeInfo[] = [
     description:
       "Alert when a query is blocked by another transaction for at least this long.",
     unit: "seconds",
-    defaultThreshold: 30,
   },
   {
     type: "connection_exhaustion",
@@ -60,7 +60,6 @@ const ALERT_TYPES: AlertTypeInfo[] = [
     description:
       "Alert when connections to the whole server reach this share of max_connections, or when the server is full and refuses new ones.",
     unit: "percent",
-    defaultThreshold: 80,
   },
   {
     type: "connection_spike",
@@ -68,7 +67,6 @@ const ALERT_TYPES: AlertTypeInfo[] = [
     description:
       "Alert when connection count increases by at least this much since the previous check.",
     unit: "percent",
-    defaultThreshold: 50,
   },
   {
     type: "cpu_pressure",
@@ -76,7 +74,6 @@ const ALERT_TYPES: AlertTypeInfo[] = [
     description:
       "Alert when the queries using or waiting for CPU reach this share of the server's cores, averaged over 6 checks. 100% means one per core. This is an estimate: PostgreSQL doesn't report CPU usage.",
     unit: "percent",
-    defaultThreshold: 100,
   },
   {
     type: "monitoring_failure",
@@ -84,14 +81,39 @@ const ALERT_TYPES: AlertTypeInfo[] = [
     description:
       "Alert when PG Vitals can't collect data this many times in a row, for example because the database is down or refuses connections.",
     unit: "failed checks",
-    defaultThreshold: 3,
   },
   {
     type: "plan_regression",
     name: "Plan Regression",
     description:
       "Alert when a query switches to a much more expensive plan: 30% higher cost, or a lost index.",
-    defaultThreshold: 1,
+  },
+  {
+    type: "lock_queue_storm",
+    name: "Lock Queue",
+    description: "Alert as soon as one session blocks at least this many others.",
+    unit: "blocked sessions",
+    min: 2,
+  },
+  {
+    type: "replication_lag",
+    name: "Replication Lag",
+    description:
+      "Alert when a replica is at least this far behind, or stops streaming. Only for databases with replicas.",
+    unit: "seconds",
+  },
+  {
+    type: "wal_retention_risk",
+    name: "WAL Retention",
+    description:
+      "Alert when a replication slot makes the server keep at least this much WAL, which can fill the disk.",
+    unit: "MB",
+  },
+  {
+    type: "replication_slot_stalled",
+    name: "Stalled Replication Slot",
+    description:
+      "Alert when a replication slot has no connected consumer. Also fires while a consumer restarts, so WAL Retention is usually the better choice.",
   },
 ];
 
@@ -100,13 +122,15 @@ export default function AlertsPage() {
   const id = params.id as string;
 
   const [database, setDatabase] = useState<Database | null>(null);
-  const [rules, setRules] = useState<AlertRule[]>([]);
+  const [settings, setSettings] = useState<AlertSettings | null>(null);
   const [alertList, setAlertList] = useState<Alert[]>([]);
   const [filter, setFilter] = useState<"all" | "active" | "resolved">("all");
   const [loading, setLoading] = useState(true);
   const [webhookUrl, setWebhookUrl] = useState("");
   const [saving, setSaving] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<{ type: string; message: string } | null>(null);
+  const [channelsSaved, setChannelsSaved] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [cpuCores, setCpuCoresInput] = useState("");
   const [testStatus, setTestStatus] = useState<{
     type: "success" | "error";
@@ -131,58 +155,57 @@ export default function AlertsPage() {
   const [genericWebhookUrl, setGenericWebhookUrl] = useState("");
   const [genericWebhookSecret, setGenericWebhookSecret] = useState("");
 
-  const fetchData = useCallback(async () => {
-    try {
-      const [db, rls, als] = await Promise.all([
-        getDatabase(id),
-        getAlertRules(id),
-        getAlerts(id, filter),
-      ]);
-      setDatabase(db);
-      setCpuCoresInput(db.cpuCores?.toString() ?? "");
-      setRules(rls);
-      setAlertList(als);
+  const showChannels = (channels: AlertChannels) => {
+    setWebhookUrl(channels.slack?.webhookUrl ?? "");
+    setPagerdutyKey(channels.pagerduty?.routingKey ?? "");
+    setTeamsWebhookUrl(channels.teams?.webhookUrl ?? "");
+    setGenericWebhookUrl(channels.webhook?.url ?? "");
+    setGenericWebhookSecret(channels.webhook?.secret ?? "");
+    setEmailEnabled(!!channels.email);
+    if (channels.email) {
+      setSmtpHost(channels.email.smtpHost);
+      setSmtpPort(channels.email.smtpPort);
+      setSmtpUser(channels.email.smtpUser);
+      setSmtpPass(channels.email.smtpPass);
+      setUseTls(channels.email.useTls);
+      setFromAddress(channels.email.fromAddress);
+      setToAddresses(channels.email.toAddresses.join(", "));
+    }
+  };
 
-      // Extract webhook URL from first rule that has one
-      const withSlack = rls.find((r) => r.channels?.slack?.webhookUrl);
-      if (withSlack?.channels?.slack?.webhookUrl) {
-        setWebhookUrl(withSlack.channels.slack.webhookUrl);
-      }
-
-      // Extract email config from first rule that has one
-      const withEmail = rls.find((r) => r.channels?.email?.smtpHost);
-      if (withEmail?.channels?.email) {
-        setEmailEnabled(true);
-        setSmtpHost(withEmail.channels.email.smtpHost);
-        setSmtpPort(withEmail.channels.email.smtpPort);
-        setSmtpUser(withEmail.channels.email.smtpUser);
-        setSmtpPass(withEmail.channels.email.smtpPass);
-        setUseTls(withEmail.channels.email.useTls);
-        setFromAddress(withEmail.channels.email.fromAddress);
-        setToAddresses(withEmail.channels.email.toAddresses.join(", "));
-      }
-
-      // Initialize rule states
-      const states: typeof ruleStates = {};
-      for (const at of ALERT_TYPES) {
-        const existing = rls.find((r) => r.alertType === at.type);
-        states[at.type] = {
-          threshold: existing?.thresholdValue ?? at.defaultThreshold,
-          cooldown: existing?.cooldownMinutes ?? 15,
-          enabled: existing?.enabled ?? true,
+  /** Shows saved rules. With `only`, leaves unsaved changes to the other rules alone. */
+  const showRules = (next: AlertSettings, only?: string) => {
+    setSettings(next);
+    setRuleStates((prev) => {
+      const states = { ...prev };
+      for (const { alertType, thresholdValue } of next.defaults) {
+        if (only && alertType !== only) continue;
+        const saved = next.rules.find((r) => r.alertType === alertType);
+        states[alertType] = {
+          threshold: saved?.thresholdValue ?? thresholdValue,
+          cooldown: saved?.cooldownMinutes ?? 15,
+          enabled: saved?.enabled ?? false,
         };
       }
-      setRuleStates(states);
-    } catch {
-      // ignore
-    } finally {
-      setLoading(false);
-    }
-  }, [id, filter]);
+      return states;
+    });
+  };
 
   useEffect(() => {
-    fetchData();
-  }, [fetchData]);
+    Promise.all([getDatabase(id), getAlertSettings(id)])
+      .then(([db, next]) => {
+        setDatabase(db);
+        setCpuCoresInput(db.cpuCores?.toString() ?? "");
+        showRules(next);
+        showChannels(next.channels);
+      })
+      .catch(() => setLoadFailed(true))
+      .finally(() => setLoading(false));
+  }, [id]);
+
+  useEffect(() => {
+    getAlerts(id, filter).then(setAlertList).catch(() => {});
+  }, [id, filter]);
 
   // Auto-refresh alerts
   useEffect(() => {
@@ -208,53 +231,73 @@ export default function AlertsPage() {
         if (state.enabled && !cpuCores) throw new Error("Enter the number of CPU cores first");
         await setCpuCores(id, cpuCores ? Number(cpuCores) : null);
       }
-      const existing = rules.find((r) => r.alertType === alertType);
-      const channels: Record<string, unknown> = {};
-      if (webhookUrl) {
-        channels.slack = { webhookUrl };
-      }
-      if (emailEnabled && smtpHost && toAddresses) {
-        channels.email = {
-          smtpHost,
-          smtpPort,
-          smtpUser,
-          smtpPass,
-          useTls,
-          fromAddress,
-          toAddresses: toAddresses.split(",").map((s: string) => s.trim()).filter(Boolean),
-        };
-      }
-      if (pagerdutyKey) {
-        channels.pagerduty = { routingKey: pagerdutyKey };
-      }
-      if (teamsWebhookUrl) {
-        channels.teams = { webhookUrl: teamsWebhookUrl };
-      }
-      if (genericWebhookUrl) {
-        channels.webhook = { url: genericWebhookUrl, secret: genericWebhookSecret || undefined };
-      }
-
+      const existing = settings?.rules.find((r) => r.alertType === alertType);
+      const values = {
+        thresholdValue: state.threshold,
+        cooldownMinutes: state.cooldown,
+        enabled: state.enabled,
+      };
       if (existing) {
-        await updateAlertRule(id, existing.id, {
-          thresholdValue: state.threshold,
-          cooldownMinutes: state.cooldown,
-          enabled: state.enabled,
-          channels,
-        });
+        await updateAlertRule(id, existing.id, values);
       } else {
-        await createAlertRule(id, {
-          alertType,
-          thresholdValue: state.threshold,
-          cooldownMinutes: state.cooldown,
-          enabled: state.enabled,
-          channels,
-        });
+        await createAlertRule(id, { alertType, ...values });
       }
-      await fetchData();
+      showRules(await getAlertSettings(id), alertType);
     } catch (err) {
       setSaveError({
         type: alertType,
         message: err instanceof Error ? err.message : "Couldn't save the rule",
+      });
+    } finally {
+      setSaving(null);
+    }
+  };
+
+  const handleTurnOnRecommended = async () => {
+    setSaving("recommended");
+    setSaveError(null);
+    try {
+      const missing = missingRecommended.map((d) => d.alertType);
+      await turnOnRecommendedAlerts(id);
+      const next = await getAlertSettings(id);
+      for (const type of missing) showRules(next, type);
+    } catch (err) {
+      setSaveError({
+        type: "recommended",
+        message: err instanceof Error ? err.message : "Couldn't turn on the alerts",
+      });
+    } finally {
+      setSaving(null);
+    }
+  };
+
+  const handleSaveChannels = async () => {
+    setSaving("channels");
+    setSaveError(null);
+    setChannelsSaved(false);
+    try {
+      const recipients = toAddresses.split(",").map((s) => s.trim()).filter(Boolean);
+      if (emailEnabled && (!smtpHost || recipients.length === 0)) {
+        throw new Error("Enter the SMTP host and at least one recipient, or turn email alerts off");
+      }
+      const channels: AlertChannels = {
+        ...(webhookUrl && { slack: { webhookUrl } }),
+        ...(emailEnabled && {
+          email: { smtpHost, smtpPort, smtpUser, smtpPass, useTls, fromAddress, toAddresses: recipients },
+        }),
+        ...(pagerdutyKey && { pagerduty: { routingKey: pagerdutyKey } }),
+        ...(teamsWebhookUrl && { teams: { webhookUrl: teamsWebhookUrl } }),
+        ...(genericWebhookUrl && {
+          webhook: { url: genericWebhookUrl, ...(genericWebhookSecret && { secret: genericWebhookSecret }) },
+        }),
+      };
+      await saveAlertChannels(id, channels);
+      setSettings(await getAlertSettings(id));
+      setChannelsSaved(true);
+    } catch (err) {
+      setSaveError({
+        type: "channels",
+        message: err instanceof Error ? err.message : "Couldn't save the channels",
       });
     } finally {
       setSaving(null);
@@ -301,6 +344,11 @@ export default function AlertsPage() {
     }));
   };
 
+  const missingRecommended = (settings?.defaults ?? []).filter(
+    (d) => d.recommended && !settings?.rules.some((r) => r.alertType === d.alertType)
+  );
+  const nameOf = (type: string) => ALERT_TYPES.find((at) => at.type === type)?.name ?? type;
+
   if (loading) {
     return (
       <div className="animate-fade-in">
@@ -345,6 +393,54 @@ export default function AlertsPage() {
         </div>
       </div>
 
+      {loadFailed && (
+        <div className="alert alert-error" role="alert">
+          <span>Couldn't load the alert settings. Reload the page to try again.</span>
+        </div>
+      )}
+
+      {missingRecommended.length > 0 && (
+        <div
+          className="glass-card-static"
+          style={{
+            padding: "var(--space-lg)",
+            marginBottom: "var(--space-xl)",
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
+            gap: "var(--space-md)",
+          }}
+        >
+          <div style={{ flex: "1 1 280px" }}>
+            <div style={{ fontWeight: 600 }}>
+              {missingRecommended.length} recommended {missingRecommended.length === 1 ? "alert is" : "alerts are"} off
+            </div>
+            <div style={{ fontSize: "0.85rem", color: "var(--text-secondary)", marginTop: 4 }}>
+              {missingRecommended.map((d) => nameOf(d.alertType)).join(", ")}
+            </div>
+            {saveError?.type === "recommended" && (
+              <div role="alert" style={{ color: "var(--signal-critical)", fontSize: "0.85rem", marginTop: 8 }}>
+                {saveError.message}
+              </div>
+            )}
+          </div>
+          <button className="btn-primary" onClick={handleTurnOnRecommended} disabled={saving === "recommended"}>
+            {saving === "recommended" ? "Turning on…" : "Turn on recommended alerts"}
+          </button>
+        </div>
+      )}
+
+      {settings && settings.rules.some((r) => r.enabled) && Object.keys(settings.channels).length === 0 && (
+        <div className="alert alert-warning">
+          <span>Alerts only show here. Add a channel below to be notified.</span>
+        </div>
+      )}
+      {settings?.channelsDiffer && (
+        <div className="alert alert-warning">
+          <span>Some alerts are sent to different channels. Save channels to send every alert to the ones below.</span>
+        </div>
+      )}
+
       {/* Slack Webhook Config */}
       <div className="section-title">Notification Channel</div>
       <div
@@ -363,8 +459,9 @@ export default function AlertsPage() {
           }}
         >
           <div style={{ flex: 1, minWidth: 280 }}>
-            <label className="form-label">Slack Webhook URL</label>
+            <label className="form-label" htmlFor="slack-url">Slack Webhook URL</label>
             <input
+              id="slack-url"
               type="url"
               className="form-input"
               placeholder="https://hooks.slack.com/services/..."
@@ -523,8 +620,9 @@ export default function AlertsPage() {
               <span style={{ fontWeight: 600, fontSize: "0.9rem" }}>PagerDuty</span>
             </div>
             <div className="form-group">
-              <label className="form-label">Routing Key</label>
+              <label className="form-label" htmlFor="pagerduty-key">Routing Key</label>
               <input
+                id="pagerduty-key"
                 type="text"
                 className="form-input"
                 placeholder="PagerDuty Events API v2 routing key"
@@ -580,9 +678,29 @@ export default function AlertsPage() {
             </div>
           </div>
         </div>
-        <div style={{ fontSize: "0.75rem", color: "var(--text-muted)", marginTop: "var(--space-md)" }}>
-          Channel settings are saved when you save any alert rule above.
-        </div>
+      </div>
+
+      <div
+        style={{
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "center",
+          gap: "var(--space-md)",
+          marginBottom: "var(--space-xl)",
+        }}
+      >
+        <button className="btn-primary" onClick={handleSaveChannels} disabled={saving === "channels"}>
+          {saving === "channels" ? "Saving…" : "Save channels"}
+        </button>
+        {saveError?.type === "channels" ? (
+          <span role="alert" style={{ color: "var(--signal-critical)", fontSize: "0.85rem" }}>
+            {saveError.message}
+          </span>
+        ) : (
+          <span role="status" style={{ color: "var(--text-secondary)", fontSize: "0.85rem" }}>
+            {channelsSaved ? "Channels saved" : "Every alert for this database goes to these channels."}
+          </span>
+        )}
       </div>
 
       {/* Alert Rules */}
@@ -600,7 +718,8 @@ export default function AlertsPage() {
           const state = ruleStates[at.type];
           if (!state) return null;
           const isSaving = saving === at.type;
-          const isSaved = rules.some((r) => r.alertType === at.type);
+          const isOn = settings?.rules.some((r) => r.alertType === at.type && r.enabled) ?? false;
+          const unsaved = state.enabled !== isOn;
 
           return (
             <div key={at.type} className="glass-card-static alert-rule-card">
@@ -619,15 +738,16 @@ export default function AlertsPage() {
                   >
                     {at.description}
                   </div>
-                  {!isSaved && (
+                  {unsaved && (
                     <div style={{ fontSize: "0.8rem", fontWeight: 600, marginTop: 6 }}>
-                      Not active until you save it
+                      Save to turn this {state.enabled ? "on" : "off"}
                     </div>
                   )}
                 </div>
                 <label className="toggle-switch">
                   <input
                     type="checkbox"
+                    aria-label={`${at.name} alert`}
                     checked={state.enabled}
                     onChange={(e) =>
                       updateRuleState(at.type, "enabled", e.target.checked)
@@ -656,7 +776,7 @@ export default function AlertsPage() {
                           parseInt(e.target.value, 10) || 0
                         )
                       }
-                      min={1}
+                      min={at.min ?? 1}
                       style={{ height: 38 }}
                     />
                   </div>

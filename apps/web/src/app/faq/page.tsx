@@ -69,6 +69,11 @@ export default function FAQPage() {
     },
     {
       category: "alerts",
+      q: "Which alerts are on when I add a database?",
+      a: "On paid plans and trials: connection exhaustion, connection hog, idle in transaction, blocking chain, lock queue, monitoring failure, plan regression, replication lag and WAL retention. They show in the dashboard until you add a channel on the Alerts page.",
+    },
+    {
+      category: "alerts",
       q: "How does Slack ChatOps remote remediation work?",
       a: "When a critical lock storm or long-running blocker is detected, PG Vitals sends an interactive alert card to Slack. An authorized engineer can click '⚡ Terminate Blocker'. PG Vitals verifies the Slack HMAC signature and safely calls `pg_terminate_backend(pid)` to unblock production transactions.",
     },
