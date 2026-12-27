@@ -1,0 +1,19 @@
+.banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: var(--c-gap);
+  padding: 8px 12px;
+  background: var(--c-tile-yellow);
+  border-radius: var(--c-radius);
+}
+
+.banner > p:first-child {
+  flex: 1 1 220px;
+}
+
+.banner .error {
+  flex: 1 0 100%;
+  color: var(--c-critical-text);
+}

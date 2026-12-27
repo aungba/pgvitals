@@ -19,3 +19,19 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* No room beside the code: the button goes below it */
+@media (max-width: 700px) {
+  .block {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .block pre {
+    flex: none;
+  }
+
+  .block button {
+    align-self: flex-start;
+  }
+}

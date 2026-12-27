@@ -13,7 +13,7 @@ import { toMarks } from "../../lib/timeMarks";
 import { isLive, parseTimeView, timeViewToSearch, windowOf } from "../../lib/timeView";
 import { useApiToken } from "../../lib/useApiToken";
 import BlockingTree from "../ui/BlockingTree";
-import { LinkButton } from "../ui/Button";
+import { Button, LinkButton } from "../ui/Button";
 import Legend from "../ui/Legend";
 import { Panel, Row, Screen } from "../ui/Panel";
 import Ring from "../ui/Ring";
@@ -67,6 +67,9 @@ export default function Now({ dbId }: { dbId: string }) {
   // The Slack message about a blocked session links to its sessions
   const [filter, setFilter] = useState<SessionFilter>(params.get("filter") === "blocked" ? "blocked" : "look");
   const [groupBy, setGroupBy] = useState<GroupBy>("service");
+
+  // The page to add a database leads here
+  const [added, setAdded] = useState(params.get("added") === "1");
 
   // The clock starts in the browser, whose time zone the server doesn't know
   const [now, setNow] = useState<number | null>(null);
@@ -174,6 +177,13 @@ export default function Now({ dbId }: { dbId: string }) {
         aside={<DatabaseMenu dbId={dbId} name={name} updated={snapshot?.timestamp ?? null} paused={paused} onPause={setPaused} />}
         onChange={(next) => router.replace(`${pathname}?${timeViewToSearch(next)}`, { scroll: false })}
       />
+      {added && (
+        <p role="status" className={styles.added}>
+          <span><strong>PG Vitals now watches {name}.</strong> Choose where it tells you about problems. Until then they only show here.</span>
+          <LinkButton href={`/databases/${dbId}/alerts`}>Set up notifications</LinkButton>
+          <Button onClick={() => setAdded(false)}>Close</Button>
+        </p>
+      )}
       {history.error && <ErrorNote onRetry={() => history.refetch()}>Couldn&apos;t load the history. {history.error.message}</ErrorNote>}
       {overview.error && <ErrorNote onRetry={() => overview.refetch()}>Couldn&apos;t refresh. {overview.error.message}</ErrorNote>}
       {stale && (

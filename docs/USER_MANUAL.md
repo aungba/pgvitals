@@ -30,25 +30,37 @@ Welcome to the **PG Vitals User Manual**. This guide provides complete documenta
 ## 1. Quick Start & Onboarding
 
 ### 1.1 Read-Only Permissions Setup
-PG Vitals monitors your database safely using a dedicated, read-only PostgreSQL role. Run the following SQL on your monitored database:
+PG Vitals connects with its own PostgreSQL user. The page to add a database shows this SQL, and you choose the optional parts:
 
 ```sql
--- Create read-only monitoring user
-CREATE USER pgvitals_monitor WITH PASSWORD 'your_secure_password';
-
--- Grant connection and view inspection privileges
-GRANT pg_monitor TO pgvitals_monitor;
+-- Run this as an administrator, in the database to monitor
+CREATE ROLE pgvitals_monitor WITH LOGIN PASSWORD 'choose_a_strong_password';
 GRANT CONNECT ON DATABASE your_database TO pgvitals_monitor;
 
--- Enable pg_stat_statements for query performance tracking (optional but recommended)
+-- See sessions, locks and statistics
+GRANT pg_monitor TO pgvitals_monitor;
+
+-- Collect the speed of queries
 CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+
+-- Optional: show query plans. Repeat for each schema with tables
+GRANT USAGE ON SCHEMA public TO pgvitals_monitor;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO pgvitals_monitor;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO pgvitals_monitor;
+
+-- Optional: test an index without creating it
+CREATE EXTENSION IF NOT EXISTS hypopg;
 ```
 
+PostgreSQL only shows the plan of a query to a user who may read its tables. Without that right everything else works, and Plans stays empty.
+
 ### 1.2 Adding a Database
-1. Navigate to **Databases → Register Database** or use the **Onboarding Wizard** (`/onboarding`).
-2. Paste your connection string (e.g. `postgresql://pgvitals_monitor:pass@db.example.com:5432/production?sslmode=require`).
-3. PG Vitals validates connection latency, PostgreSQL version, and installed extensions (`pg_stat_statements`, `hypopg`, `pgbouncer`).
-4. Click **Save & Start Monitoring**.
+Located at: `/databases/new`. The old address `/onboarding` leads here. Owners and admins can add databases.
+
+1. Enter a name, the environment and the address (e.g. `postgresql://pgvitals_monitor:pass@db.example.com:5432/production?sslmode=require`). It is hidden like a password, stored encrypted and not shown again.
+2. Click **Test the connection**. You see the version, the connection limit, and whether sessions, query speed and index tests will work. If something doesn't, you get the SQL for it. If the connection fails, the page says why.
+3. Click **Add database**. After a failed test, **Add it anyway** saves it, and PG Vitals keeps trying to connect.
+4. The database opens, with a link to set up notifications.
 
 ---
 
@@ -379,12 +391,17 @@ Located at: `/databases/[id]/config`
 
 Located at: `/settings/team` and `/settings/billing`
 
-### 16.1 Granular Role-Based Access Control (RBAC)
-- **Owner**: Full administrative control across the organization, including member invitation/removal, Stripe billing management, database registration, and session termination.
-- **Admin**: Can register and configure monitored databases, adjust alert thresholds, simulate indexes with HypoPG, and terminate runaway sessions.
-- **Member**: Read-only visibility into database overview gauges, query performance tables, index recommendations, and audit logs. Cannot execute session terminations or alter configurations.
+### 16.1 Roles
+- **Owner**: everything, including billing, roles, and deleting databases.
+- **Admin**: adds databases, changes alerts and other settings, invites and removes people. Can't change roles or billing.
+- **Member**: sees everything, changes nothing.
 
-### 16.2 Subscription Tiers
+### 16.2 People and invitations
+- Enter an email address and a role, and click **Invite**. PG Vitals sends **no email**: copy the message it shows and send it yourself.
+- The person signs in or signs up with that address and accepts the invitation in the app. Until then they are listed as **Invited**, and you can copy the message again or cancel the invitation.
+- Removing someone takes effect at once.
+
+### 16.3 Subscription Tiers
 - **Free ($0)**: 1 Monitored Database, 1 User Seat, 24-hour telemetry retention.
 - **Pro ($39/mo or $31/mo annual)**: Up to 5 Databases, 3 Seats, 30-day retention, Index Advisor, VACUUM Bloat Sentinel, Slack/Email alerts.
 - **Team ($149/mo or $119/mo annual)**: Up to 20 Databases, Unlimited Seats, 90-day retention, Multi-environment grouping, Log Insights, Slack ChatOps, Priority SLA.

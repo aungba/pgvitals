@@ -8,8 +8,14 @@ export const OTHER_DB_ID = "00000000-0000-0000-0000-000000000002";
 
 /** What the API sends for a database it has just started to watch, by the end of the address. */
 const EMPTY_RESPONSES: Record<string, unknown> = {
-  "/api/org": { org: { id: "org-1", name: "Mock Org", planTier: "pro", createdAt: "2026-01-01T00:00:00Z" } },
-  "/api/org/members": { members: [] },
+  "/api/org": { org: { id: "org-1", name: "Mock Org", planTier: "pro", createdAt: "2026-01-01T00:00:00Z" }, role: "owner" },
+  "/api/org/members": {
+    members: [
+      { id: "m-1", email: "boss@acme.com", role: "owner", invited: false, you: true, createdAt: "2026-01-01T00:00:00Z" },
+      { id: "m-2", email: null, role: "admin", invited: false, you: false, createdAt: "2026-02-01T00:00:00Z" },
+      { id: "m-3", email: "jo@example.com", role: "member", invited: true, you: false, createdAt: "2026-03-01T00:00:00Z" },
+    ],
+  },
   "/api/invitations": { invitations: [] },
 };
 

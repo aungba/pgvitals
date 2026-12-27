@@ -16,52 +16,43 @@ flowchart LR
 
 ## Step 1: Create a Read-Only Monitoring User
 
-Connect to your target PostgreSQL database (AWS RDS, Aurora, Supabase, Neon, GCP Cloud SQL, or self-hosted) as a superuser (e.g. `postgres`) and run the setup script:
+Run this in the database to monitor, as an administrator (e.g. `postgres`). It works on every supported version:
 
-### For PostgreSQL 14, 15, 16, 17, 18+ (Recommended)
 ```sql
--- 1. Create a dedicated monitoring user with connection ceiling
-CREATE USER pgvitals_monitor WITH PASSWORD 'your_secure_password' CONNECTION LIMIT 5;
-
--- 2. Grant statistics and catalog read permissions
+-- Run this as an administrator, in the database to monitor
+CREATE ROLE pgvitals_monitor WITH LOGIN PASSWORD 'choose_a_strong_password';
 GRANT CONNECT ON DATABASE your_database TO pgvitals_monitor;
-GRANT pg_read_all_stats TO pgvitals_monitor;
-GRANT pg_read_all_data TO pgvitals_monitor;
 
--- 3. Enable statement-level query performance tracking
+-- See sessions, locks and statistics
+GRANT pg_monitor TO pgvitals_monitor;
+
+-- Collect the speed of queries
 CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
 
--- 4. (Optional) Enable zero-risk hypothetical index simulation
-CREATE EXTENSION IF NOT EXISTS hypopg;
-```
-
-### For PostgreSQL 10, 11, 12, 13 (Legacy)
-```sql
-CREATE USER pgvitals_monitor WITH PASSWORD 'your_secure_password' CONNECTION LIMIT 5;
-GRANT CONNECT ON DATABASE your_database TO pgvitals_monitor;
-GRANT pg_read_all_stats TO pgvitals_monitor;
+-- Optional: show query plans. Repeat for each schema with tables
 GRANT USAGE ON SCHEMA public TO pgvitals_monitor;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO pgvitals_monitor;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO pgvitals_monitor;
-CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+
+-- Optional: test an index without creating it
+CREATE EXTENSION IF NOT EXISTS hypopg;
 ```
 
-> [!TIP]
-> **Zero Customer Data Access Guarantee**: The `pg_read_all_stats` role only grants visibility into PostgreSQL internal engine catalogs (`pg_stat_activity`, `pg_stat_statements`, `pg_locks`). PG Vitals never reads or stores your customer table data.
+- `pg_stat_statements` must also be listed in `shared_preload_libraries`, which needs a restart. Managed databases have a setting for it.
+- **Access to tables is your choice.** PG Vitals reads PostgreSQL's statistics. PostgreSQL only shows the plan of a query to a user who may read its tables, so without `GRANT SELECT` the Plans page stays empty.
 
 ---
 
 ## Step 2: Register Database in the PG Vitals Dashboard
 
 1. Sign in to your PG Vitals dashboard at **[https://pgvitals.dev](https://pgvitals.dev)** (or your local dashboard).
-2. Click **"Add Database"** in the top navigation bar or go to `/onboarding`.
-3. Enter a friendly name (e.g., `Production US-East Primary`) and select the environment (`production`, `staging`, `development`).
-4. Paste your PostgreSQL connection URI:
+2. Click **Add database** on All databases, or go to `/databases/new`. Owners and admins can do this.
+3. Enter a name (e.g. `orders-prod`), the environment and the address:
    ```text
-   postgresql://pgvitals_monitor:your_secure_password@db.example.com:5432/your_database?sslmode=require
+   postgresql://pgvitals_monitor:choose_a_strong_password@db.example.com:5432/your_database?sslmode=require
    ```
-5. Click **"Test Connection"** to verify latency, PostgreSQL version, and extension availability (`pg_stat_statements`, `hypopg`).
-6. Click **"Save & Start Monitoring"**.
+4. Click **Test the connection**. It shows the version, the connection limit, and what works with this user. For what doesn't, it gives the SQL.
+5. Click **Add database**. The database opens, with a link to set up notifications.
 
 ---
 

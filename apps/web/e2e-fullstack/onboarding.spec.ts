@@ -2,55 +2,79 @@ import type { Page } from "@playwright/test";
 import { TARGET_DB_URL } from "./env.mjs";
 import { expect, test } from "./helpers/stack";
 
-async function goToConnectionTest(page: Page, connectionString: string) {
-  await page.goto("/onboarding");
-  await page.getByPlaceholder("e.g. Acme Inc").fill("Acme");
-  await page.getByRole("button", { name: "Continue" }).click();
-  await page.getByPlaceholder("e.g. prod-primary").fill("wizard-db");
-  await page.getByPlaceholder(/^postgresql:/).fill(connectionString);
-  await page.getByRole("button", { name: "Continue" }).click();
-  await page.getByRole("button", { name: /I've run this SQL/ }).click();
-  await page.getByRole("button", { name: /Test Connection/ }).click();
+async function testConnection(page: Page, address: string) {
+  await page.goto("/databases/new");
+  await page.getByLabel("Name").fill("setup-db");
+  await page.getByLabel("Address").fill(address);
+  await page.getByRole("button", { name: "Test the connection" }).click();
 }
 
-test.describe("Setup wizard", () => {
+test.describe("Add a database", () => {
   test.beforeEach(async ({ stack }) => {
     await stack.reset("pro");
   });
 
-  test("connects a database and opens it", async ({ page, stack }) => {
-    await goToConnectionTest(page, TARGET_DB_URL);
-    await expect(page.getByText("Connection successful!")).toBeVisible();
-    await expect(page.getByText("Max Connections: 37")).toBeVisible();
-    await page.getByRole("button", { name: "Continue" }).click();
-
+  test("tests a database, adds it and opens it", async ({ page, stack }) => {
+    await testConnection(page, TARGET_DB_URL);
+    const found = page.getByRole("region", { name: "What was found" });
+    await expect(found).toContainText("up to 37 connections");
     // pg_stat_statements is installed on the test server, HypoPG isn't
-    await expect(page.getByText("ENABLED", { exact: true })).toHaveCount(1);
-    await page.getByRole("button", { name: /Create Database/ }).click();
-    await expect(page.getByRole("heading", { name: "Database Connected Successfully!" })).toBeVisible();
+    await expect(found.getByRole("listitem").filter({ hasText: "Query speed" })).toContainText("Works");
+    await expect(found.getByRole("listitem").filter({ hasText: "Index tests" })).toContainText("Off");
+    expect(await stack.listDatabases()).toHaveLength(0);
 
+    await page.getByRole("button", { name: "Add database" }).click();
+    await page.waitForURL(/\/databases\/[^/]+\?added=1$/);
     const [database] = await stack.listDatabases();
-    expect(database.name).toBe("wizard-db");
-    await page.getByRole("button", { name: "Skip for now" }).click();
-    await page.waitForURL(`/databases/${database.id}`);
-    await expect(page.getByRole("heading", { name: "wizard-db" })).toBeVisible();
+    expect(database.name).toBe("setup-db");
+    await expect(page.getByRole("heading", { name: /^setup-db/ })).toBeAttached();
+
+    await page.getByRole("link", { name: "Set up notifications" }).click();
+    await page.waitForURL(`/databases/${database.id}/alerts`);
+    await expect(page.getByRole("listitem", { name: "Slack" })).toBeVisible();
   });
 
-  test("saves the Slack URL for the new database's alerts", async ({ page, stack }) => {
-    await goToConnectionTest(page, TARGET_DB_URL);
-    await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByRole("button", { name: /Create Database/ }).click();
-    await page.getByPlaceholder("https://hooks.slack.com/services/...").fill("https://hooks.slack.test/wizard");
-    await page.getByRole("button", { name: /Save & View Alerts/ }).click();
-    await page.waitForURL(/\/alerts$/);
-    await expect(page.getByRole("listitem", { name: "Slack" })).toContainText("On");
-    const saved = await stack.appDb`SELECT DISTINCT channels->'slack'->>'webhookUrl' AS url FROM alert_rules`;
-    expect(saved).toEqual([{ url: "https://hooks.slack.test/wizard" }]);
+  test("explains a wrong password, and can add the database anyway", async ({ page, stack }) => {
+    await testConnection(page, TARGET_DB_URL.replace("e2e:e2e@", "e2e:wrong@"));
+    await expect(page.getByRole("alert").filter({ hasText: "The user or password is wrong." })).toBeVisible();
+    await page.getByRole("button", { name: "Add it anyway" }).click();
+    await page.waitForURL(/\?added=1$/);
+    expect(await stack.listDatabases()).toHaveLength(1);
   });
 
-  test("explains a wrong password", async ({ page }) => {
-    await goToConnectionTest(page, TARGET_DB_URL.replace("e2e:e2e@", "e2e:wrong@"));
-    await expect(page.getByText("Connection failed")).toBeVisible();
-    await expect(page.getByText(/Authentication failed/)).toBeVisible();
+  test("the address of the old wizard still leads here", async ({ page }) => {
+    await page.goto("/onboarding");
+    await page.waitForURL("/databases/new");
+  });
+});
+
+test.describe("Team", () => {
+  test.beforeEach(async ({ stack }) => {
+    await stack.appDb`DELETE FROM users WHERE email = 'jo@example.com'`;
+  });
+
+  test("invites someone and cancels it", async ({ page, stack }) => {
+    await stack.reset("team");
+    await page.goto("/settings/team");
+    await page.getByLabel("Email address").fill("Jo@Example.com");
+    await page.getByRole("combobox", { name: "Role", exact: true }).selectOption("admin");
+    await page.getByRole("button", { name: "Invite", exact: true }).click();
+    await expect(page.getByRole("status")).toContainText("jo@example.com is invited.");
+
+    const row = page.getByRole("row", { name: /jo@example\.com/ });
+    await expect(row).toContainText("Invited");
+    await expect(row.getByRole("combobox")).toHaveValue("admin");
+    await row.getByRole("button", { name: "Cancel the invitation of jo@example.com" }).click();
+    await row.getByRole("button", { name: "Cancel it" }).click();
+    await expect(row).toHaveCount(0);
+    expect(await stack.appDb`SELECT 1 FROM users WHERE email = 'jo@example.com'`).toHaveLength(0);
+  });
+
+  test("says why someone can't be invited", async ({ page, stack }) => {
+    await stack.reset("free");
+    await page.goto("/settings/team");
+    await page.getByLabel("Email address").fill("jo@example.com");
+    await page.getByRole("button", { name: "Invite", exact: true }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "Upgrade to Team" })).toBeVisible();
   });
 });

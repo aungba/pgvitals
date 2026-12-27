@@ -1,0 +1,65 @@
+.address {
+  overflow-wrap: anywhere;
+}
+
+.sure {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.role {
+  width: auto;
+  height: 28px;
+}
+
+/* Each person is a small block, so that no address or button is out of sight */
+@media (max-width: 700px) {
+  .people table {
+    min-width: 0 !important; /* the width for larger screens is on the element */
+  }
+
+  .people table,
+  .people tbody {
+    display: block;
+  }
+
+  .people thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .people tbody tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--c-line-soft);
+  }
+
+  .people tbody tr:last-child {
+    border-bottom: 0;
+  }
+
+  /* Stronger than the cells of ui/Table */
+  .people tbody tr > * {
+    padding: 0 !important;
+    border: 0 !important;
+    background: none !important;
+  }
+
+  .people tbody th {
+    flex: 1 0 100%;
+  }
+
+  .people tbody td:last-child:not(:empty) {
+    margin-left: auto;
+    white-space: normal;
+  }
+}

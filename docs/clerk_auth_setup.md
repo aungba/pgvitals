@@ -156,16 +156,15 @@ UPDATE organizations SET plan_tier = 'pro' WHERE id = '<org-id>';
 
 ## 7. What's NOT Yet Implemented
 
-These are areas where the schema exists but enforcement is not yet built:
+Roles are enforced in the routes, and people can be invited on the Team page. Still missing:
 
 | Feature | Schema | Enforcement | Status |
 |---------|--------|-------------|--------|
-| **Role-based access** | ✅ `user_role` enum (owner/admin/member) | ❌ Not enforced in routes | Routes don't check role yet |
-| **Team member invites** | ❌ No invite table | ❌ No invite flow | Needs new table + endpoints |
+| **Invitation emails** | ✅ Invitations are saved | ❌ No email is sent | The Team page gives a message to send yourself |
 | **Org switching** | ❌ Users belong to 1 org | ❌ No multi-org support | Could add via Clerk Organizations |
 
 > [!NOTE]
-> For UAT, the critical path (sign-in → see your databases → org isolation) works fully. Role enforcement and team invites can be added later.
+> For UAT, the critical path (sign-in → see your databases → org isolation) works fully.
 
 ---
 

@@ -22,3 +22,17 @@
   color: var(--c-muted);
   font-size: 12px;
 }
+
+.added {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  background: var(--c-tile-mint);
+  border-radius: var(--c-radius);
+}
+
+.added > span {
+  flex: 1 1 260px;
+}

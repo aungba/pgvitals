@@ -11,9 +11,10 @@ test.describe("Billing", () => {
 
     const addSecond = async () => {
       await page.goto("/databases/new");
-      await page.getByLabel("Database Name").fill("second-db");
-      await page.getByLabel("Connection String").fill(TARGET_DB_URL);
-      await page.getByRole("button", { name: "Add Database" }).click();
+      await page.getByLabel("Name").fill("second-db");
+      await page.getByLabel("Address").fill(TARGET_DB_URL);
+      await page.getByRole("button", { name: "Test the connection" }).click();
+      await page.getByRole("button", { name: "Add database" }).click();
     };
 
     await addSecond();
@@ -28,7 +29,7 @@ test.describe("Billing", () => {
     await expect(page.getByRole("main").getByText("1 / 5 DBs")).toBeVisible();
 
     await addSecond();
-    await expect(page.getByText("Database added successfully")).toBeVisible();
+    await expect(page.getByText("PG Vitals now watches second-db.")).toBeVisible();
     expect(await stack.listDatabases()).toHaveLength(2);
   });
 

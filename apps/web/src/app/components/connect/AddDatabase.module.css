@@ -1,0 +1,37 @@
+.checks {
+  display: grid;
+  margin-top: 4px;
+}
+
+.checks li {
+  display: grid;
+  gap: 3px;
+  padding: 8px 0;
+  border-top: 1px solid var(--c-line-soft);
+}
+
+.checks li:first-child {
+  border-top: 0;
+}
+
+.checks h3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+
+.checks p {
+  color: var(--c-muted);
+  overflow-wrap: anywhere;
+}
+
+.anyway {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}

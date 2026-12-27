@@ -53,12 +53,12 @@ PG Vitals is engineered with minimal target overhead ($< 0.5\%$ CPU on monitored
 ## 3. Security & Credentials
 
 ### What permissions does the monitoring user need?
-PG Vitals only requires read access to statistics views:
-- `pg_read_all_stats` and `pg_read_all_data` (PostgreSQL 14+)
-- `CONNECT ON DATABASE`
-- `pg_stat_statements` access
+- `CONNECT` on the database and the role `pg_monitor`, to see sessions, locks and statistics
+- The extension `pg_stat_statements`, for the speed of queries
+- Optional: `SELECT` on your tables. PostgreSQL only shows the plan of a query to a user who may read its tables
+- Optional: the extension `hypopg`, to test an index without creating it
 
-PG Vitals **does not** require superuser permissions for monitoring. (Superuser or table ownership is only needed if you explicitly execute remote session terminations or HypoPG simulations).
+The page **Add database** shows the SQL. PG Vitals doesn't need a superuser and doesn't end sessions itself: it gives you the SQL to run.
 
 ### How are connection strings and passwords stored?
 Connection strings are encrypted at rest using **AES-256-GCM** authenticated envelope encryption (`v1:iv:authTag:ciphertext`). The encryption key is derived from the 64-character hex `ENCRYPTION_KEY` environment variable or pluggable KMS providers (AWS KMS, GCP KMS, HashiCorp Vault).
@@ -142,7 +142,7 @@ When a critical lock storm or long-running blocker is detected, PG Vitals posts 
 
 ### No plan is saved for a query
 - **Cause**: `EXPLAIN` failed. The page shows PostgreSQL's reason, such as a missing permission, a temporary table, or query text that was cut off.
-- **Fix**: Verify that the monitoring user has `GRANT SELECT` or `pg_read_all_data` on the schema.
+- **Fix**: Verify that the monitoring user may read the tables (`GRANT SELECT`). The SQL is on the page **Add database**, under "Show query plans".
 
 ### How do I reset development data or recreate hypertables?
 ```bash

@@ -57,3 +57,6 @@ export const formatTime = (at: number | string) =>
 
 export const formatDay = (at: number | string) =>
   new Date(at).toLocaleDateString([], { month: "short", day: "numeric" });
+
+export const formatDate = (at: number | string) =>
+  new Date(at).toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" });

@@ -1,0 +1,95 @@
+/* Forms outside the bar: labels above their fields */
+.form {
+  display: grid;
+  gap: 10px;
+}
+
+.form p,
+.muted {
+  color: var(--c-muted);
+}
+
+.field {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 12px;
+}
+
+.line > .field {
+  flex: 1 1 200px;
+}
+
+.line > .short {
+  flex: 0 1 130px;
+}
+
+.input {
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  padding: 0 9px;
+  background: var(--c-panel);
+  border: 1px solid var(--c-control);
+  border-radius: var(--c-radius-small);
+  color: var(--c-text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.input[data-code] {
+  font-family: var(--font-code);
+  font-size: 12px;
+}
+
+.input:focus-visible {
+  outline: 2px solid var(--c-focus);
+}
+
+.input:disabled {
+  opacity: 0.6;
+}
+
+.withButton {
+  display: flex;
+  gap: 6px;
+}
+
+.check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.check input {
+  flex: none;
+  margin-top: 3px;
+  accent-color: var(--c-button);
+}
+
+.check small {
+  display: block;
+  color: var(--c-muted);
+  font-size: 12px;
+}
+
+.works {
+  padding: 8px 12px;
+  background: var(--c-tile-mint);
+  border-radius: var(--c-radius-small);
+  overflow-wrap: anywhere;
+}
+
+@media (pointer: coarse) {
+  .input {
+    height: 42px;
+  }
+}

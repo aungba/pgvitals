@@ -69,7 +69,7 @@ Unlike pganalyze, pgHero, or Datadog, PG Vitals correlates **database-level symp
 │  ├─ Replication Slot Sentinel│  → pg_replication_slots WAL retention
 │  ├─ GUC Advisor (on demand) │  → pg_settings vs. PGTune targets
 │  ├─ AI Optimizer (on demand)│  → Gemini / OpenAI / offline heuristics
-│  └─ Data Retention          │  → tier-based purge (Free=1d, Pro=30d, Team=90d)
+│  └─ Data Retention          │  → tier-based purge (Free=1d, Pro and trial=30d, Team=90d)
 └────────────┬──────────────┘
              │ Writes via Drizzle ORM
              ▼
@@ -188,8 +188,8 @@ pgvitals/
 │   │   │       ├── redact-query.ts   # Query text literal & comment redaction (PII)
 │   │   │       ├── explain-executor.ts # EXPLAIN with parameter handling
 │   │   │       └── slack-blocks.ts   # Terminate-button Slack payload (unused, see §13)
-│   │   ├── tests-integration/        # Vitest tests on a real Postgres (104 tests, 9 files)
-│   │   ├── tests/                    # Vitest unit tests (225 tests, 22 files)
+│   │   ├── tests-integration/        # Vitest tests on a real Postgres (182 tests, 17 files)
+│   │   ├── tests/                    # Vitest unit tests (244 tests, 22 files)
 │   │   │   ├── encryption.test.ts
 │   │   │   ├── redact-query.test.ts
 │   │   │   ├── fingerprint.test.ts
@@ -229,7 +229,7 @@ pgvitals/
 │       │   │   ├── ThemeToggle.tsx      # Theme switch of the public pages
 │       │   │   └── ...                  # Full list in §7.3
 │       │   └── databases/
-│       │       ├── new/page.tsx         # Add database form
+│       │       ├── new/page.tsx         # Prepare access, test and add a database
 │       │       └── [id]/
 │       │           ├── page.tsx         # Now: the state of the database
 │       │           ├── alerts/page.tsx  # Alert rules + history
@@ -243,7 +243,7 @@ pgvitals/
 │       │           ├── pooler/page.tsx  # PgBouncer pool stats dashboard
 │       │           └── schema/page.tsx  # Schema change event log
 │       │   ├── onboarding/
-│       │   │   └── page.tsx            # 7-step onboarding wizard
+│       │   │   └── page.tsx            # Redirects to /databases/new
 │       │   ├── landing, pricing, quickstart, faq, docs/        # Public site
 │       │   ├── security, privacy, terms/                       # Public site
 │       │   ├── sign-in, sign-up/       # Clerk auth pages
@@ -251,9 +251,9 @@ pgvitals/
 │       │       ├── billing/page.tsx     # Billing management
 │       │       └── team/page.tsx        # Organization & team settings
 │       ├── src/middleware.ts           # Clerk route protection
-│       ├── tests/                      # Vitest unit tests (170 tests, 7 files)
-│       ├── e2e/                        # Playwright tests, mocked API (37 tests, 8 files)
-│       ├── e2e-fullstack/              # Playwright tests, real stack (21 tests, 7 files)
+│       ├── tests/                      # Vitest unit tests (232 tests, 11 files)
+│       ├── e2e/                        # Playwright tests, mocked API (96 tests, 10 files)
+│       ├── e2e-fullstack/              # Playwright tests, real stack (29 tests, 9 files)
 │       ├── package.json
 │       ├── next.config.ts
 │       └── tsconfig.json
@@ -329,8 +329,8 @@ pgvitals/
 | **Frontend** | Next.js | 15 | React framework + App Router |
 | **Styling** | Vanilla CSS | — | Custom design system with CSS variables |
 | **Charts** | Recharts | 2.x | Area charts, reference lines, tooltips + custom SVG gauges |
-| **Testing** | Vitest | 4.1 | Unit tests (395 tests in 29 files) |
-| **E2E Testing** | Playwright | 1.62 | 37 tests with a mocked API, 21 against a real collector, Postgres and Redis |
+| **Testing** | Vitest | 4.1 | Unit tests (476 tests in 33 files) |
+| **E2E Testing** | Playwright | 1.62 | 96 tests with a mocked API, 29 against a real collector, Postgres and Redis |
 | **Auth** | Clerk | `@clerk/nextjs` 7, `@clerk/backend` 3 | Sign-in, JWT verification |
 | **Billing** | Stripe | 22 | Checkout, portal, webhooks |
 | **Server State** | TanStack React Query | 5 | Client data fetching and cache |
@@ -869,9 +869,10 @@ Runs every 5 minutes. Each part can fail without stopping the others.
   - Team: 90-day retention
 - Runs on startup + every 24h
 - Determines tier per monitored database via org → plan lookup
-- An active trial is stored as `free`, so trial data is kept for 1 day, not the 30 days `plan-limits.ts` promises
+- Uses `getLimits()`, so an active trial keeps 30 days
+- If the plans can't be read, nothing is deleted
 - Not purged: `metric_rollups`
-- Purges from 20 tables in order:
+- Purges from 20 tables, listed in `PURGED`:
   1. `sessions_snapshot` → 2. `snapshots` → 3. `root_cause_hints` → 4. `alerts` (resolved only) → 5. `query_stats` → 6. `explain_captures` → 7. `index_recommendations` (dismissed only) → 8. `table_bloat_stats` → 9. `db_health_snapshots` → 10. `query_suggestions` → 11. `table_size_history` → 12. `replication_snapshots` → 13. `log_insights` → 14. `db_error_stats` → 15. `query_plan_snapshots` → 16. `pooler_snapshots` → 17. `schema_events` → 18. `schema_snapshots` → 19. `replication_slot_snapshots` → 20. `autovacuum_starvation_events`
 
 ### 6.12 Replication Lag Collector
@@ -986,7 +987,7 @@ Detects DDL changes (CREATE/DROP table/column/index) via periodic schema diffing
 |-------|------|-----------------|-----|------|
 | Monitored databases | 1 | 2 | 5 | 15 |
 | Team members | 1 | 1 | 1 | Unlimited |
-| Retention (intended) | 1 day | 30 days | 30 days | 90 days |
+| Retention | 1 day | 30 days | 30 days | 90 days |
 | Alert rules, queries, indexes, health | ❌ | ✅ | ✅ | ✅ |
 
 Replication and log insights are meant to be Pro+, but their routes do not enforce it (§13).
@@ -1006,7 +1007,7 @@ Replication and log insights are meant to be Pro+, but their routes do not enfor
 **File:** `src/routes/remediation.ts`
 
 - Owners and admins can call `pg_terminate_backend` through the API. No dashboard button calls it yet
-- The monitoring role needs `pg_signal_backend`, which the read-only setup does not grant
+- The monitoring role needs `pg_signal_backend`, which the setup SQL leaves out, because the app only gives SQL to copy
 - The Slack interaction endpoint returns 503 unless `SLACK_SIGNING_SECRET` is set, and accepts only form-encoded requests with a valid signature less than 5 minutes old
 - One secret serves the whole deployment, so it cannot separate customers. Set it only when a single trusted Slack app is used
 - No alert sends the Terminate button yet (§13)
@@ -1053,7 +1054,7 @@ Replication and log insights are meant to be Pro+, but their routes do not enfor
 | Route | File | Description |
 |-------|------|-------------|
 | `/` | `page.tsx`, `components/Fleet.tsx` | All databases in one table, those with problems first: status, connections, last 24 hours, cache hit, replica lag and size. Below it, every open problem. A database that stopped sending data says "No data for 12 min". One request loads everything, every 10 seconds |
-| `/databases/new` | `databases/new/page.tsx` | Form to register a new database (name, connection string, environment) |
+| `/databases/new` | `databases/new/page.tsx` | SQL to prepare access (`lib/setupSql.ts`), and a form that tests the address before adding it |
 | `/databases/[id]` | `databases/[id]/page.tsx`, `components/now/` | Now: the state of one database, live or at a moment chosen on the time bar. See §7.7 |
 | `/databases/[id]/hints` | `databases/[id]/hints/page.tsx`, `components/hints/` | What the checks noticed in a period: one row per problem with when it was first and last seen, search, a severity filter, details with the SQL that helps, and CSV and JSON files. The open one (`?hint=`) is kept in the address |
 | `/databases/[id]/alerts` | `databases/[id]/alerts/page.tsx`, `components/alerts/` | Alert history of a period, open ones first, with details beside it; all rules in one table with one "Save changes"; one set of channels for the database. The filters and the open alert (`?alert=`) are kept in the address |
@@ -1065,9 +1066,9 @@ Replication and log insights are meant to be Pro+, but their routes do not enfor
 | `/databases/[id]/plans` | `databases/[id]/plans/page.tsx`, `components/plans/` | Saved plans of each query: what got worse, a tree, a list, JSON, and a comparison. See §7.8 |
 | `/databases/[id]/pooler` | `databases/[id]/pooler/page.tsx`, `components/pooler/` | PgBouncer: setup form (owners and admins), clients waiting and served, the last 24 hours, and all pools with their user |
 | `/databases/[id]/schema` | `databases/[id]/schema/page.tsx`, `components/schema/` | Schema changes of a period by day, with search, a type filter, and the form before and after |
-| `/onboarding` | `onboarding/page.tsx` | 7-step onboarding wizard (connection validation, capability detection, setup SQL, Slack config) |
+| `/onboarding` | `onboarding/page.tsx` | Redirects to `/databases/new`, which replaced the wizard |
 | `/settings/billing` | `settings/billing/page.tsx` | Billing/subscription management |
-| `/settings/team` | `settings/team/page.tsx` | Organization & team member management |
+| `/settings/team` | `settings/team/page.tsx` | Name of the organization, invitations, people and roles. Shows only what your role may change |
 | `/sign-in`, `/sign-up` | `sign-in/`, `sign-up/` | Clerk authentication |
 | `/landing` (and `/` when signed out) | `landing/page.tsx` | Marketing page |
 | `/pricing` | `pricing/page.tsx` | Plan comparison |
@@ -1184,8 +1185,7 @@ Rules:
 | `GET` | `/api/databases/:id` | Get single database details |
 | `PATCH` | `/api/databases/:id` | Set `cpuCores` (1–1024, or null to turn off the CPU pressure check). Owner or admin |
 | `DELETE` | `/api/databases/:id` | Remove a database + all data |
-| `POST` | `/api/databases/validate` | Test a connection string (onboarding) — returns version, name, max_connections |
-| `POST` | `/api/databases/capabilities` | Detect extensions (pg_stat_statements, hypopg, pgbouncer) |
+| `POST` | `/api/databases/validate` | Tries an address without saving it: `{details: {version, databaseName, user, maxConnections, access}}`. `access` says whether the user sees all sessions, and whether `pg_stat_statements` can be read and HypoPG is installed. It is null when that couldn't be checked |
 
 ### Monitoring
 
@@ -1314,9 +1314,9 @@ Rules:
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `GET` | `/api/org` | Current organization details |
+| `GET` | `/api/org` | Current organization, and the role of whoever asks |
 | `PUT` | `/api/org` | Update organization name |
-| `GET` | `/api/org/members` | List team members |
+| `GET` | `/api/org/members` | People and open invitations (`invited: true`). `email` is null when it is only in Clerk and Clerk can't be reached |
 | `POST` | `/api/org/members` | Invite a new member |
 | `PUT` | `/api/org/members/:memberId` | Update member role |
 | `DELETE` | `/api/org/members/:memberId` | Remove member |
@@ -1421,12 +1421,13 @@ sequenceDiagram
 
 ```
 User fills form on /databases/new
+  → POST /api/databases/validate { connectionString } — shown before anything is saved
   → POST /api/databases { name, connectionString, environment }
     → Encrypt connection string (AES-256-GCM)
     → INSERT into monitored_databases
     → scheduleDatabase() — adds BullMQ repeatable jobs
     → First collection starts within 10 seconds
-    → User redirected to database detail page
+    → User redirected to the database, with a link to set up notifications
 ```
 
 ---
@@ -1514,7 +1515,7 @@ pnpm dev                          # Start collector (3001) + web (3000)
 | `pnpm build` | All | Build all packages |
 | `pnpm lint` | All | Lint all packages |
 | `pnpm typecheck` | All | Type-check all packages |
-| `pnpm test` | All | Run Vitest test suite (463 tests) |
+| `pnpm test` | All | Run Vitest test suite (476 tests) |
 | `pnpm test:watch` | All | Run Vitest in watch mode |
 | `pnpm test:e2e` | Web | Run Playwright tests (needs a built web app) |
 | `pnpm test:e2e:ui` | Web | Run Playwright in UI mode |
@@ -1558,7 +1559,7 @@ pnpm dev                          # Start collector (3001) + web (3000)
 | 8 | Schema Change Markers | ✅ Schema diff collector + event tracking | ✅ Schema page + chart overlay markers | **Complete** |
 | 9 | Query Plan Regression Detection | ✅ EXPLAIN capture + plan shape hash diffing | ✅ Plans page: what got worse, tree, list and comparison | **Complete** |
 | 9 | PgBouncer Awareness | ✅ `SHOW POOLS`, alert for waiting clients | ✅ Pooler page with setup | **Complete** |
-| 9 | Onboarding Wizard | ✅ Validate + capabilities endpoints | ✅ 7-step guided setup at /onboarding | **Complete** |
+| 9 | Guided setup | ✅ `lib/inspect-database.ts` | ✅ `/databases/new` | **Complete** |
 | 11 | P95/P99 Percentiles & Tail Latency | ✅ Continuous log-normal estimation algorithm | ✅ API endpoint + serializers | **Complete** |
 | 11 | Storage I/O Diagnostics (`track_io_timing`) | ✅ `pg_settings` check + stall heuristics | ✅ Diagnostics API + suggestion rules | **Complete** |
 | 11 | Autovacuum Starvation Sentinel | ✅ Workers, and tables past their autovacuum limit | ✅ Vacuum tab of Health | **Complete** |
@@ -1587,7 +1588,7 @@ pnpm dev                          # Start collector (3001) + web (3000)
 
 ## 13. Known Gaps & Technical Debt
 
-Found by comparing this spec with commit `5683a7c`. The Slack endpoint, Stripe billing and onboarding wizard (failed after creating the database, and sent no login token), connection history over 1 hour, table growth forecasts, collection failing on long queries, unmasked cut-off values, writes through the read-only path, the public encryption key fallback, cross-organization access to alert feedback, alert rules, index recommendations, query plans, schema events and pooler stats, unusable invites, early-resolving 5-minute alerts, PagerDuty resolution, query stats from other databases, automatic plan captures, raw query text in hints and alerts, connection counts that missed other databases, silent alerts on a full server, unused alert thresholds, new databases without alerts, channels erased by saving a rule, one message per stuck session, query numbers that were all-time averages failed query collection on PostgreSQL 17, channel secrets sent to every member, log insights from other databases, checkpoint counts on PostgreSQL 17 and PG Vitals' own queries on the Queries page are fixed. Paths are relative to `apps/collector/src/` unless noted.
+Found by comparing this spec with commit `5683a7c`. The Slack endpoint, Stripe billing and onboarding wizard (failed after creating the database, and sent no login token), connection history over 1 hour, table growth forecasts, collection failing on long queries, unmasked cut-off values, writes through the read-only path, the public encryption key fallback, cross-organization access to alert feedback, alert rules, index recommendations, query plans, schema events and pooler stats, unusable invites, early-resolving 5-minute alerts, PagerDuty resolution, query stats from other databases, automatic plan captures, raw query text in hints and alerts, connection counts that missed other databases, silent alerts on a full server, unused alert thresholds, new databases without alerts, channels erased by saving a rule, one message per stuck session, query numbers that were all-time averages failed query collection on PostgreSQL 17, channel secrets sent to every member, log insights from other databases, checkpoint counts on PostgreSQL 17 PG Vitals' own queries on the Queries page, trial data deleted after 1 day and the setup wizard that lost the organization name are fixed. Paths are relative to `apps/collector/src/` unless noted.
 
 ### Security
 
@@ -1601,12 +1602,10 @@ Found by comparing this spec with commit `5683a7c`. The Slack endpoint, Stripe b
 
 | Gap | Location | Impact |
 |-----|----------|--------|
-| Invites send no email | `routes/org.ts` | Invited people only see the invite after signing in, so they have to be told |
+| Invites send no email | `routes/org.ts` | Invited people only see the invite after signing in. The Team page gives a message to send them |
 | Slack terminate button is never sent | `lib/slack-blocks.ts`, `alerting/notifier.ts` | Sending it to customers first needs a signing secret per organization and an ownership check |
-| Onboarding wizard drops the organization name | `apps/web/src/app/onboarding/page.tsx` | The name is never saved. No page links to the wizard |
 | Rollups do not work | `collector/rollup-collector.ts`, `packages/db/drizzle/` | Nothing schedules them and no migration creates `metric_rollups` |
 | `/pricing` is not a public route | `apps/web/src/middleware.ts` | Signed-out visitors are sent to sign-in |
-| Trial data is purged after 1 day | `collector/retention.ts` | Retention ignores trial status |
 | Plans use example values | `lib/explain-executor.ts` | `PREPARE` isn't read-only, so values that the user didn't type are made up. The page says so |
 | Deleting a database leaves its PagerDuty incidents open | `routes/databases.ts` | No `resolve` event is sent |
 | Alerts continue without a paid plan | `alerting/engine.ts` | Rules keep alerting after a trial ends or a plan is downgraded |

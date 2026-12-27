@@ -8,13 +8,14 @@ test.describe("Monitoring a real database", () => {
 
   test("a query run on a newly added database shows up on its Queries page", async ({ page, stack }) => {
     await page.goto("/databases/new");
-    await page.getByLabel("Database Name").fill("orders-db");
-    await page.getByLabel("Connection String").fill(TARGET_DB_URL);
-    await page.getByRole("button", { name: "Add Database" }).click();
-    await expect(page.getByText("Database added successfully")).toBeVisible();
+    await page.getByLabel("Name").fill("orders-db");
+    await page.getByLabel("Address").fill(TARGET_DB_URL);
+    await page.getByRole("button", { name: "Test the connection" }).click();
+    await page.getByRole("button", { name: "Add database" }).click();
+    await expect(page.getByText("PG Vitals now watches orders-db.")).toBeVisible();
 
-    // Back on the dashboard, with the new database listed
-    await page.waitForURL("/");
+    // All databases has it
+    await page.goto("/");
     await expect(page.getByRole("region", { name: "All databases" }).getByRole("link", { name: "orders-db" })).toBeVisible();
 
     // The header lists it too

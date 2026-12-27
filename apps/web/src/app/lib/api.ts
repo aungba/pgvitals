@@ -249,32 +249,28 @@ export async function createDatabase(
   return data.database;
 }
 
+/** What a connection test found. */
 export interface ConnectionDetails {
   version: string;
   maxConnections: number;
   databaseName: string;
+  /** The user in the address, as SQL needs it. */
+  user: string;
+  /** What works with this user and server. Null when that couldn't be checked. */
+  access: {
+    canSeeSessions: boolean;
+    queryStats: boolean;
+    queryStatsError: string | null;
+    hypopg: boolean;
+  } | null;
 }
 
-export interface DatabaseCapabilities {
-  pgStatStatements: boolean;
-  hypopg: boolean;
-  pgbouncer: boolean;
-}
-
-/** Tests a connection string. Throws an ApiError with the database's message if it fails. */
 export async function validateConnection(connectionString: string): Promise<ConnectionDetails> {
   const data = await request<{ details: ConnectionDetails }>("/api/databases/validate", {
     method: "POST",
     body: JSON.stringify({ connectionString }),
   });
   return data.details;
-}
-
-export async function detectCapabilities(connectionString: string): Promise<DatabaseCapabilities> {
-  return request<DatabaseCapabilities>("/api/databases/capabilities", {
-    method: "POST",
-    body: JSON.stringify({ connectionString }),
-  });
 }
 
 export async function setCpuCores(id: string, cpuCores: number | null, token?: string): Promise<void> {
@@ -1039,6 +1035,8 @@ export async function getEventHistory(dbId: string, period: Period): Promise<Eve
 
 /* ---------- Organization & Team Management ---------- */
 
+export type Role = "owner" | "admin" | "member";
+
 export interface Organization {
   id: string;
   name: string;
@@ -1048,67 +1046,39 @@ export interface Organization {
 
 export interface TeamMember {
   id: string;
-  email: string;
-  role: "owner" | "admin" | "member";
+  /** Null when it couldn't be read. */
+  email: string | null;
+  role: Role;
+  /** Hasn't accepted the invitation yet. */
+  invited: boolean;
+  you: boolean;
   createdAt: string;
 }
 
-export async function getOrganization(token?: string): Promise<Organization> {
-  const data = await request<{ org: Organization }>("/api/org", { token });
-  return data.org;
+/** The organization, and what you are in it. */
+export async function getOrganization(): Promise<Organization & { role: Role }> {
+  const { org, role } = await request<{ org: Organization; role: Role }>("/api/org");
+  return { ...org, role };
 }
 
-export async function updateOrganization(
-  name: string,
-  token?: string,
-): Promise<Organization> {
-  const data = await request<{ org: Organization }>("/api/org", {
-    method: "PUT",
-    body: JSON.stringify({ name }),
-    token,
-  });
-  return data.org;
+export async function updateOrganization(name: string): Promise<void> {
+  await request("/api/org", { method: "PUT", body: JSON.stringify({ name }) });
 }
 
-export async function getTeamMembers(token?: string): Promise<TeamMember[]> {
-  const data = await request<{ members: TeamMember[] }>("/api/org/members", { token });
-  return data.members;
+export async function getTeamMembers(): Promise<TeamMember[]> {
+  return (await request<{ members: TeamMember[] }>("/api/org/members")).members;
 }
 
-export async function inviteTeamMember(
-  email: string,
-  role?: "admin" | "member",
-  token?: string,
-): Promise<TeamMember> {
-  const data = await request<{ member: TeamMember }>("/api/org/members", {
-    method: "POST",
-    body: JSON.stringify({ email, role }),
-    token,
-  });
-  return data.member;
+export async function inviteTeamMember(email: string, role: "admin" | "member"): Promise<void> {
+  await request("/api/org/members", { method: "POST", body: JSON.stringify({ email, role }) });
 }
 
-export async function updateMemberRole(
-  memberId: string,
-  role: "admin" | "member",
-  token?: string,
-): Promise<TeamMember> {
-  const data = await request<{ member: TeamMember }>(`/api/org/members/${memberId}`, {
-    method: "PUT",
-    body: JSON.stringify({ role }),
-    token,
-  });
-  return data.member;
+export async function updateMemberRole(memberId: string, role: "admin" | "member"): Promise<void> {
+  await request(`/api/org/members/${memberId}`, { method: "PUT", body: JSON.stringify({ role }) });
 }
 
-export async function removeMember(
-  memberId: string,
-  token?: string,
-): Promise<void> {
-  await request<{ success: boolean }>(`/api/org/members/${memberId}`, {
-    method: "DELETE",
-    token,
-  });
+export async function removeMember(memberId: string): Promise<void> {
+  await request(`/api/org/members/${memberId}`, { method: "DELETE" });
 }
 
 export interface Invitation {

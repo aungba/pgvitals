@@ -67,8 +67,8 @@ pnpm db:seed
 
 | ID | Test Case | Steps | Expected Result | Status | Notes |
 |----|-----------|-------|----------------|--------|-------|
-| TC-001 | Register a valid database | 1. Go to `/databases/new`<br>2. Enter name: "UAT-Primary"<br>3. Paste valid connection string<br>4. Select environment: production<br>5. Click "Add Database" | Database card appears on dashboard, collector starts polling within 10s | ⬜ | Automated: `monitoring.spec.ts` |
-| TC-002 | Register with invalid connection | 1. Go to `/databases/new`<br>2. Enter invalid connection string<br>3. Submit | Error message shown, database NOT created | ⬜ | |
+| TC-001 | Register a valid database | 1. Go to `/databases/new`<br>2. Enter name: "UAT-Primary"<br>3. Paste valid connection string<br>4. Select environment: production<br>5. Click "Test the connection", then "Add database" | The database opens and is listed on All databases; the collector starts polling within 10s | ⬜ | Automated: `monitoring.spec.ts` |
+| TC-002 | Register with invalid connection | 1. Go to `/databases/new`<br>2. Enter an address that doesn't work<br>3. Click "Test the connection" | The cause is shown, database NOT created | ⬜ | Automated: `onboarding.spec.ts` |
 | TC-003 | Register second database | 1. Add "UAT-Staging" with staging environment | Both databases show on dashboard with different environment badges | ⬜ | |
 | TC-004 | Delete a database | 1. Delete "Fake-DB"<br>2. Confirm deletion | Database removed from dashboard, all associated data purged | ⬜ | Automated: `monitoring.spec.ts` |
 | TC-005 | Connection string encryption | 1. Register a DB<br>2. Query `monitored_databases` table directly | `connection_string_encrypted` is in `iv:authTag:ciphertext` format, NOT plaintext | ⬜ | |
@@ -176,15 +176,15 @@ pnpm db:seed
 
 ---
 
-### Module 9: Onboarding Wizard
+### Module 9: Adding a Database
 
 | ID | Test Case | Steps | Expected Result | Status | Notes |
 |----|-----------|-------|----------------|--------|-------|
-| TC-090 | Wizard loads | 1. Navigate to `/onboarding` | 7-step wizard UI with progress indicator | ⬜ | |
-| TC-091 | Connection validation | 1. Enter valid connection string<br>2. Click "Validate" | Shows: PG version, DB name, max_connections | ⬜ | |
-| TC-092 | Invalid connection | 1. Enter bad connection string<br>2. Click "Validate" | Error message displayed, cannot proceed | ⬜ | |
-| TC-093 | Capability detection | 1. After validation, click "Detect" | Shows checkmarks for: pg_stat_statements, hypopg, pgbouncer | ⬜ | |
-| TC-094 | Complete wizard | 1. Walk through all 7 steps<br>2. Finish | Database registered with its recommended alerts on; a Slack URL entered in the last step is saved; the Alerts page opens | ⬜ | Automated: `onboarding.spec.ts` |
+| TC-090 | SQL to prepare access | 1. Go to `/databases/new`<br>2. Turn "Show query plans" off and on | The SQL gives access to tables only when it is on | ⬜ | Automated: `setup-pages.spec.ts` |
+| TC-091 | Connection test | 1. Enter name and address<br>2. Click "Test the connection" | Version, database, connection limit, and what works with this user. Nothing is saved yet | ⬜ | Automated: `onboarding.spec.ts` |
+| TC-092 | Failed test | 1. Enter a wrong password<br>2. Click "Test the connection" | The cause in plain words, and "Add it anyway" | ⬜ | Automated: `onboarding.spec.ts` |
+| TC-093 | Missing rights | 1. Test with a user without `pg_monitor` | "Sessions and locks" is "Not allowed", with the SQL to fix it | ⬜ | Automated: `team-and-setup.test.ts` |
+| TC-094 | Add it | 1. Click "Add database" | The database opens with its recommended alerts on, and a link to set up notifications | ⬜ | Automated: `onboarding.spec.ts` |
 
 ---
 
@@ -192,11 +192,11 @@ pnpm db:seed
 
 | ID | Test Case | Steps | Expected Result | Status | Notes |
 |----|-----------|-------|----------------|--------|-------|
-| TC-100 | Team settings page | 1. Navigate to `/settings/team` | Org name + member list displayed | ⬜ | |
-| TC-101 | Update org name | 1. Change org name<br>2. Save | Name updated in settings | ⬜ | |
-| TC-102 | Invite member | 1. Enter email + select role (admin)<br>2. Click "Invite" | Member appears in list with correct role | ⬜ | |
-| TC-103 | Change member role | 1. Change Alice from admin → member | Role updated in list | ⬜ | |
-| TC-104 | Remove member | 1. Remove Bob from team | Member removed from list | ⬜ | |
+| TC-100 | Team settings page | 1. Navigate to `/settings/team` | Name, people with their real addresses, and open invitations | ⬜ | Automated: `setup-pages.spec.ts` |
+| TC-101 | Update org name | 1. Change org name<br>2. Save | Name updated in settings; members only see it | ⬜ | |
+| TC-102 | Invite member | 1. Enter email + select role (admin)<br>2. Click "Invite" | Listed as "Invited" with the role, and a message to send, because no email is sent | ⬜ | Automated: `onboarding.spec.ts` |
+| TC-103 | Change member role | 1. As an owner, change Alice from admin → member | Role updated in list. Admins and members see no choice | ⬜ | |
+| TC-104 | Remove member | 1. Remove Bob from team<br>2. Confirm in the row | Member removed from list | ⬜ | Automated: `setup-pages.spec.ts` |
 | TC-105 | Accept an invite | 1. Invite a new email address<br>2. Sign in with that address<br>3. Click "Accept" in the banner | User joins the inviting organization with the invited role | ⬜ | Needs two real Clerk accounts |
 | TC-106 | Decline an invite | 1. Invite a new email address<br>2. Sign in with that address<br>3. Click "Decline" | Banner and pending member disappear; user keeps their own organization | ⬜ | |
 
@@ -224,8 +224,8 @@ pnpm db:seed
 
 | ID | Test Case | Steps | Expected Result | Status | Notes |
 |----|-----------|-------|----------------|--------|-------|
-| TC-120 | Free tier retention | 1. Set org to `free` plan<br>2. Insert data older than 1 day<br>3. Wait for retention job | Old data purged, only last 24h remains | ⬜ | |
-| TC-121 | Pro tier retention | 1. Verify Pro org retains 30 days of data | Data older than 30 days purged | ⬜ | |
+| TC-120 | Free tier retention | 1. Set org to `free` plan<br>2. Insert data older than 1 day<br>3. Wait for retention job | Old data purged, only last 24h remains | ⬜ | Automated: `team-and-setup.test.ts` |
+| TC-121 | Pro and trial retention | 1. Verify that a Pro org and one in its trial keep 30 days of data | Data older than 30 days purged | ⬜ | Automated: `team-and-setup.test.ts` |
 | TC-122 | Collector health endpoint | 1. `curl http://localhost:3001/health` | Returns `{"status":"ok"}` | ⬜ | |
 | TC-123 | API error handling | 1. Send malformed requests to API | Returns proper error codes (400/404/500), no crashes | ⬜ | |
 
@@ -274,7 +274,7 @@ pnpm db:seed
 | Index Advisor | 6 | | | | |
 | Vacuum & Health | 5 | | | | |
 | Phases 8–10 Pages | 7 | | | | |
-| Onboarding Wizard | 5 | | | | |
+| Adding a Database | 5 | | | | |
 | Team Management | 7 | | | | |
 | UI / UX | 11 | | | | |
 | Retention & Security | 4 | | | | |
