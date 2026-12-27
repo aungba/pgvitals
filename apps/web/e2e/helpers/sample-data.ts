@@ -95,3 +95,30 @@ export function summary(dbId: string, otherId: string) {
     ],
   };
 }
+
+/** Two queries. The first one is ten times slower than in the period before. */
+export function queriesBetween(dbId: string, params: URLSearchParams) {
+  const { from, to } = between(params);
+  const minutes = (to - from) / MINUTE;
+  const row = { monitoredDbId: dbId, capturedAt: new Date(to).toISOString(), maxTimeMs: null, minTimeMs: null, tempBlksWritten: 0, meanTimeTrend: null };
+  const change = { previousCallsPerMin: 10, comparedWith: "period" };
+  return {
+    queries: [
+      {
+        ...row, id: "q-1", queryid: 123456789, queryText: "SELECT * FROM orders WHERE customer_id = $1 ORDER BY created_at DESC LIMIT 20",
+        calls: 15400, totalTimeMs: 462000, meanTimeMs: 30, rowsReturned: 308000, rowsPerCall: 20, sharedBlksHit: 95000, sharedBlksRead: 4500,
+        pctOfTotalTime: 38.5, trend: [3, 3, 3, 3, null, 3, 28, 30, 31, 30],
+        change: { ...change, status: "slower", previousMeanTimeMs: 3, meanTimePct: 900, extraMsPerMin: 290 },
+      },
+      {
+        ...row, id: "q-2", queryid: 987654321, queryText: "SELECT id, email, status FROM users WHERE status = 'active' AND last_login < $1",
+        calls: 4200, totalTimeMs: 50400, meanTimeMs: 12, rowsReturned: 42000, rowsPerCall: 10, sharedBlksHit: 40000, sharedBlksRead: 1200,
+        pctOfTotalTime: 18.2, trend: Array(10).fill(12),
+        change: { ...change, status: null, previousMeanTimeMs: 12, meanTimePct: 0, extraMsPerMin: 0 },
+      },
+    ],
+    latestCapturedAt: null,
+    window: { from: new Date(from).toISOString(), to: new Date(to).toISOString(), coveredMinutes: minutes, totalCalls: 19600, totalTimeMs: 512400 },
+    comparison: { from: new Date(from - (to - from)).toISOString(), to: new Date(from).toISOString(), coveredMinutes: minutes },
+  };
+}

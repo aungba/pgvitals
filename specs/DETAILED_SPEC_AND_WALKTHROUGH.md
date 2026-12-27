@@ -204,7 +204,7 @@ pgvitals/
 │   └── web/                # Next.js 15 dashboard
 │       ├── src/app/
 │       │   ├── layout.tsx            # Root layout, fonts and theme
-│       │   ├── page.tsx              # Dashboard home — database cards
+│       │   ├── page.tsx              # All databases, or the landing page
 │       │   ├── styles/tokens.css     # Colors and fonts of the redesign
 │       │   ├── globals.css           # Styles of pages not redesigned yet
 │       │   ├── fonts/                # Figtree, IBM Plex Mono
@@ -213,25 +213,24 @@ pgvitals/
 │       │   │   ├── api.ts            # Type-safe API client (all endpoints)
 │       │   │   ├── navigation.ts     # The menu of a database
 │       │   │   ├── timeView.ts       # Range and moment of the time bar
+│       │   │   ├── problems.ts       # Puts problems into words: what, where, why, fix
+│       │   │   ├── sessions.ts       # Session states, blocking trees, groups
+│       │   │   ├── queries.ts        # Filters, order and texts of the Queries page
+│       │   │   ├── fleet.ts, connectionHistory.ts, timeMarks.ts, format.ts
 │       │   │   └── useChartColors.ts # Theme-aware chart color hook
 │       │   ├── components/
 │       │   │   ├── shell/               # Sidebar, database switcher, account menu
 │       │   │   ├── ui/                  # Shared components of the redesign
-│       │   │   ├── ConnectionGauge.tsx  # SVG radial gauge
-│       │   │   ├── ConnectionChart.tsx  # Time-series connection chart
-│       │   │   ├── SessionsTable.tsx    # Sortable/filterable sessions table
-│       │   │   ├── SessionGroups.tsx    # Sessions grouped by app/user/state
-│       │   │   ├── HintCard.tsx         # Root-cause hint display
-│       │   │   ├── StatsCard.tsx        # Metric stat card
-│       │   │   ├── StatusBadge.tsx      # Environment/state badge
-│       │   │   ├── AlertBanner.tsx      # Active alert notification
+│       │   │   ├── Fleet.tsx            # All databases
+│       │   │   ├── now/                 # The state of one database at a moment
+│       │   │   ├── queries/             # The Queries page
 │       │   │   ├── AlertHistory.tsx     # Alert history timeline
 │       │   │   ├── ThemeToggle.tsx      # Theme switch of the public pages
 │       │   │   └── ...                  # Full list in §7.3
 │       │   └── databases/
 │       │       ├── new/page.tsx         # Add database form
 │       │       └── [id]/
-│       │           ├── page.tsx         # Database detail dashboard
+│       │           ├── page.tsx         # Now: the state of the database
 │       │           ├── alerts/page.tsx  # Alert rules + history
 │       │           ├── queries/page.tsx # Query performance + EXPLAIN
 │       │           ├── indexes/page.tsx # Index recommendations + HypoPG simulation
@@ -251,9 +250,9 @@ pgvitals/
 │       │       ├── billing/page.tsx     # Billing management
 │       │       └── team/page.tsx        # Organization & team settings
 │       ├── src/middleware.ts           # Clerk route protection
-│       ├── tests/                      # Vitest unit tests (110 tests, 3 files)
-│       ├── e2e/                        # Playwright tests, mocked API (20 tests, 6 files)
-│       ├── e2e-fullstack/              # Playwright tests, real stack (20 tests, 7 files)
+│       ├── tests/                      # Vitest unit tests (170 tests, 7 files)
+│       ├── e2e/                        # Playwright tests, mocked API (37 tests, 8 files)
+│       ├── e2e-fullstack/              # Playwright tests, real stack (21 tests, 7 files)
 │       ├── package.json
 │       ├── next.config.ts
 │       └── tsconfig.json
@@ -329,8 +328,8 @@ pgvitals/
 | **Frontend** | Next.js | 15 | React framework + App Router |
 | **Styling** | Vanilla CSS | — | Custom design system with CSS variables |
 | **Charts** | Recharts | 2.x | Area charts, reference lines, tooltips + custom SVG gauges |
-| **Testing** | Vitest | 4.1 | Unit tests (335 tests in 25 files) |
-| **E2E Testing** | Playwright | 1.62 | 20 tests with a mocked API, 20 against a real collector, Postgres and Redis |
+| **Testing** | Vitest | 4.1 | Unit tests (395 tests in 29 files) |
+| **E2E Testing** | Playwright | 1.62 | 37 tests with a mocked API, 21 against a real collector, Postgres and Redis |
 | **Auth** | Clerk | `@clerk/nextjs` 7, `@clerk/backend` 3 | Sign-in, JWT verification |
 | **Billing** | Stripe | 22 | Checkout, portal, webhooks |
 | **Server State** | TanStack React Query | 5 | Client data fetching and cache |
@@ -1079,12 +1078,12 @@ Replication and log insights are meant to be Pro+, but their routes do not enfor
 
 | Route | File | Description |
 |-------|------|-------------|
-| `/` | `page.tsx` | Dashboard home — grid of monitored databases with connection gauges |
+| `/` | `page.tsx`, `components/Fleet.tsx` | All databases in one table, those with problems first: status, connections, last 24 hours, cache hit, replica lag and size. Below it, every open problem. A database that stopped sending data says "No data for 12 min". One request loads everything, every 10 seconds |
 | `/databases/new` | `databases/new/page.tsx` | Form to register a new database (name, connection string, environment) |
-| `/databases/[id]` | `databases/[id]/page.tsx` | Database detail — overview stats, feature subnav, root blocker alert banner, auto-refresh controller, point-in-time session replay ("Time-Travel") mode with Prev/Next step scrubber, connection chart with click-to-replay & timeframe toggles (15m, 1h, 6h, 24h, 7d, ALL), searchable sessions table with state filters |
+| `/databases/[id]` | `databases/[id]/page.tsx`, `components/now/` | Now: the state of one database, live or at a moment chosen on the time bar. See §7.7 |
 | `/databases/[id]/hints` | `databases/[id]/hints/page.tsx` | Root Cause Hints & Incident Logs — chronological log of heuristic rules engine detections, lock contention storms, KPI metrics, search, time range filtering, deep diagnostic inspector drawer with culprit SQL copy, and CSV/JSON export |
 | `/databases/[id]/alerts` | `databases/[id]/alerts/page.tsx` | 12 alert rules, "Turn on recommended alerts", history + feedback (thumbs up/down), and one set of channels for the database (Slack, Email, PagerDuty, Teams, Webhook) |
-| `/databases/[id]/queries` | `databases/[id]/queries/page.tsx` | Query performance — period picker (1h to 30d, custom, or since reset) with a comparison period, kept in the page address; before/after times with Slower, More calls and New labels, "Biggest Change" sorting; workload KPI strip, search & filter chips, sortable table with inline workload heat bars, statement detail drawer with SQL syntax formatting, copy button, dual-metric latency/volume trend charts, on-demand EXPLAIN & HypoPG simulation bridge |
+| `/databases/[id]/queries` | `databases/[id]/queries/page.tsx`, `components/queries/` | Queries of a period (1h to 30d, custom, or since reset), compared with another one: "What got slower", suggestions, a table with search, filters and sorting, and the details of a query beside it. The period and the open query (`?query=`) are kept in the address. See §7.5 |
 | `/databases/[id]/indexes` | `databases/[id]/indexes/page.tsx` | Index advisor — default table view (toggleable to cards), reclaimable disk space & seq scan summary, search, sort, filter chips, CONCURRENTLY safe DDL, expandable indexdef, HypoPG simulation |
 | `/databases/[id]/health` | `databases/[id]/health/page.tsx` | Health score banner (0-100) + 4-tab layout (Overview/VACUUM & Bloat/Storage/Replication) with search, sort, filter, expandable rows, copy-to-clipboard VACUUM commands, disk growth sparklines |
 | `/databases/[id]/logs` | `databases/[id]/logs/page.tsx` | Log insights — errors, deadlocks, rollbacks |
@@ -1110,23 +1109,16 @@ Replication and log insights are meant to be Pro+, but their routes do not enfor
 | `shell/AccountMenu` | Plan, billing, team, theme, docs, website and sign out |
 | `shell/SectionNav` | Pages of the current group, under it in the sidebar |
 | `ui/*` | `Button`, `Panel`, `StatStrip`, `Tag`, `Table`, `SegmentedControl`, `Legend`, `CodeBlock`, `Menu`, loading, empty and error states, chart styles. All of them are shown on `/design` |
-| `ui/TimeBar` | Chooses the range and moment a page shows, over a chart of connection use. Not on a real page yet |
-| `ConnectionGauge` | SVG radial gauge showing connection utilization % with stacked pool composition bar, active/idle/idle-in-txn breakdown, and headroom capacity metrics |
-| `ConnectionChart` | Recharts time-series area chart for connection counts + schema change markers (ReferenceLine) with controlled timeframe controls (15m, 1h, 6h, 24h, 7d, ALL), multi-day date/time formatting, and available history span badge |
-| `SessionsTable` | Sortable, filterable table of active PostgreSQL sessions with sticky column headers |
-| `SessionGroups` | Sessions grouped by application_name, usename, or state |
+| `ui/TimeBar` | Chooses the range and moment a page shows, over a chart of connection use with a mark for each alert |
+| `Fleet` | All databases and what needs attention |
+| `now/Now` | The page of one database. `Problems`, `Sessions`, `DatabaseMenu` and `stats` are its parts |
+| `queries/Queries` | The Queries page. `QueryBar`, `QueryTable`, `QueryDetails` and `Suggestions` are its parts |
 | `PlanDiffVisualizer` | Dual-column side-by-side execution plan diff view with node difference highlights and delta metrics |
 | `PlanTreeVisualizer` | SVG hierarchical execution plan tree map with interactive pan/zoom and collapsible nodes |
 | `PlanListView` | Indented flat tabular breakdown of EXPLAIN execution nodes |
-| `HintCard` | Root-cause hint card with severity indicator |
-| `StatsCard` | Metric display card (value + label) with automatic thousands separators |
-| `StatusBadge` | Environment badge (production/staging/development) |
-| `AlertBanner` | Active alert notification banner |
 | `AlertHistory` | Timeline of past alerts with thumbs up/down feedback buttons and a link to the queries around each alert |
 | `ScrollToTop` | Floating pill button for smooth 1-click return to top on long dashboard views |
 | `ThemeToggle` | Theme switch of the public pages |
-| `ErrorBoundary` | React class Error Boundary with retry trigger to isolate chart/table failures |
-| `Skeleton` | Shimmering card, chart, and table loading skeleton placeholders |
 | `QueryProvider` | Global `@tanstack/react-query` context provider |
 | `AppShell` | Chooses the dashboard shell or the public layout |
 | `AuthTokenProvider` | Makes the Clerk token available to the API client |
@@ -1153,15 +1145,13 @@ The menu of a database is defined once, in `lib/navigation.ts`:
 - Up to 900 px wide, the sidebar becomes rows at the top: logo, switcher and account, then the groups, then the pages. The rows scroll sideways.
 - Signing out clears the data kept in the browser's memory.
 
-### 7.5 Query Suggestions Panel
+### 7.5 The Queries Page
 
-The query suggestions panel on the Queries page (`databases/[id]/queries/page.tsx`) handles large numbers of suggestions:
-
-- **Collapsed by default:** Shows only 2 suggestions with a "Show N more ▼" toggle
-- **Scrollable when expanded:** Max-height 400px with overflow scroll
-- **Compact cards:** Reduced padding and font sizes for density
-- **Severity badge:** Count badge color reflects highest severity (red for critical, yellow for warning)
-- **Horizontal overflow:** Query table wrapped in scrollable container; SQL previews use text-overflow ellipsis
+- **What got slower:** up to three queries that got slower and added the most database time, with the time before and after. Queries under 1% of the database time are left out.
+- **Suggestions:** two at first, then "Show more". Each can show its SQL and index, test the index, or be dismissed.
+- **Table:** the server picks the 50 queries that are highest for the chosen order; the page shows 20 until "Show all". Sorting by a value without a column, such as disk spill, adds that column.
+- **Details:** SQL, numbers, time and calls over the period, a suggested index, EXPLAIN with earlier plans, a test of an index with HypoPG, and an AI rewrite. A failed EXPLAIN shows the reason. A shared query that isn't in the list shows its totals since the last reset.
+- **States:** "Collecting the first numbers", "No data in this period", "Data for 5 minutes of 40 minutes", "Nothing to compare with", and how to turn on `pg_stat_statements`.
 
 ### 7.6 API Client
 
@@ -1173,21 +1163,27 @@ Type-safe fetch wrapper with:
 - Full TypeScript interfaces for all API responses
 - 50+ API functions; billing checkout and portal are called directly from the billing page
 
-### 7.7 React Query Architecture & Monitoring Hooks
+### 7.7 The Now Page
 
-**File:** `src/app/lib/hooks/useMonitoring.ts`
+From top to bottom:
 
-Standardized `@tanstack/react-query` hooks with window-focus revalidation, automatic cache deduplication, and streaming fallback:
-- `useOverview(dbId, token)`: Overview metrics and connection gauge data (cached with 10s refetch interval).
-- `useSnapshots(dbId, limit, from, to, token, timeframe)`: Time-series connection history snapshots with optional server-side timeframe filtering.
-- `useRollups(dbId, resolution, hours, token)`: 5m/1h/1d rollups. No page uses it and the endpoint has no data (§13).
-- `useQueriesList(dbId, sort, limit, token)`: Query performance metrics with tail latencies.
-- `useLiveSessions(dbId, token)`: Subscribes directly to Server-Sent Events with automatic fallback to polling if disconnected.
+1. **Time bar:** connection use over the range, with a mark for each alert. A click or the arrow keys show a past moment, kept in the address as `?at=`.
+2. **Connection ring and main problem:** what we saw, where, why, and the SQL to copy. With several problems, a list chooses one (`?problem=`).
+3. **Numbers:** longest idle transaction, cache hit, commits, replica lag (only with replicas), size, and the deadlocks and temporary files of the range.
+4. **Blocking tree** and **who holds the connections**, by service, user or client.
+5. **Sessions:** those worth a look first (blocking, waiting, or busy for 30 seconds), then any of them. `?filter=blocked` opens the blocked ones; the Slack message links there.
+6. **Connections over time,** with schema changes and a link to the queries around the moment.
+
+Rules:
+
+- `lib/problems.ts` words the problems. Sessions stuck behind one another become one problem that names the session everyone waits for. A type without its own text shows the title and description of the collector.
+- A wait under 30 seconds shows as "A short wait, not a problem yet".
+- At a past moment, a fix says to go back to live and check first. Without data within 15 minutes, the page says so and shows no numbers.
+- Data is loaded with React Query. Live pages refresh every 10 seconds; past moments don't. A part that fails shows its error and leaves the rest.
 
 ### 7.8 Sticky Navigation, Formatting & Usability System
 
-- **Glassmorphic Sticky Sub-Navigation (`.db-nav`):** Top-level database navigation is pinned (`position: sticky; top: 0; z-index: 25;`) with `backdrop-filter: blur(16px)` and elevation shadow, allowing quick switching between subpages (*Overview*, *Hints*, *Queries*, *Health*, *Logs*, etc.) regardless of scroll position.
-- **Sticky Table Headers (`.alert-table-th`):** Column headers across all data tables (`SessionsTable`, `Health`, `Queries`, `Logs`) stay pinned to the top of their scrollable containers, maintaining column context for wide tables.
+- **Sticky Table Headers (`.alert-table-th`):** Column headers across all data tables (`Health`, `Logs`) stay pinned to the top of their scrollable containers, maintaining column context for wide tables.
 - **Floating Return-to-Top (`ScrollToTop`):** Appears automatically after scrolling past 350px, providing smooth one-click return to top-level overview cards and performance charts.
 - **Universal Thousands Separators:** All metric values, tuple counts, scan counts, vacuum counts, connection totals, and table pagination numbers are formatted with standard locale separators (`toLocaleString()`).
 - **Log Insights Window Deltas:** Deadlock and rollback counters compute true window deltas (`latest - oldest in window`) alongside cumulative lifetime counts, and the collector establishes a clean baseline on initial registration to prevent false alarms.
@@ -1212,11 +1208,13 @@ Standardized `@tanstack/react-query` hooks with window-focus revalidation, autom
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `GET` | `/api/databases/:id/overview` | Latest snapshot + utilization % |
-| `GET` | `/api/databases/:id/sessions` | Latest or historical session details (`?timestamp=` or `?snapshotId=`) |
+| `GET` | `/api/databases/summary` | Every database with its latest numbers, connection use of the last 24 hours, and open problems |
+| `GET` | `/api/databases/:id/overview` | Latest snapshot, or with `?at=` the nearest one within 15 minutes: use of the limit, health numbers, `stale`, and `problems` (open alerts, and hints that have no alert) |
+| `GET` | `/api/databases/:id/trends` | Cache hit, commits, size and replica lag in about 60 points between `from` and `to`, with the deadlocks, temporary files and growth of that period |
+| `GET` | `/api/databases/:id/sessions` | Latest or historical session details (`?timestamp=` or `?snapshotId=`). Empty when no snapshot is within 15 minutes of the timestamp |
 | `GET` | `/api/databases/:id/live-sessions` | Real-time Server-Sent Events (SSE) stream for live active sessions & locks |
 | `GET` | `/api/databases/:id/rollups` | Metric rollups (`?resolution=5m\|1h\|1d&hours=24`). Fails: table is missing (§13) |
-| `GET` | `/api/databases/:id/snapshots` | Time-series snapshots (`?from=&to=&limit=&timeframe=`) with automatic PostgreSQL `date_bin` bucketing for multi-hour ranges (`6h`, `24h`, `7d`, `all`) |
+| `GET` | `/api/databases/:id/snapshots` | Time-series snapshots (`?from=&to=&limit=&timeframe=`) with automatic PostgreSQL `date_bin` bucketing for multi-hour ranges (`6h`, `24h`, `7d`, `all`). Has the connections of the whole server and the highest value of each step |
 | `GET` | `/api/databases/:id/hints` | Active or historical root-cause hints (`?hours=&severity=&ruleType=&limit=&offset=`) |
 
 ### Developer Documentation
@@ -1230,7 +1228,7 @@ Standardized `@tanstack/react-query` hooks with window-focus revalidation, autom
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `GET` | `/api/databases/:id/alerts` | List alerts (`?status=active\|resolved\|all`) |
+| `GET` | `/api/databases/:id/alerts` | List alerts (`?status=active\|resolved\|all`, `?from=&to=`) |
 | `GET` | `/api/databases/:id/alerts/active` | List unresolved alerts |
 | `GET` | `/api/databases/:id/alert-rules` | List alert rules, with the `defaults`, the shared `channels`, and `channelsDiffer` when older rules have different ones |
 | `POST` | `/api/databases/:id/alert-rules` | Create/update alert rule (upsert by type). `thresholdValue` is a whole number ≥1, ≤100 for shares of the connection limit, and ≥2 for `lock_queue_storm`. Without `channels`, a new rule takes the database's |
@@ -1246,7 +1244,7 @@ Standardized `@tanstack/react-query` hooks with window-focus revalidation, autom
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `GET` | `/api/databases/:id/query-stats/status` | Check pg_stat_statements availability |
-| `GET` | `/api/databases/:id/queries` | List top queries (`?sort=total_time\|calls\|mean_time\|rows\|temp_blks`) since the last reset. With `from` and optional `to`: that period only, compared with `compare=previous\|day\|week`; also `sort=change`. Limited to the plan's history |
+| `GET` | `/api/databases/:id/queries` | List top queries (`?sort=total_time\|calls\|mean_time\|rows\|temp_blks`) since the last reset. With `from` and optional `to`: that period only, compared with `compare=previous\|day\|week`; also `sort=change`, and a `trend` of the average time for each query. Limited to the plan's history |
 | `GET` | `/api/databases/:id/queries/:queryid` | Query detail + 24h time series, or the period given by `from` and `to` |
 | `GET` | `/api/databases/:id/queries/percentiles` | Tail latency percentiles ($P_{50}, P_{95}, P_{99}$) and variance ratio |
 | `GET` | `/api/databases/:id/io-diagnostics` | Storage I/O wait times and `track_io_timing` status |
@@ -1550,7 +1548,7 @@ pnpm dev                          # Start collector (3001) + web (3000)
 | Phase | Spec Feature | Backend | Frontend | Status |
 |-------|-------------|---------|----------|--------|
 | 1 | Connection & Session Monitoring | ✅ Full | ✅ Full | **Complete** |
-| 1 | Root-Cause Hints (Rules Engine) | ✅ 8 rules | ✅ HintCard | **Complete** |
+| 1 | Root-Cause Hints (Rules Engine) | ✅ 8 rules | ✅ Now, All databases and Hints pages | **Complete** |
 | 2 | Alerting Engine | ⚠️ 5-minute-cycle alerts resolve too early | ✅ Rules UI + feedback | **Partial** |
 | 2 | Slack Integration | ✅ Block Kit + dashboard link | ✅ Test button | **Complete** |
 | 2 | PagerDuty / Teams / Webhook | ✅ All 3 channels + HMAC signing; PagerDuty incidents auto-resolve | ✅ Config UI | **Complete** |
@@ -1616,7 +1614,6 @@ Found by comparing this spec with commit `5683a7c`. The Slack endpoint, Stripe b
 | Gap | Location | Impact |
 |-----|----------|--------|
 | Invites send no email | `routes/org.ts` | Invited people only see the invite after signing in, so they have to be told |
-| HypoPG results are always zero | `collector/hypopg-simulator.ts` | `parsePlan()` does not unwrap the `Plan` key |
 | Slack terminate button is never sent | `lib/slack-blocks.ts`, `alerting/notifier.ts` | Sending it to customers first needs a signing secret per organization and an ownership check |
 | Onboarding wizard drops the organization name | `apps/web/src/app/onboarding/page.tsx` | The name is never saved. No page links to the wizard |
 | Rollups do not work | `collector/rollup-collector.ts`, `packages/db/drizzle/` | Nothing schedules them and no migration creates `metric_rollups` |
@@ -1627,6 +1624,7 @@ Found by comparing this spec with commit `5683a7c`. The Slack endpoint, Stripe b
 | Deleting a database leaves its PagerDuty incidents open | `routes/databases.ts` | No `resolve` event is sent |
 | `pool_exhaustion` cannot be turned on in the UI | `apps/web/src/app/databases/[id]/alerts/page.tsx` | It needs an API call, and a PgBouncer connection, which cannot be configured either |
 | Alerts continue without a paid plan | `alerting/engine.ts` | Rules keep alerting after a trial ends or a plan is downgraded |
+| Summary may be slow with many databases | `routes/summary.ts` | `db_health_snapshots` and `replication_snapshots` have no index by database and time |
 | PG Vitals' own queries fill the Queries page | `collector/query-stats-collector.ts`, `routes/queries.ts` | The page lists the top 50 by total time. On a quiet database, monitoring queries can push the customer's own off the list |
 | Two alert types never fire | `alerting/fingerprint.ts` | `invalid_indexes` and `checkpoint_sync_stall` have no emitter |
 | Plan gates missing | Replication, logs, pooler, config and AI routes | Free orgs can use Pro features |
@@ -1635,7 +1633,6 @@ Found by comparing this spec with commit `5683a7c`. The Slack endpoint, Stripe b
 
 | Item | Location | Issue |
 |------|----------|-------|
-| `resolved` alert filter | `routes/alerts.ts` | Filters in memory after `LIMIT`, so it can return too few rows |
 | `is_active` is a varchar | `packages/db/src/schema/organizations.ts` | Should be boolean |
 | Three tables are never purged | `collector/retention.ts` | See §6.11 |
 

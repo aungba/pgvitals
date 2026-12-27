@@ -27,7 +27,7 @@ test.describe("Monitoring a real database", () => {
       // by time, including the collector's own queries, so take a while
       await stack.targetDb`SELECT sum(total) AS e2e_marker FROM e2e_orders, pg_sleep(0.2) WHERE customer_id = ${7}`;
       await page.goto(`/databases/${id}/queries`);
-      await expect(page.locator("tr.alert-table-row", { hasText: "e2e_marker" }).first()).toBeVisible({ timeout: 2_000 });
+      await expect(page.getByRole("region", { name: "Queries", exact: true }).getByRole("row", { name: /e2e_marker/ }).first()).toBeVisible({ timeout: 2_000 });
     }).toPass({ timeout: 30_000 });
   });
 

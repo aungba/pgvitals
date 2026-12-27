@@ -17,7 +17,7 @@
 
 ## ⚡ Highlights & Key Capabilities
 
-- **🔴 Real-Time Session Monitoring & Time-Travel Replay**: Live active connections, radial utilization gauges, Server-Sent Events (SSE) streaming, and step-by-step time-travel session scrubbers.
+- **🔴 Session Monitoring, Live and in the Past**: Connections, blocked sessions and the main problem with its cause and fix, now or at any moment on the time bar.
 - **🔒 Lock Tree Analysis & 1-Click Blocker Termination**: Instant identification of root blocker sessions and cascading lock storm sentinels with safe `pg_terminate_backend` execution.
 - **⚡ Query Optimization & Tail Latencies (P95/P99)**: Continuous `pg_stat_statements` delta tracking, log-normal P95/P99 latency modeling, and disk vs. CPU I/O stall classification (`track_io_timing`).
 - **💡 Index Advisor & HypoPG Hypothetical Simulation**: Scan for unused, invalid (`indisvalid = false`), redundant, and bloated indexes, with zero-risk in-memory query planner simulation using HypoPG before creating physical indexes.

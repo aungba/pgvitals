@@ -79,15 +79,15 @@ pnpm db:seed
 
 | ID | Test Case | Steps | Expected Result | Status | Notes |
 |----|-----------|-------|----------------|--------|-------|
-| TC-010 | Dashboard loads | 1. Open `/` | All registered databases shown as cards with connection gauges | ⬜ | |
-| TC-011 | Connection gauge updates | 1. Open dashboard<br>2. Wait 10-20 seconds | Gauge percentage updates, connection count refreshes | ⬜ | |
-| TC-012 | Database detail page | 1. Click a database card | Detail page shows: overview stats, connection chart, sessions table, hints | ⬜ | Automated: `monitoring.spec.ts` (overview gauge only) |
-| TC-013 | Connection chart renders | 1. Open database detail<br>2. Check chart area | Recharts area chart with connection time series, smooth rendering | ⬜ | |
-| TC-014 | Sessions table populated | 1. Open database detail<br>2. Scroll to sessions | Sessions table shows PID, user, app, state, duration, query | ⬜ | |
+| TC-010 | All databases | 1. Open `/` | One table with every database, those with problems first, and their open problems below | ⬜ | Automated: `now.spec.ts` |
+| TC-011 | Numbers update | 1. Open `/`<br>2. Wait 10-20 seconds | Connections refresh without a reload | ⬜ | |
+| TC-012 | Now page | 1. Click a database | Time bar, connection ring, main problem or "Nothing is wrong right now", numbers, who holds the connections, sessions, connections over time | ⬜ | Automated: `monitoring.spec.ts`, `now.spec.ts` |
+| TC-013 | Go back in time | 1. Open a database<br>2. Click a bar on the time bar<br>3. Reload<br>4. Click "Back to live" | The page shows that moment, also after the reload, and then follows the clock again | ⬜ | Automated: `now.spec.ts` |
+| TC-014 | Sessions | 1. Open a database<br>2. Choose "All"<br>3. Click a session | Session, service, user, state, time, wait and statement; the click shows the full statement | ⬜ | Automated: `now.spec.ts` |
 | TC-015 | Sessions table sorting | 1. Click column headers | Rows re-sort by clicked column | ⬜ | |
-| TC-016 | Sessions table filtering | 1. Use filter dropdowns (state, app) | Table filters correctly | ⬜ | |
-| TC-017 | Session groups view | 1. Switch to "Group by" tab<br>2. Select app/user/state | Sessions grouped correctly with counts | ⬜ | |
-| TC-018 | Schema change markers | 1. Make a DDL change on monitored DB<br>2. Wait for next daily collection<br>3. Check connection chart | ReferenceLine markers appear on chart at schema change times | ⬜ | |
+| TC-016 | Sessions filtering | 1. Choose a state, or search | Only matching sessions | ⬜ | Automated: `now.spec.ts` |
+| TC-017 | Who holds the connections | 1. Choose Service, User, then Client | Bars with the number of connections of each | ⬜ | |
+| TC-018 | Schema change markers | 1. Make a DDL change on monitored DB<br>2. Wait for next daily collection<br>3. Check "Connections over time" | A line marks the change, and the legend names it | ⬜ | |
 
 ---
 
@@ -95,10 +95,12 @@ pnpm db:seed
 
 | ID | Test Case | Steps | Expected Result | Status | Notes |
 |----|-----------|-------|----------------|--------|-------|
-| TC-020 | Idle-in-transaction hint | 1. Open a psql session: `BEGIN;` then wait 6+ minutes<br>2. Check database detail page | HintCard appears: "idle_in_transaction_long" with severity warning | ⬜ | |
-| TC-021 | Connection exhaustion hint | 1. Open connections > 80% of max_connections<br>2. Wait for next poll | HintCard: "connection_exhaustion" with severity critical | ⬜ | Difficult to trigger on dev; may need to lower max_connections |
-| TC-022 | Blocking chain hint | 1. Create two sessions with lock conflict<br>2. Hold for 30+ seconds | HintCard: "blocking_chain_long" with blocker/blocked PIDs | ⬜ | |
-| TC-023 | Hint card display | 1. Trigger any hint<br>2. Check UI | Card shows: severity badge, title, description, timestamp | ⬜ | |
+| TC-020 | Idle-in-transaction hint | 1. Open a psql session: `BEGIN;` then wait 6+ minutes<br>2. Check database detail page | The page names the service that left a transaction open, with the SQL to end it | ⬜ | |
+| TC-021 | Connection exhaustion hint | 1. Open connections > 80% of max_connections<br>2. Wait for next poll | "…% of your connections are in use", with the service that holds the most | ⬜ | Difficult to trigger on dev; may need to lower max_connections |
+| TC-022 | Blocked sessions | 1. Create two sessions with a lock conflict<br>2. Hold it for over 30 seconds | A tree shows who waits for whom, and the problem names the session that blocks and how to end it | ⬜ | Automated: `monitoring.spec.ts` |
+| TC-023 | Several problems | 1. Cause two problems at once<br>2. Choose the second in the list | Its cause and fix show | ⬜ | Automated: `now.spec.ts` |
+| TC-024 | Moment without data | 1. Stop the collector for 40 minutes<br>2. Choose a moment in the gap | "No data at this moment", and no numbers of today | ⬜ | Automated: `now.spec.ts` |
+| TC-025 | Collection stopped | 1. Stop the collector for a few minutes<br>2. Open `/` | The database says "No data for … min" | ⬜ | Automated: `now.spec.ts` |
 
 ---
 
@@ -125,11 +127,12 @@ pnpm db:seed
 | ID | Test Case | Steps | Expected Result | Status | Notes |
 |----|-----------|-------|----------------|--------|-------|
 | TC-050 | Query stats page loads | 1. Navigate to `/databases/[id]/queries` | Query table loads with top queries | ⬜ | Requires `pg_stat_statements` extension. Automated: `monitoring.spec.ts` |
-| TC-051 | Query sorting | 1. Click "Total Time", "Calls", "Mean Time" | Table re-sorts correctly | ⬜ | |
-| TC-052 | What changed | 1. Choose 1h on the Queries page<br>2. Make a query slower and wait for 2 checks<br>3. Click "Biggest Change" | The query is first, with its time before and after and "Slower" | ⬜ | Needs data for the hour before. Automated: `query-periods.spec.ts` |
-| TC-053 | EXPLAIN capture | 1. Click "Explain" on a query<br>2. Wait for result | EXPLAIN plan displayed with formatted JSON, warnings flagged | ⬜ | |
+| TC-051 | Query sorting | 1. Click column headers<br>2. Choose "Disk spill" in "Sort by" | The table re-sorts, and disk spill gets a column | ⬜ | Automated: `queries.spec.ts` |
+| TC-052 | What changed | 1. Choose 1h on the Queries page<br>2. Make a query slower and wait for 2 checks<br>3. Sort by "Added time" | The query is first and under "What got slower", with its time before and after | ⬜ | Needs data for the hour before. Automated: `query-periods.spec.ts` |
+| TC-053 | EXPLAIN | 1. Open a query<br>2. Click "Run EXPLAIN"<br>3. Repeat with a table the user may not read | The plan with its warnings; then the reason why it failed | ⬜ | Automated: `queries.spec.ts` |
 | TC-054 | Query redaction | 1. Run queries with literal values (e.g., `WHERE name = 'John'`)<br>2. Check stored query text | Literals replaced with `$1`, `$N` — no PII visible | ⬜ | |
-| TC-055 | Query suggestions panel | 1. Check queries page for suggestions panel | Suggestions show with severity, collapsed by default, expandable | ⬜ | |
+| TC-055 | Query suggestions | 1. Open the Queries page<br>2. Show the index of a suggestion<br>3. Test it<br>4. Dismiss it | The index and its effect show; the dismissed suggestion is gone | ⬜ | The test needs HypoPG. Automated: `queries.spec.ts` |
+| TC-056 | Share a query | 1. Open a query<br>2. Copy the address into another window | The same query and period open | ⬜ | Automated: `queries.spec.ts` |
 
 ---
 
@@ -236,7 +239,7 @@ pnpm db:seed
 | TC-128 | Slack interaction endpoint | 1. POST a form-encoded `payload` to `/api/webhooks/slack/interactions` with a valid Slack signature<br>2. Repeat with a wrong signature<br>3. Repeat with `SLACK_SIGNING_SECRET` unset | 1. Backend PID is terminated<br>2. `401`, nothing terminated<br>3. `503`, nothing terminated | ⬜ | Spec §6.1. The Slack button itself is not sent yet. Automated: `security.spec.ts` (step 3 only) |
 | TC-129 | Writes on monitored databases are blocked | 1. POST `SELECT 1; DELETE FROM <table>` as `overrideQueryText` to `/api/databases/:id/queries/1/explain` | Error returned, no rows deleted | ⬜ | Automated: `tests-integration/read-only.test.ts` |
 | TC-130 | PagerDuty incident closes itself | 1. Save a PagerDuty routing key on the Alerts page<br>2. Trigger the alert (e.g. create an unused replication slot)<br>3. Wait past the cooldown<br>4. Fix the problem | One incident opens, the reminder does not open another, and it resolves within one check after the last alert of that type is gone | ⬜ | PagerDuty itself is faked in `tests-integration/alerting.test.ts` |
-| TC-131 | Connections to other databases count | 1. Open connections to another database on the same server<br>2. Open the monitored database's overview | The gauge includes them and lists them under "Other databases" | ⬜ | Automated: `tests-integration/capacity.test.ts` |
+| TC-131 | Connections to other databases count | 1. Open connections to another database on the same server<br>2. Open the monitored database's overview | The ring includes them, and "Who holds the connections" says how many are open to other databases | ⬜ | Automated: `tests-integration/capacity.test.ts` |
 | TC-132 | Full server alerts | 1. Save the "Connection Exhaustion" and "Monitoring Failure" rules<br>2. Fill the server until it refuses connections | Connection alert at the first refused check, monitoring failure after 3; both resolve when connections are freed | ⬜ | Automated: `tests-integration/capacity.test.ts` |
 | TC-133 | CPU pressure alert | 1. On the Alerts page, enter the CPU cores and save "CPU Pressure"<br>2. Run more busy queries at once than there are cores for over a minute | Alert and hint name the most common query; resolves when the load stops | ⬜ | Compare with the hosting provider's CPU graph. Automated: `alerts.spec.ts` |
 | TC-134 | New database alerts by default | 1. Add a database on a trial, Pro or Team plan<br>2. Open its Alerts page | 9 recommended alerts are on; Stalled Replication Slot, Connection Spike and CPU Pressure are off; a notice says alerts only show in the dashboard | ⬜ | Automated: `alerts.spec.ts`, `tests-integration/default-alerts.test.ts` |

@@ -1,0 +1,375 @@
+/* The period, the comparison and the filters in one bar */
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 6px 12px;
+  background: var(--c-panel);
+  border: 1px solid var(--c-line);
+  border-radius: var(--c-radius);
+  box-shadow: var(--c-shadow);
+}
+
+.bar label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--c-muted);
+  font-size: 12px;
+}
+
+.find {
+  display: flex;
+  flex: 1 1 380px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px 10px;
+}
+
+.find input {
+  flex: 1 1 150px;
+  max-width: 240px;
+}
+
+.bar select,
+.find input {
+  height: 30px;
+  min-width: 0;
+  padding: 0 9px;
+  background: var(--c-panel);
+  border: 1px solid var(--c-control);
+  border-radius: var(--c-radius-small);
+  color: var(--c-text);
+  font-size: 13px;
+}
+
+.bar select:focus-visible,
+.find input:focus-visible,
+.test textarea:focus-visible,
+.slower button:focus-visible,
+.plan summary:focus-visible {
+  outline: 2px solid var(--c-focus);
+}
+
+.warning {
+  padding: 8px 12px;
+  background: var(--c-warning-bg);
+  border-radius: var(--c-radius);
+  color: var(--c-warning-text);
+}
+
+.note {
+  margin-bottom: 8px;
+  color: var(--c-muted);
+}
+
+.content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--c-gap);
+  min-width: 0;
+  transition: opacity 150ms;
+}
+
+/* The numbers of the last period, until those of the new one arrive */
+.content[aria-busy] {
+  opacity: 0.55;
+}
+
+.slower {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: 8px;
+  list-style: none;
+}
+
+.slower button {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+  gap: 0 8px;
+  width: 100%;
+  padding: 7px 10px 8px;
+  background: var(--c-tile-coral);
+  border-radius: 9px;
+  color: var(--c-text);
+  text-align: left;
+}
+
+.slower button:hover code {
+  text-decoration: underline;
+}
+
+.slower strong {
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+.slower span {
+  color: var(--c-muted);
+  font-size: 12px;
+}
+
+.slower code {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  font-family: var(--font-code);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.suggestions {
+  list-style: none;
+}
+
+.suggestions li {
+  padding: 6px 12px;
+  border-top: 1px solid var(--c-line-soft);
+}
+
+.suggestion {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.suggestion p {
+  flex: 1 1 300px;
+  color: var(--c-muted);
+}
+
+.suggestion strong {
+  color: var(--c-text);
+}
+
+.expanded {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  padding: 6px 0;
+}
+
+.expanded > div {
+  width: 100%;
+}
+
+.split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: var(--c-gap);
+}
+
+/* Beside the table, where it stays in view while the table scrolls */
+@media (min-width: 1180px) {
+  .split[data-open] {
+    grid-template-columns: minmax(0, 1fr) minmax(380px, 36%);
+  }
+
+  .split > div {
+    position: sticky;
+    top: 12px;
+    max-height: calc(100vh - 24px);
+    overflow-y: auto;
+    border-radius: var(--c-radius);
+  }
+}
+
+.query {
+  cursor: pointer;
+}
+
+.query > th {
+  width: 60%;
+  max-width: 0;
+}
+
+.query button {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.query button:focus-visible {
+  outline: 2px solid var(--c-focus);
+  outline-offset: 1px;
+}
+
+.query[data-open] > * {
+  background: var(--c-selected);
+}
+
+.share,
+.mean,
+.change {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.mean {
+  justify-content: flex-end;
+}
+
+.share i {
+  flex: none;
+  width: 48px;
+  height: 6px;
+  overflow: hidden;
+  background: var(--c-track);
+  border-radius: 3px;
+}
+
+.share b {
+  display: block;
+  height: 100%;
+  background: var(--c-series-1);
+}
+
+.trend {
+  flex: none;
+  width: 40px;
+  height: 16px;
+}
+
+.rest {
+  padding: 8px 12px;
+}
+
+.id {
+  font-family: var(--font-code);
+}
+
+.details {
+  display: grid;
+  gap: 10px;
+}
+
+.details > * {
+  min-width: 0;
+}
+
+.details h3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 5px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+
+.details h3 a {
+  color: var(--c-link);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.details p {
+  color: var(--c-muted);
+}
+
+.numbers {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+  gap: 6px 12px;
+}
+
+.numbers dt {
+  color: var(--c-muted);
+  font-size: 12px;
+}
+
+.numbers dd {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.numbers [data-hot] {
+  color: var(--c-warning-text);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.test {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  padding: 8px 10px 10px;
+  background: var(--c-tile-blue);
+  border-radius: 9px;
+}
+
+.test textarea {
+  width: 100%;
+  padding: 6px 8px;
+  background: var(--c-panel);
+  border: 1px solid var(--c-control);
+  border-radius: var(--c-radius-small);
+  color: var(--c-text);
+  font-family: var(--font-code);
+  font-size: 12px;
+  resize: vertical;
+}
+
+.plan {
+  border-top: 1px solid var(--c-line-soft);
+}
+
+.plan summary {
+  padding: 6px 0;
+  cursor: pointer;
+}
+
+.plan summary > span {
+  margin-left: 8px;
+}
+
+.plan p {
+  margin-bottom: 4px;
+  color: var(--c-warning-text);
+}
+
+.plan pre {
+  max-height: 300px;
+  margin-bottom: 6px;
+  padding: 8px 10px;
+  overflow: auto;
+  background: var(--c-hover);
+  border-radius: 9px;
+  font-family: var(--font-code);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+@media (max-width: 700px) {
+  .find {
+    justify-content: flex-start;
+  }
+
+  .find input {
+    flex-basis: 100%;
+    max-width: none;
+  }
+
+  .query > th {
+    width: auto;
+    max-width: 260px;
+  }
+}

@@ -2,10 +2,21 @@ const WIDTH = 100;
 const HEIGHT = 24;
 
 /** The recent course of one number. Decoration next to the number, so it has no axes and no label. */
-export default function Sparkline({ values, color, className }: { values: (number | null)[]; color: string; className?: string }) {
+export default function Sparkline({
+  values,
+  color,
+  className,
+  fromZero = false,
+}: {
+  values: (number | null)[];
+  color: string;
+  className?: string;
+  /** Keeps small changes small, instead of filling the height with them. */
+  fromZero?: boolean;
+}) {
   const known = values.filter((v): v is number => v !== null);
   if (known.length < 2) return null;
-  const min = Math.min(...known);
+  const min = fromZero ? Math.min(0, ...known) : Math.min(...known);
   const span = Math.max(...known) - min;
   const y = (v: number) => (span === 0 ? HEIGHT / 2 : HEIGHT - 2 - ((v - min) / span) * (HEIGHT - 4));
 

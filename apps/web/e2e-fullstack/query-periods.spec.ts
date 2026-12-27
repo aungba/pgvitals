@@ -1,4 +1,8 @@
+import type { Page } from "@playwright/test";
 import { expect, test } from "./helpers/stack";
+
+const rows = (page: Page) => page.getByRole("region", { name: "Queries", exact: true }).getByRole("rowheader");
+const slowed = (page: Page) => page.getByRole("region", { name: "Queries", exact: true }).getByRole("row", { name: /e2e_slowed/ });
 
 test.describe("Queries in a period", () => {
   let id: string;
@@ -19,22 +23,22 @@ test.describe("Queries in a period", () => {
   test("a slowdown shows both times, and the period stays after a reload", async ({ page }) => {
     await page.goto(`/databases/${id}/queries`);
     await page.getByRole("button", { name: "1h", exact: true }).click();
-    const row = page.locator("tr.alert-table-row", { hasText: "e2e_slowed" });
-    await expect(row).toContainText(/10\.0ms\s*→\s*400\.0ms/);
+    const row = slowed(page);
+    await expect(row).toContainText(/10\.0 ms\s*→\s*400 ms/);
     await expect(row).toContainText("Slower");
-    await page.getByRole("button", { name: "Biggest Change" }).click();
-    await expect(page.locator("tr.alert-table-row").first()).toContainText("e2e_slowed");
+    await page.getByLabel("Sort by").selectOption({ label: "Added time" });
+    await expect(rows(page).first()).toContainText("e2e_slowed");
 
     await page.reload();
     await expect(page.getByRole("button", { name: "1h", exact: true })).toHaveAttribute("aria-pressed", "true");
-    await expect(row).toContainText(/10\.0ms\s*→\s*400\.0ms/);
+    await expect(row).toContainText(/10\.0 ms\s*→\s*400 ms/);
 
     await page.getByLabel("Compare with").selectOption("week");
     await expect(page.getByText(/Nothing to compare with/)).toBeVisible();
     await expect(row).not.toContainText("Slower");
 
     await page.getByRole("button", { name: "Since reset" }).click();
-    await expect(page.getByText("Calls Since Reset")).toBeVisible();
+    await expect(page.getByText("since the last reset").first()).toBeVisible();
   });
 
   test("a chosen period shows only what ran in it", async ({ page }) => {
@@ -48,9 +52,9 @@ test.describe("Queries in a period", () => {
     await page.getByLabel("From").fill(await local(90));
     await page.getByLabel("To", { exact: true }).fill(await local(50));
     await page.getByRole("button", { name: "Apply" }).click();
-    const row = page.locator("tr.alert-table-row", { hasText: "e2e_slowed" });
-    await expect(row).toContainText("10.0ms");
-    await expect(page.locator("tr.alert-table-row")).toHaveCount(1);
+    const row = slowed(page);
+    await expect(row).toContainText("10.0 ms");
+    await expect(rows(page)).toHaveCount(1);
     await expect(page.getByText(/^Data for 5 minutes of 40 minutes/)).toBeVisible();
   });
 
@@ -61,8 +65,8 @@ test.describe("Queries in a period", () => {
     await page.goto(`/databases/${id}/alerts`);
     await page.getByRole("link", { name: "Queries at this time" }).click();
     await page.waitForURL(/\/queries\?from=/);
-    const row = page.locator("tr.alert-table-row", { hasText: "e2e_slowed" });
-    await expect(row).toContainText("400.0ms");
+    const row = slowed(page);
+    await expect(row).toContainText("400 ms");
     await expect(row).toContainText("Slower");
   });
 });

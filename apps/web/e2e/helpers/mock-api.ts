@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { alertsBetween, overviewAt, sessionsOf, snapshotsBetween, summary, trendsBetween } from "./sample-data";
+import { alertsBetween, overviewAt, queriesBetween, sessionsOf, snapshotsBetween, summary, trendsBetween } from "./sample-data";
 
 export const MOCK_DB_ID = "00000000-0000-0000-0000-000000000001";
 export const OTHER_DB_ID = "00000000-0000-0000-0000-000000000002";
@@ -180,51 +180,7 @@ export async function setupApiMocks(page: Page) {
     }
 
     // 8. GET /api/databases/:id/queries
-    if (path === `/api/databases/${MOCK_DB_ID}/queries`) {
-      return route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-          queries: [
-            {
-              id: "q-1",
-              queryid: 123456789,
-              queryText: "SELECT * FROM orders WHERE customer_id = $1 ORDER BY created_at DESC LIMIT 20",
-              calls: 15400,
-              totalTimeMs: 462000,
-              meanTimeMs: 30.0,
-              maxTimeMs: 250.0,
-              minTimeMs: 1.2,
-              rowsReturned: 308000,
-              rowsPerCall: 20,
-              sharedBlksHit: 95000,
-              sharedBlksRead: 4500,
-              tempBlksWritten: 0,
-              pctOfTotalTime: 38.5,
-            },
-            {
-              id: "q-2",
-              queryid: 987654321,
-              queryText: "SELECT id, email, status FROM users WHERE status = 'active' AND last_login < $1",
-              calls: 4200,
-              totalTimeMs: 126000,
-              meanTimeMs: 12.0,
-              maxTimeMs: 95.0,
-              minTimeMs: 0.8,
-              rowsReturned: 42000,
-              rowsPerCall: 10,
-              sharedBlksHit: 40000,
-              sharedBlksRead: 1200,
-              tempBlksWritten: 0,
-              pctOfTotalTime: 18.2,
-            },
-          ],
-          latestCapturedAt: new Date().toISOString(),
-          totalQueries: 2,
-          monitoredDbId: MOCK_DB_ID,
-        }),
-      });
-    }
+    if (path === `/api/databases/${MOCK_DB_ID}/queries`) return json(queriesBetween(MOCK_DB_ID, url.searchParams));
 
     // 9. GET /api/databases/:id/guc-advice
     if (path === `/api/databases/${MOCK_DB_ID}/guc-advice`) {

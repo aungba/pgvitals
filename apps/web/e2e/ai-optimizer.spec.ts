@@ -9,12 +9,12 @@ test.describe("AI Query Explainer & Rewriter", () => {
 
   test("opens AI Query Optimizer modal from query detail pane", async ({ page }) => {
     // Select the first query row
-    const firstRow = page.locator("tr.alert-table-row").first();
+    const firstRow = page.getByRole("region", { name: "Queries", exact: true }).getByRole("rowheader").first();
     await expect(firstRow).toBeVisible();
     await firstRow.click();
 
-    // Click the 🤖 AI Optimize button
-    const aiBtn = page.getByRole("button", { name: /AI Optimize/i }).first();
+    // Ask for a rewrite
+    const aiBtn = page.getByRole("button", { name: "Rewrite with AI" });
     await expect(aiBtn).toBeVisible();
     await aiBtn.click();
 
