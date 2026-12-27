@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
-import { db, schemaEvents, schemaSnapshots } from "@pgvitals/db";
+import { db, schemaEvents } from "@pgvitals/db";
 import { and, count, desc, eq, gte, lte } from "drizzle-orm";
+import { lastCheck } from "../lib/check-status.js";
 import { verifyDbOwnership } from "../lib/db-ownership.js";
 import type { PeriodQuerystring } from "../lib/period.js";
 import { authMiddleware } from "../middleware/auth.js";
@@ -33,15 +34,14 @@ export default async function schemaEventRoutes(app: FastifyInstance): Promise<v
 
         const e = schemaEvents;
         const matching = and(eq(e.monitoredDbId, id), from && gte(e.detectedAt, from), to && lte(e.detectedAt, to));
-        const [events, [{ total }], [newest]] = await Promise.all([
+        const [events, [{ total }], checked] = await Promise.all([
           db
             .select({ id: e.id, eventType: e.eventType, objectName: e.objectName, detectedAt: e.detectedAt, details: e.details })
             .from(e).where(matching).orderBy(desc(e.detectedAt), e.objectName).limit(limit),
           db.select({ total: count() }).from(e).where(matching),
-          db.select({ at: schemaSnapshots.capturedAt }).from(schemaSnapshots)
-            .where(eq(schemaSnapshots.monitoredDbId, id)).orderBy(desc(schemaSnapshots.capturedAt)).limit(1),
+          lastCheck(id, "schema"),
         ]);
-        return reply.send({ events, total, checkedAt: newest?.at ?? null });
+        return reply.send({ events, total, checkedAt: checked.at });
       } catch (err) {
         request.log.error({ err }, "Failed to list schema events");
         return reply.status(500).send({ error: "Failed to list schema events" });

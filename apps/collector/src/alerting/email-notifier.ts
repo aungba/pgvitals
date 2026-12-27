@@ -1,5 +1,5 @@
 import type { FastifyBaseLogger } from "fastify";
-import { formatAlertType } from "./default-rules.js";
+import { describeAlert, escapeHtml } from "./message.js";
 import nodemailer from "nodemailer";
 import type { AlertPayload } from "./notifier.js";
 
@@ -22,7 +22,7 @@ function formatDetails(details: Record<string, unknown>): string {
     .filter(([, v]) => v !== undefined && v !== null)
     .map(
       ([k, v]) =>
-        `<tr><td style="padding:6px 12px;color:#6B7280;font-size:13px;border-bottom:1px solid #F3F4F6">${k}</td><td style="padding:6px 12px;font-size:13px;font-weight:500;border-bottom:1px solid #F3F4F6">${String(v)}</td></tr>`
+        `<tr><td style="padding:6px 12px;color:#6B7280;font-size:13px;border-bottom:1px solid #F3F4F6">${escapeHtml(k)}</td><td style="padding:6px 12px;font-size:13px;font-weight:500;border-bottom:1px solid #F3F4F6">${escapeHtml(v)}</td></tr>`
     )
     .join("");
 }
@@ -46,7 +46,7 @@ function buildEmailHtml(
   <!-- Header -->
   <div style="background:${headerColor};padding:20px 24px;color:#FFFFFF">
     <div style="font-size:18px;font-weight:700">${headerTitle}</div>
-    <div style="font-size:13px;opacity:0.9;margin-top:4px">${alert.databaseName} · ${alert.environment}</div>
+    <div style="font-size:13px;opacity:0.9;margin-top:4px">${escapeHtml(alert.databaseName)} · ${alert.environment}</div>
   </div>
   <!-- Body -->
   <div style="padding:24px">
@@ -72,21 +72,25 @@ export async function sendEmailAlert(
   const severityEmoji = alert.severity === "critical" ? "🔴" : "🟡";
   const severityLabel = alert.severity.toUpperCase();
   const headerColor = alert.severity === "critical" ? "#EF4444" : "#F59E0B";
-  const alertTypeName = formatAlertType(alert.alertType);
+  const { title, reason, seen, cause, link } = describeAlert(alert);
 
-  const subject = `[PG Vitals] ${severityEmoji} ${severityLabel}: ${alertTypeName} — ${alert.databaseName}`;
+  const subject = `[PG Vitals] ${severityEmoji} ${severityLabel}: ${title} — ${alert.databaseName}${reason ? ` (${reason.toLowerCase()})` : ""}`;
 
   const detailsRows = formatDetails(alert.details);
   const dashboardButton = alert.dashboardUrl
-    ? `<div style="margin-top:20px"><a href="${alert.dashboardUrl}" style="display:inline-block;padding:10px 20px;background:#6366F1;color:#FFFFFF;text-decoration:none;border-radius:6px;font-weight:600;font-size:14px">View Dashboard →</a></div>`
+    ? `<div style="margin-top:20px"><a href="${alert.dashboardUrl}" style="display:inline-block;padding:10px 20px;background:#6366F1;color:#FFFFFF;text-decoration:none;border-radius:6px;font-weight:600;font-size:14px">${link} →</a></div>`
     : "";
 
   const bodyContent = `
-    <!-- Root Cause -->
+    ${reason ? `<div style="font-size:14px;font-weight:600;color:#1F2937;margin-bottom:12px">${reason}</div>` : ""}
     <div style="background:#FEF3C7;border-left:3px solid ${headerColor};padding:12px 16px;border-radius:6px;margin-bottom:20px">
-      <div style="font-size:12px;font-weight:600;color:#92400E;text-transform:uppercase;margin-bottom:4px">Root Cause</div>
-      <div style="font-size:14px;color:#1F2937;line-height:1.5">${alert.rootCauseHint}</div>
+      <div style="font-size:12px;font-weight:600;color:#92400E;text-transform:uppercase;margin-bottom:4px">What we saw</div>
+      <div style="font-size:14px;color:#1F2937;line-height:1.5">${escapeHtml(seen).replace(/\n/g, "<br>")}</div>
     </div>
+    ${cause ? `<div style="background:#EEF2FF;border-left:3px solid #6366F1;padding:12px 16px;border-radius:6px;margin-bottom:20px">
+      <div style="font-size:12px;font-weight:600;color:#3730A3;text-transform:uppercase;margin-bottom:4px">${cause.label}</div>
+      <div style="font-size:14px;color:#1F2937;line-height:1.5">${escapeHtml(cause.text)}</div>
+    </div>` : ""}
     ${detailsRows ? `
     <!-- Details -->
     <table style="width:100%;border-collapse:collapse;border:1px solid #F3F4F6;border-radius:6px;overflow:hidden">
@@ -95,7 +99,7 @@ export async function sendEmailAlert(
     </table>` : ""}
     ${dashboardButton}`;
 
-  const html = buildEmailHtml(alert, headerColor, `${severityEmoji} ${severityLabel}: ${alertTypeName}`, bodyContent);
+  const html = buildEmailHtml(alert, headerColor, `${severityEmoji} ${severityLabel}: ${escapeHtml(title)}`, bodyContent);
 
   try {
     const transport = nodemailer.createTransport({
@@ -143,7 +147,7 @@ export async function sendTestEmailNotification(
       If you see this, your email integration is working correctly! 🎉
     </div>
     <div style="margin-top:16px;padding:12px 16px;background:#F0FDF4;border-radius:6px;border-left:3px solid #22C55E">
-      <div style="font-size:13px;color:#15803D"><strong>Database:</strong> ${databaseName}</div>
+      <div style="font-size:13px;color:#15803D"><strong>Database:</strong> ${escapeHtml(databaseName)}</div>
       <div style="font-size:13px;color:#15803D;margin-top:2px"><strong>SMTP Host:</strong> ${config.smtpHost}:${config.smtpPort}</div>
       <div style="font-size:13px;color:#15803D;margin-top:2px"><strong>Recipients:</strong> ${config.toAddresses.join(", ")}</div>
     </div>`;

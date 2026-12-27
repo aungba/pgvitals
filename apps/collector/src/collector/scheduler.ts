@@ -5,6 +5,7 @@ import { eq } from "drizzle-orm";
 import { config } from "../config.js";
 import { collectSnapshot } from "./connection-collector.js";
 import { evaluateRules } from "./rules-engine.js";
+import { refreshCauses } from "../incidents/analyze.js";
 import { evaluateAlerts, evaluateHintsForDb } from "../alerting/engine.js";
 import { purgeOldData } from "./retention.js";
 import { collectQueryStats } from "./query-stats-collector.js";
@@ -256,6 +257,9 @@ export async function startScheduler(log: FastifyBaseLogger): Promise<void> {
 
         await collectLogInsights(data.monitoredDbId, jobLog);
 
+        // Before the plans: a dropped index explains why a plan got worse
+        await collectSchemaDiff(data.monitoredDbId, jobLog);
+
         // Collect plan snapshots and detect regressions
         const plans = await collectPlanSnapshots(data.monitoredDbId, jobLog);
         if (plans) {
@@ -270,6 +274,9 @@ export async function startScheduler(log: FastifyBaseLogger): Promise<void> {
         if (poolerHints) {
           await evaluateHintsForDb(data.monitoredDbId, poolerHints, jobLog, { source: "pooler" });
         }
+
+        // The numbers of these checks can show the cause of an incident that is open
+        await refreshCauses(data.monitoredDbId, jobLog);
       } catch (err) {
         jobLog.error({ err }, "Query stats collection job failed");
         throw err;
@@ -299,32 +306,12 @@ export async function startScheduler(log: FastifyBaseLogger): Promise<void> {
     log.error({ err }, "Initial retention purge failed")
   );
 
-  // Run schema diff on startup and daily
-  const runSchemaDiffForAll = async () => {
-    const allDbs = await db
-      .select({ id: monitoredDatabases.id })
-      .from(monitoredDatabases)
-      .where(eq(monitoredDatabases.isActive, "true"));
-    for (const dbRow of allDbs) {
-      await collectSchemaDiff(dbRow.id, log).catch((err) =>
-        log.error({ err, monitoredDbId: dbRow.id }, "Schema diff failed")
-      );
-    }
-  };
-  runSchemaDiffForAll().catch((err) =>
-    log.error({ err }, "Initial schema diff failed")
-  );
-
   retentionTimer = setInterval(() => {
     purgeOldData(log).catch((err) =>
       log.error({ err }, "Scheduled retention purge failed")
     );
-    runSchemaDiffForAll().catch((err) =>
-      log.error({ err }, "Scheduled schema diff failed")
-    );
   }, RETENTION_INTERVAL_MS);
   log.info("Data retention job scheduled (every 24h, tier-based retention)");
-  log.info("Schema diff collection scheduled (every 24h)");
 }
 
 /**

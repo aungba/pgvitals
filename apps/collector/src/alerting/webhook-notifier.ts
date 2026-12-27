@@ -1,5 +1,5 @@
 import type { FastifyBaseLogger } from "fastify";
-import { formatAlertType } from "./default-rules.js";
+import { describeAlert } from "./message.js";
 import type { AlertPayload } from "./notifier.js";
 import * as crypto from "crypto";
 
@@ -66,6 +66,12 @@ export async function sendWebhookAlert(
     details: alert.details,
     root_cause_hint: alert.rootCauseHint,
     dashboard_link: alert.dashboardUrl ?? null,
+    incident: alert.incident
+      ? {
+          id: alert.incident.id, title: alert.incident.title, started_at: alert.incident.startedAt, reason: alert.incident.reason,
+          likely_cause: alert.incident.cause && { title: alert.incident.cause.title, explanation: alert.incident.cause.why, evidence: alert.incident.cause.strength },
+        }
+      : null,
   });
 
   const headers: Record<string, string> = {
@@ -140,6 +146,7 @@ export async function sendPagerDutyAlert(
   dedupKey: string,
   log: FastifyBaseLogger
 ): Promise<SendResult> {
+  const { title, cause } = describeAlert(alert);
   const severityMap: Record<string, string> = {
     critical: "critical",
     warning: "warning",
@@ -150,7 +157,7 @@ export async function sendPagerDutyAlert(
     event_action: "trigger",
     dedup_key: dedupKey,
     payload: {
-      summary: `[${alert.severity.toUpperCase()}] ${formatAlertType(alert.alertType)} on ${alert.databaseName}`,
+      summary: `[${alert.severity.toUpperCase()}] ${title} on ${alert.databaseName}`.slice(0, 1024),
       severity: severityMap[alert.severity] ?? "warning",
       source: "pgvitals",
       component: alert.databaseName,
@@ -159,6 +166,7 @@ export async function sendPagerDutyAlert(
         ...alert.details,
         alert_count: alert.alertCount ?? 1,
         root_cause_hint: alert.rootCauseHint,
+        ...(cause && { likely_cause: cause.text }),
         dashboard_url: alert.dashboardUrl,
         fired_at: alert.firedAt,
       },
@@ -234,7 +242,8 @@ export async function sendTeamsAlert(
 ): Promise<SendResult> {
   const color = alert.severity === "critical" ? "attention" : "warning";
   const severityEmoji = alert.severity === "critical" ? "🔴" : "🟡";
-  const timestamp = new Date(alert.firedAt).toLocaleString();
+  const { title, reason, seen, cause, since, link } = describeAlert(alert);
+  const timestamp = `${new Date(since).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 
   const card = {
     type: "message",
@@ -248,7 +257,7 @@ export async function sendTeamsAlert(
           body: [
             {
               type: "TextBlock",
-              text: `${severityEmoji} **${alert.severity.toUpperCase()}: ${formatAlertType(alert.alertType)}**`,
+              text: `${severityEmoji} **${alert.severity.toUpperCase()}: ${title}**${reason ? ` · ${reason}` : ""}`,
               size: "Large",
               weight: "Bolder",
               color,
@@ -257,20 +266,21 @@ export async function sendTeamsAlert(
               type: "FactSet",
               facts: [
                 { title: "Database", value: `${alert.databaseName} (${alert.environment})` },
-                { title: "Detected At", value: timestamp },
+                { title: "Since", value: timestamp },
               ],
             },
             {
               type: "TextBlock",
-              text: `📋 **Root Cause:** ${alert.rootCauseHint}`,
+              text: `**What we saw:** ${seen}`,
               wrap: true,
             },
+            ...(cause ? [{ type: "TextBlock", text: `📋 **${cause.label}:** ${cause.text}`, wrap: true }] : []),
           ],
           actions: alert.dashboardUrl
             ? [
                 {
                   type: "Action.OpenUrl",
-                  title: "View Dashboard",
+                  title: link,
                   url: alert.dashboardUrl,
                 },
               ]

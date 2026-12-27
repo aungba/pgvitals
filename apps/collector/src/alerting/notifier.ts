@@ -1,5 +1,5 @@
 import type { FastifyBaseLogger } from "fastify";
-import { formatAlertType } from "./default-rules.js";
+import { describeAlert, escapeSlack } from "./message.js";
 
 /* ===================================================================
    Slack Notification Service — sends alert messages via webhook
@@ -14,8 +14,16 @@ export interface AlertPayload {
   details: Record<string, unknown>;
   dashboardUrl?: string;
   firedAt: string;
-  /** How many open alerts of this type the message stands for. */
+  /** How many open alerts the message stands for. */
   alertCount?: number;
+  /** The incident it belongs to, and why the message is sent. */
+  incident?: {
+    id: string;
+    title: string;
+    startedAt: string;
+    reason: "new" | "worse" | "reminder";
+    cause: { title: string; why: string; strength: "strong" | "partial" } | null;
+  };
 }
 
 /**
@@ -31,30 +39,32 @@ export async function sendSlackAlert(
   const severityLabel = alert.severity.toUpperCase();
   const color = alert.severity === "critical" ? "#EF4444" : "#F59E0B";
 
-  const alertTypeName = formatAlertType(alert.alertType);
-  const timestamp = new Date(alert.firedAt).toLocaleString();
+  const { title, reason, seen, cause, since, link } = describeAlert(alert);
+  const timestamp = Math.floor(Date.parse(since) / 1000);
 
   const blocks = [
     {
       type: "section",
       text: {
         type: "mrkdwn",
-        text: `${severityEmoji} *${severityLabel}: ${alertTypeName}*\n*Database:* ${alert.databaseName} (${alert.environment})`,
+        text: `${severityEmoji} *${severityLabel}: ${escapeSlack(title)}*${reason ? ` · ${reason}` : ""}\n*Database:* ${escapeSlack(alert.databaseName)} (${alert.environment})`,
       },
     },
     {
       type: "section",
       text: {
         type: "mrkdwn",
-        text: `📋 *Root Cause:*\n${alert.rootCauseHint}`,
+        text: `*What we saw:*\n${escapeSlack(seen)}`,
       },
     },
+    ...(cause ? [{ type: "section", text: { type: "mrkdwn", text: `📋 *${cause.label}:*\n${escapeSlack(cause.text)}` } }] : []),
     {
       type: "context",
       elements: [
         {
           type: "mrkdwn",
-          text: `⏱️ Detected at ${timestamp}`,
+          // Slack shows it in the time zone of each reader
+          text: `⏱️ Since <!date^${timestamp}^{date_short_pretty} {time}|${new Date(since).toUTCString()}>`,
         },
       ],
     },
@@ -69,7 +79,7 @@ export async function sendSlackAlert(
           type: "button",
           text: {
             type: "plain_text",
-            text: "View Dashboard",
+            text: link,
           },
           url: alert.dashboardUrl,
           style: "primary",

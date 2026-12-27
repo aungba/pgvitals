@@ -127,7 +127,7 @@ it("no database route answers for another organization's database", async () => 
   const answered: string[] = [];
   for (const route of databaseRoutes) {
     const [method, path] = route.split(" ");
-    const url = path.replace(":id", theirs.id).replace(/:(queryid|pid)/, "1").replace(/:\w+/, theirs.id);
+    const url = path.replace(":id", theirs.id).replace(/:(queryid|pid)/, "1").replace(/:\w+/g, theirs.id);
     const res = await app.inject({
       method: method as "GET",
       url,

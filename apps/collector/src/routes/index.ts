@@ -3,6 +3,7 @@ import databaseRoutes from "./databases.js";
 import summaryRoutes from "./summary.js";
 import monitoringRoutes from "./monitoring.js";
 import alertRoutes from "./alerts.js";
+import incidentRoutes from "./incidents.js";
 import queryRoutes from "./queries.js";
 import indexRoutes from "./indexes.js";
 import healthRoutes from "./health.js";
@@ -23,6 +24,7 @@ export default async function routes(app: FastifyInstance): Promise<void> {
   await app.register(summaryRoutes);
   await app.register(monitoringRoutes);
   await app.register(alertRoutes);
+  await app.register(incidentRoutes);
   await app.register(queryRoutes);
   await app.register(indexRoutes);
   await app.register(healthRoutes);

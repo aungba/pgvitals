@@ -3,6 +3,8 @@ import { db, schemaEvents, schemaSnapshots, monitoredDatabases } from "@pgvitals
 import { eq, desc } from "drizzle-orm";
 import { decrypt } from "../lib/encryption.js";
 import { safeQuery } from "../lib/safe-query.js";
+import { lastCheck, recordCheck } from "../lib/check-status.js";
+import { describeError } from "../lib/describe-error.js";
 import { config } from "../config.js";
 
 /* ===================================================================
@@ -57,9 +59,19 @@ interface IndexSnapshot {
 
 const describeColumn = ({ type, nullable }: TableSnapshot["columns"][number]) => (nullable ? type : `${type} NOT NULL`);
 
+/** PostgreSQL returns jsonb keys in its own order, so compare the values. */
+const sameSchema = (a: unknown, b: unknown) => {
+  const stable = (value: unknown): unknown =>
+    Array.isArray(value) ? value.map(stable)
+      : value && typeof value === "object" ? Object.entries(value).sort(([x], [y]) => (x < y ? -1 : 1)).map(([k, v]) => [k, stable(v)])
+        : value;
+  return JSON.stringify(stable(a)) === JSON.stringify(stable(b));
+};
+
 /**
- * Collects a schema snapshot and diffs it against the previous one.
- * Generates schema_events for any detected changes.
+ * Compares the schema with how it was at the last check, and stores what changed.
+ * A copy is only saved when something changed. `details.since` of an event is the last
+ * check that still saw the old state, so the change happened between that and `detectedAt`.
  */
 export async function collectSchemaDiff(
   monitoredDbId: string,
@@ -122,8 +134,13 @@ export async function collectSchemaDiff(
       .limit(1);
 
     const now = new Date();
+    const since = (await lastCheck(monitoredDbId, "schema")).at ?? prevSnapshot?.capturedAt.toISOString() ?? null;
 
-    // Store current snapshot
+    if (prevSnapshot && sameSchema([prevSnapshot.tablesJson, prevSnapshot.indexesJson], [currentTables, currentIndexes])) {
+      await recordCheck(monitoredDbId, "schema", { at: now });
+      return;
+    }
+
     await db.insert(schemaSnapshots).values({
       monitoredDbId,
       capturedAt: now,
@@ -133,6 +150,7 @@ export async function collectSchemaDiff(
 
     // If no previous snapshot, nothing to diff
     if (!prevSnapshot) {
+      await recordCheck(monitoredDbId, "schema", { at: now });
       log.info({ monitoredDbId }, "First schema snapshot captured (no diff)");
       return;
     }
@@ -261,12 +279,14 @@ export async function collectSchemaDiff(
     }
 
     if (events.length > 0) {
-      await db.insert(schemaEvents).values(events);
+      await db.insert(schemaEvents).values(events.map((e) => ({ ...e, details: { ...e.details, since } })));
       log.info({ monitoredDbId, eventCount: events.length }, "Schema changes detected");
     } else {
       log.debug({ monitoredDbId }, "No schema changes detected");
     }
+    await recordCheck(monitoredDbId, "schema", { at: now });
   } catch (err) {
     log.warn({ err, monitoredDbId }, "Failed to collect schema diff");
+    await recordCheck(monitoredDbId, "schema", { error: describeError(err) });
   }
 }

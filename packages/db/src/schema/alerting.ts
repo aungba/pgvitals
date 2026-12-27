@@ -56,6 +56,8 @@ export const alerts = pgTable("alerts", {
     .notNull(),
   resolvedAt: timestamp("resolved_at", { withTimezone: true }),
   lastNotifiedAt: timestamp("last_notified_at", { withTimezone: true }),
+  /** The incident it belongs to. Set by the alerting engine; the reference is in the migration, because incidents.ts needs this file. */
+  incidentId: uuid("incident_id"),
   feedback: varchar("feedback", { length: 10 }),
   feedbackAt: timestamp("feedback_at", { withTimezone: true }),
 });

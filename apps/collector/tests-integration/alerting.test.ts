@@ -1,10 +1,10 @@
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { DrizzleQueryError } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { alertRules, alerts, db } from "@pgvitals/db";
+import { alertRules, alerts, db, incidents } from "@pgvitals/db";
 import { TARGET_DB_URL } from "../../web/e2e-fullstack/env.mjs";
 import { evaluateAlerts, evaluateHintsForDb } from "../src/alerting/engine.js";
-import type { AlertSource } from "../src/alerting/fingerprint.js";
+import { generateFingerprint, type AlertSource } from "../src/alerting/fingerprint.js";
 import type { GeneratedHint } from "../src/collector/rules-engine.js";
 import { describeError } from "../src/lib/describe-error.js";
 import { addMonitoredDb, createOrg, log, orgIds, removeCreatedOrgs } from "./helpers.js";
@@ -26,6 +26,10 @@ const check = (source: AlertSource, hints: GeneratedHint[] = [], keepOpen?: Set<
   evaluateHintsForDb(dbId, hints, log, { source, keepOpen });
 const open = () =>
   db.select().from(alerts).where(and(eq(alerts.monitoredDbId, dbId), isNull(alerts.resolvedAt)));
+const incidentsOf = () => db.select().from(incidents).where(eq(incidents.monitoredDbId, dbId)).orderBy(incidents.startedAt);
+const minutesPass = (minutes: number) => vi.setSystemTime(Date.now() + minutes * 60_000);
+const triggers = () => events.filter((e) => e.event_action === "trigger");
+const actions = () => events.map((e) => e.event_action);
 const all = () => db.select().from(alerts).where(eq(alerts.monitoredDbId, dbId));
 
 beforeAll(async () => {
@@ -40,6 +44,8 @@ beforeEach(async () => {
       (alertType) => ({ monitoredDbId: dbId, alertType, thresholdValue: 1, channels })
     )
   );
+  // Only the clock: the database client needs real timers
+  vi.useFakeTimers({ toFake: ["Date"] });
   events = [];
   respond = () => new Response("{}", { status: 202 });
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
@@ -49,7 +55,10 @@ beforeEach(async () => {
   });
 });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 afterAll(() => removeCreatedOrgs(before));
 
 describe("resolving alerts", () => {
@@ -96,7 +105,12 @@ describe("resolving alerts", () => {
     await db.update(alertRules).set({ enabled: false }).where(eq(alertRules.monitoredDbId, dbId));
     await connectionCycle([exhaustion]);
     expect(await open()).toHaveLength(0);
-    expect(events.map((e) => e.event_action)).toEqual(["trigger", "resolve"]);
+    expect(actions()).toEqual(["trigger", "resolve"]);
+    // The problem goes on, so its incident does too. But nobody is told any more
+    minutesPass(60);
+    await connectionCycle([exhaustion]);
+    expect((await incidentsOf()).map((i) => i.endedAt)).toEqual([null]);
+    expect(events).toHaveLength(2);
   });
 
   it("ignores info hints, which have no alert level", async () => {
@@ -109,19 +123,16 @@ describe("messages", () => {
   const stuck = (pids: number[], severity: GeneratedHint["severity"] = "warning") =>
     pids.map((pid) => ({ ...hint("idle_in_transaction_long", { pid }, severity), description: `PID ${pid} is stuck` }));
   const range = (from: number, count: number) => Array.from({ length: count }, (_, i) => from + i);
-  const triggers = () => events.filter((e) => e.event_action === "trigger");
-  const minutesPass = (minutes: number) =>
-    db.update(alerts)
-      .set({ lastNotifiedAt: sql`${alerts.lastNotifiedAt} - make_interval(mins => ${minutes})` })
-      .where(eq(alerts.monitoredDbId, dbId));
 
-  it("are sent once for many alerts of the same type", async () => {
-    await connectionCycle(stuck(range(1, 47)));
-    expect(await open()).toHaveLength(47);
+  it("are sent once for all alerts of an incident, of any type", async () => {
+    await connectionCycle([...stuck(range(1, 47)), exhaustion]);
+    expect(await open()).toHaveLength(48);
     expect(events).toHaveLength(1);
-    const { custom_details } = events[0].payload;
-    expect(custom_details.alert_count).toBe(47);
-    expect(custom_details.root_cause_hint).toMatch(/^PID \d+ is stuck.*46 more/s);
+    const [incident] = await incidentsOf();
+    expect(new Set((await open()).map((a) => a.incidentId))).toEqual(new Set([incident.id]));
+    expect(events[0]).toMatchObject({ dedup_key: `incident:${incident.id}`, payload: { severity: "critical", custom_details: { alert_count: 48 } } });
+    expect(events[0].payload.custom_details.root_cause_hint).toBe("connection_exhaustion happened\n\nAnd 47 more alerts in this incident.");
+    expect(JSON.stringify(events[0])).toContain(`/databases/${dbId}/incidents?incident=${incident.id}`);
   });
 
   it("stay quiet while sessions come and go, until the cooldown is over", async () => {
@@ -130,12 +141,19 @@ describe("messages", () => {
     expect(await all()).toHaveLength(7);
     expect(events).toHaveLength(1);
 
-    await minutesPass(14);
+    minutesPass(4);
+    await connectionCycle(stuck([6, 7]));
+    minutesPass(4);
+    await connectionCycle(stuck([6, 7]));
+    minutesPass(4);
     await connectionCycle(stuck([6, 7]));
     expect(events).toHaveLength(1);
-    await minutesPass(2);
+    minutesPass(4);
     await connectionCycle(stuck([7, 8]));
-    expect(events.map((e) => e.event_action)).toEqual(["trigger", "trigger"]);
+    expect(actions()).toEqual(["trigger", "trigger"]);
+    expect((await incidentsOf())[0].activity).toMatchObject([
+      { kind: "opened" }, { kind: "sent", text: "PagerDuty" }, { kind: "reminded", text: "PagerDuty" },
+    ]);
   });
 
   it("are sent at once when it gets worse, and describe the worst", async () => {
@@ -146,44 +164,72 @@ describe("messages", () => {
     expect((await open()).find((a) => a.fingerprint.endsWith(":2"))!.severity).toBe("critical");
 
     await connectionCycle([...stuck([1]), ...stuck([2, 3], "critical")]);
+    await connectionCycle(stuck([1]));
+    await connectionCycle(stuck([1], "critical"));
     expect(triggers()).toHaveLength(2);
   });
 
-  it("are sent again when a problem returns", async () => {
+  it("aren't repeated when a problem is back within 5 minutes, but are after it was over", async () => {
     await connectionCycle(stuck([1]));
     await connectionCycle();
+    minutesPass(3);
     await connectionCycle(stuck([1]));
-    expect(events.map((e) => e.event_action)).toEqual(["trigger", "resolve", "trigger"]);
+    expect(actions()).toEqual(["trigger"]);
+    minutesPass(6);
+    await connectionCycle();
+    expect(actions()).toEqual(["trigger", "resolve"]);
+    await connectionCycle(stuck([1]));
+    expect(actions()).toEqual(["trigger", "resolve", "trigger"]);
+    expect(events[2].dedup_key).not.toBe(events[0].dedup_key);
   });
 
-  it("of one type don't hold back another", async () => {
-    await connectionCycle(stuck([1]));
-    await connectionCycle([...stuck([1]), exhaustion]);
-    expect(triggers()).toHaveLength(2);
-  });
-
-  it("close the PagerDuty incident only after the last alert of that type", async () => {
-    await connectionCycle(stuck([1, 2]));
-    await connectionCycle(stuck([2]));
+  it("another problem of the same incident sends none, an unrelated one does", async () => {
+    await connectionCycle(stuck([1], "critical"));
+    await connectionCycle([...stuck([1], "critical"), exhaustion]);
     expect(events).toHaveLength(1);
-    await connectionCycle();
-    expect(events.map((e) => [e.event_action, e.dedup_key])).toEqual([
-      ["trigger", `idle_in_transaction:${dbId}`],
-      ["resolve", `idle_in_transaction:${dbId}`],
-    ]);
+    await check("slots", [slot]);
+    expect(triggers()).toHaveLength(2);
+    expect(await incidentsOf()).toHaveLength(2);
+  });
+
+  it("acknowledging stops reminders, but not that it got worse", async () => {
+    await connectionCycle(stuck([1]));
+    await db.update(incidents).set({ acknowledgedAt: new Date() }).where(eq(incidents.monitoredDbId, dbId));
+    minutesPass(60);
+    await connectionCycle(stuck([1]));
+    expect(events).toHaveLength(1);
+    await connectionCycle(stuck([1], "critical"));
+    expect(events).toHaveLength(2);
+  });
+
+  it("are never sent for problems whose alert is off", async () => {
+    await db.update(alertRules).set({ enabled: false }).where(eq(alertRules.monitoredDbId, dbId));
+    await connectionCycle(stuck([1]));
+    await connectionCycle(stuck([1]));
+    expect(await incidentsOf()).toMatchObject([{ severity: "warning", lastNotifiedAt: null }]);
+    expect(events).toHaveLength(0);
+  });
+
+  it("two checks at the same time send one", async () => {
+    await Promise.all([connectionCycle([exhaustion]), check("pooler", [hint("pool_exhaustion", { pool_name: "p" })])]);
+    expect(await incidentsOf()).toHaveLength(1);
+    expect(events).toHaveLength(1);
   });
 });
 
 describe("PagerDuty", () => {
-  it("uses one incident per alert type, and closes it when the problem is gone", async () => {
+  it("has one incident, closed when ours ends", async () => {
     await connectionCycle([exhaustion]);
-    // Cooldown over: a reminder for the same incident
-    await db.update(alerts).set({ lastNotifiedAt: new Date(0) }).where(eq(alerts.monitoredDbId, dbId));
+    minutesPass(16);
     await connectionCycle([exhaustion]);
+    await connectionCycle();
+    expect(events).toHaveLength(2);
+    minutesPass(6);
     await connectionCycle();
     await connectionCycle();
 
-    const key = `connection_exhaustion:${dbId}`;
+    const [incident] = await incidentsOf();
+    const key = `incident:${incident.id}`;
     expect(events.map((e) => [e.event_action, e.dedup_key, e.routing_key])).toEqual([
       ["trigger", key, "key-1"],
       ["trigger", key, "key-1"],
@@ -191,13 +237,26 @@ describe("PagerDuty", () => {
     ]);
   });
 
-  it("retries once when PagerDuty is unavailable", async () => {
+  it("closes those from before the update, without announcing them again", async () => {
+    const at = new Date(Date.now() - 60_000);
+    await db.insert(alerts).values({
+      monitoredDbId: dbId, alertType: "connection_exhaustion", severity: "critical", details: {}, rootCauseHint: "x",
+      fingerprint: generateFingerprint(dbId, exhaustion), firedAt: at, lastNotifiedAt: at,
+    });
     await connectionCycle([exhaustion]);
+    await connectionCycle([exhaustion]);
+    expect(events).toHaveLength(0);
+    await connectionCycle();
+    expect(events.map((e) => [e.event_action, e.dedup_key])).toEqual([["resolve", `connection_exhaustion:${dbId}`]]);
+  });
+
+  it("retries once when it is unavailable", async () => {
+    await check("slots", [slot]);
     events = [];
     const replies = [503, 202];
     respond = () => new Response("", { status: replies.shift() });
-    await connectionCycle();
-    expect(events.map((e) => e.event_action)).toEqual(["resolve", "resolve"]);
+    await check("slots");
+    expect(actions()).toEqual(["resolve", "resolve"]);
   });
 });
 

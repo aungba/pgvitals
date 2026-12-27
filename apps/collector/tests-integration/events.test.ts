@@ -120,7 +120,7 @@ it("schema changes include new types and index definitions, with what they were 
     await target`DROP SCHEMA diff_test CASCADE`;
   }
   const { events, total, checkedAt } = (await get("schema-events", { from: ago(1).toISOString() })).json();
-  expect(Object.fromEntries(events.map((e: any) => [`${e.eventType} ${e.objectName}`, e.details]))).toEqual({
+  expect(Object.fromEntries(events.map((e: any) => [`${e.eventType} ${e.objectName}`, (({ since, ...d }) => d)(e.details)]))).toEqual({
     "alter_column diff_test.t.id": { columnName: "id", from: "integer", to: "bigint" },
     "alter_column diff_test.t.name": { columnName: "name", from: "text", to: "text NOT NULL" },
     "drop_column diff_test.t.gone": { columnName: "gone", dataType: "integer" },
@@ -131,6 +131,8 @@ it("schema changes include new types and index definitions, with what they were 
       to: "CREATE INDEX t_name ON diff_test.t USING btree (lower(name))",
     },
   });
+  // Between the last check that saw the old state and the one that found it
+  expect(events.every((e: any) => Date.parse(e.details.since) < Date.parse(e.detectedAt))).toBe(true);
   expect(total).toBe(5);
   expect(checkedAt).not.toBeNull();
   expect((await get("schema-events", { to: ago(1).toISOString() })).json()).toMatchObject({ events: [], total: 0 });

@@ -1,10 +1,10 @@
 import type { FastifyBaseLogger } from "fastify";
 import {
-  alerts, autovacuumStarvationEvents, db, dbErrorStats, dbHealthSnapshots, explainCaptures, indexRecommendations, logInsights,
+  alerts, autovacuumStarvationEvents, db, dbErrorStats, dbHealthSnapshots, explainCaptures, incidents, indexRecommendations, logInsights,
   monitoredDatabases, organizations, poolerSnapshots, queryPlanSnapshots, queryStats, querySuggestions, replicationSlotSnapshots,
   replicationSnapshots, rootCauseHints, schemaEvents, schemaSnapshots, sessionsSnapshot, snapshots, tableBloatStats, tableSizeHistory,
 } from "@pgvitals/db";
-import { and, eq, inArray, isNotNull, lt, type SQL } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, lt, sql, type SQL } from "drizzle-orm";
 import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
 import { computeEffectivePlan } from "../middleware/auth.js";
 import { getLimits } from "../middleware/plan-limits.js";
@@ -30,6 +30,8 @@ const PURGED: Record<string, Purged> = {
   hints: { table: rootCauseHints, time: rootCauseHints.detectedAt, dbId: rootCauseHints.monitoredDbId },
   // An open alert stays until it is resolved
   alerts: { table: alerts, time: alerts.firedAt, dbId: alerts.monitoredDbId, only: isNotNull(alerts.resolvedAt) },
+  // Its notes go with it
+  incidents: { table: incidents, time: incidents.startedAt, dbId: incidents.monitoredDbId, only: isNotNull(incidents.endedAt) },
   queryStats: { table: queryStats, time: queryStats.capturedAt, dbId: queryStats.monitoredDbId },
   explains: { table: explainCaptures, time: explainCaptures.capturedAt, dbId: explainCaptures.monitoredDbId },
   indexRecommendations: {
@@ -50,7 +52,11 @@ const PURGED: Record<string, Purged> = {
   plans: { table: queryPlanSnapshots, time: queryPlanSnapshots.capturedAt, dbId: queryPlanSnapshots.monitoredDbId },
   pooler: { table: poolerSnapshots, time: poolerSnapshots.capturedAt, dbId: poolerSnapshots.monitoredDbId },
   schemaEvents: { table: schemaEvents, time: schemaEvents.detectedAt, dbId: schemaEvents.monitoredDbId },
-  schemaSnapshots: { table: schemaSnapshots, time: schemaSnapshots.capturedAt, dbId: schemaSnapshots.monitoredDbId },
+  // The next check compares with the newest, which is old when nothing has changed
+  schemaSnapshots: {
+    table: schemaSnapshots, time: schemaSnapshots.capturedAt, dbId: schemaSnapshots.monitoredDbId,
+    only: sql`${schemaSnapshots.capturedAt} < (SELECT max(newest.captured_at) FROM schema_snapshots newest WHERE newest.monitored_db_id = ${schemaSnapshots.monitoredDbId})`,
+  },
   starvation: {
     table: autovacuumStarvationEvents, time: autovacuumStarvationEvents.capturedAt, dbId: autovacuumStarvationEvents.monitoredDbId,
   },

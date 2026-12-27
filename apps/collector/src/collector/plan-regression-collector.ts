@@ -1,11 +1,12 @@
 import type { FastifyBaseLogger } from "fastify";
-import { alerts, db, queryStats, queryPlanSnapshots, monitoredDatabases } from "@pgvitals/db";
+import { alerts, db, incidents, queryStats, queryPlanSnapshots, monitoredDatabases } from "@pgvitals/db";
 import { compareWindows, queryWindow } from "./query-windows.js";
 import { eq, and, desc, inArray, isNull, like, sql } from "drizzle-orm";
 import { decrypt } from "../lib/encryption.js";
 import { config } from "../config.js";
 import { generateFingerprint } from "../alerting/fingerprint.js";
 import { rootOf } from "./ai-query-optimizer.js";
+import type { IncidentProblems } from "../incidents/types.js";
 import type { GeneratedHint } from "./rules-engine.js";
 import {
   executeRobustExplain,
@@ -107,7 +108,7 @@ const REGRESSION_ACCEPTED_AFTER_MS = 24 * 60 * 60 * 1000;
 
 export interface PlanCheckResult {
   hints: GeneratedHint[];
-  /** Fingerprints of open regression alerts whose plan couldn't be captured this time. */
+  /** Fingerprints of open regressions whose plan couldn't be captured this time. */
   unchecked: Set<string>;
 }
 
@@ -118,32 +119,37 @@ const regressionFingerprint = (monitoredDbId: string, queryid: number) =>
   } as unknown as GeneratedHint);
 
 /**
- * The plans that queries with an open regression alert had before they regressed.
+ * The plans that queries had before they regressed, for regressions that go on, with or without an alert.
  * Comparing with the previous capture would only notice the change itself, and
- * clear the alert 5 minutes later while the plan is still bad.
+ * say 5 minutes later that it is over while the plan is still bad.
  */
 async function getOpenRegressions(monitoredDbId: string) {
-  const open = await db
-    .select({ details: alerts.details, firedAt: alerts.firedAt })
-    .from(alerts)
-    .where(
-      and(
-        eq(alerts.monitoredDbId, monitoredDbId),
-        isNull(alerts.resolvedAt),
-        like(alerts.fingerprint, "plan\\_regress:%")
-      )
-    );
+  const [alerted, open] = await Promise.all([
+    db.select({ details: alerts.details, since: alerts.firedAt }).from(alerts).where(
+      and(eq(alerts.monitoredDbId, monitoredDbId), isNull(alerts.resolvedAt), like(alerts.fingerprint, "plan\\_regress:%"))
+    ),
+    db.select({ problems: incidents.problems, since: incidents.startedAt }).from(incidents).where(
+      and(eq(incidents.monitoredDbId, monitoredDbId), isNull(incidents.endedAt), like(incidents.groupKey, "plan:%"))
+    ),
+  ]);
 
   const baselines = new Map<number, Parameters<typeof analyzePlanRegression>[0]>();
-  for (const { details, firedAt } of open) {
-    if (Date.now() - firedAt.getTime() > REGRESSION_ACCEPTED_AFTER_MS) continue;
+  const all = [
+    ...open.map(({ problems, since }) => ({ details: (problems as IncidentProblems).plan_regression?.details, since })),
+    ...alerted,
+  ];
+  const accepted = new Set<number>();
+  for (const { details, since } of all) {
+    if (!details) continue;
     const d = details as Record<string, unknown>;
+    if (Date.now() - since.getTime() > REGRESSION_ACCEPTED_AFTER_MS) accepted.add(Number(d.queryid));
     baselines.set(Number(d.queryid), {
       planShapeHash: d.old_plan_shape as string,
       topNodeType: d.old_top_node as string,
       estimatedCost: d.old_cost as number,
     });
   }
+  for (const queryid of accepted) baselines.delete(queryid);
   return baselines;
 }
 
@@ -216,7 +222,7 @@ export async function collectPlanSnapshots(
     log
   );
 
-  // Keep checking queries with an open alert, even after they leave the top 20
+  // Keep checking queries with an open regression, even after they leave the top 20
   const openRegressions = await getOpenRegressions(monitoredDbId);
   const alertedQueries = openRegressions.size
     ? await db

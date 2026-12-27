@@ -22,6 +22,11 @@ export {
 } from "./alerting.js";
 
 export {
+  incidents,
+  incidentNotes,
+} from "./incidents.js";
+
+export {
   queryStats,
   explainCaptures,
   querySuggestions,
