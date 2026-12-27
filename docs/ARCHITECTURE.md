@@ -9,7 +9,7 @@ PG Vitals is an enterprise-grade PostgreSQL telemetry, root-cause diagnostic, an
 ```mermaid
 flowchart TB
     subgraph Monitored_PostgreSQL["Monitored PostgreSQL Instances"]
-        TargetDB["PostgreSQL (v10-18+)\npg_stat_statements\npg_locks / pg_stat_activity\nHypoPG"]
+        TargetDB["PostgreSQL (v13+)\npg_stat_statements\npg_locks / pg_stat_activity\nHypoPG"]
     end
 
     subgraph Collector_Tier["Collector Tier (apps/collector)"]

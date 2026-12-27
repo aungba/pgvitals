@@ -1,0 +1,210 @@
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  align-items: end;
+  gap: 20px 48px;
+  padding: 52px 0 30px;
+}
+
+.hero h1 {
+  font-size: clamp(36px, 5.6vw, 64px);
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.045em;
+  text-wrap: balance;
+}
+
+.hero p {
+  color: var(--c-muted);
+  font-size: 18px;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+
+.big {
+  min-height: 42px;
+  padding: 0 18px;
+  font-size: 15px;
+}
+
+/* The parts of the app keep its compact text */
+.example {
+  display: flex;
+  flex-direction: column;
+  gap: var(--c-gap);
+  font-size: 13px;
+  line-height: 1.45;
+  scroll-margin-top: 16px;
+}
+
+.caption,
+.muted {
+  color: var(--c-muted);
+}
+
+.section {
+  padding-top: 68px;
+  scroll-margin-top: 0;
+}
+
+.section h2,
+.end h2 {
+  margin-bottom: 14px;
+  font-size: clamp(24px, 3vw, 32px);
+  font-weight: 800;
+  line-height: 1.12;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+
+.watches {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(420px, 100%), 1fr));
+  gap: 0 48px;
+  list-style: none;
+}
+
+.watches li {
+  padding: 13px 0 15px;
+  border-top: 1px solid var(--c-line);
+}
+
+.watches a {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.watches a:hover {
+  color: var(--c-link);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.watches p,
+.section > div > p,
+.halves ol {
+  color: var(--c-muted);
+}
+
+.halves {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 24px 48px;
+}
+
+.halves > div > p,
+.halves ol {
+  margin-bottom: 14px;
+}
+
+.halves ol {
+  padding-left: 20px;
+}
+
+.halves li {
+  margin: 5px 0;
+}
+
+.channels > div {
+  display: grid;
+  grid-template-columns: 140px minmax(0, 1fr);
+  gap: 12px;
+  padding: 11px 0;
+  border-top: 1px solid var(--c-line);
+}
+
+.channels dt {
+  font-weight: 700;
+}
+
+.channels dd {
+  color: var(--c-muted);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: var(--c-gap);
+  list-style: none;
+}
+
+.facts li {
+  padding: 16px 18px 18px;
+  background: var(--c-tile-mint);
+  border-radius: var(--c-radius);
+}
+
+.facts li:nth-child(2) {
+  background: var(--c-tile-yellow);
+}
+
+.facts li:nth-child(3) {
+  background: var(--c-tile-blue);
+}
+
+.facts strong {
+  display: block;
+  margin-bottom: 2px;
+  font-size: 17px;
+  letter-spacing: -0.01em;
+}
+
+.more {
+  display: inline-block;
+  margin-top: 14px;
+  color: var(--c-link);
+  font-weight: 600;
+}
+
+.more:hover {
+  text-decoration: underline;
+}
+
+.section a:focus-visible {
+  outline: 2px solid var(--c-focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.end {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+  margin-top: 72px;
+  padding: 26px 28px;
+  background: var(--c-wide);
+  border-radius: var(--c-radius);
+  color: var(--c-wide-text);
+}
+
+.end h2 {
+  margin: 0;
+}
+
+@media (max-width: 820px) {
+  .hero {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 26px 0 24px;
+  }
+
+  .halves {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .section {
+    padding-top: 52px;
+  }
+
+  .channels > div {
+    grid-template-columns: 120px minmax(0, 1fr);
+  }
+}

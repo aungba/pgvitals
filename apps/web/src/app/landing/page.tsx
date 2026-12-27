@@ -1,5 +1,5 @@
-import LandingPage from "../components/LandingPage";
+import Landing from "../components/public/Landing";
 
 export default function LandingRoute() {
-  return <LandingPage />;
+  return <Landing />;
 }

@@ -1,0 +1,85 @@
+.steps {
+  counter-reset: step;
+  list-style: none;
+}
+
+.steps > li {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 0 0 38px 48px;
+  counter-increment: step;
+}
+
+.steps > li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  background: var(--c-tile-blue);
+  border-radius: 9px;
+  color: var(--c-link);
+  font-weight: 800;
+}
+
+.steps h2 {
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 30px;
+  letter-spacing: -0.025em;
+}
+
+.steps p {
+  color: var(--c-muted);
+}
+
+.steps .small {
+  font-size: 13px;
+}
+
+.small a {
+  color: var(--c-link);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.providers > div {
+  display: grid;
+  grid-template-columns: 170px minmax(0, 1fr);
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--c-line);
+}
+
+.providers dt {
+  font-weight: 600;
+}
+
+.providers dd {
+  color: var(--c-muted);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@media (max-width: 600px) {
+  .steps > li {
+    padding-left: 0;
+  }
+
+  .steps > li::before {
+    position: static;
+  }
+
+  .providers > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+}

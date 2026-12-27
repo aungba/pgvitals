@@ -5,7 +5,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, createDatabase, getOrganization, validateConnection, type ConnectionDetails, type CreateDatabasePayload } from "../../lib/api";
 import { describeAccess, explainConnectionError } from "../../lib/connect";
-import { MONITOR_USER, setupSql } from "../../lib/setupSql";
+import { MONITOR_USER } from "../../lib/setupSql";
 import { useApiToken } from "../../lib/useApiToken";
 import { Button, LinkButton } from "../ui/Button";
 import CodeBlock from "../ui/CodeBlock";
@@ -15,6 +15,7 @@ import Tag from "../ui/Tag";
 import { ErrorNote, Loading } from "../ui/states";
 import form from "../ui/form.module.css";
 import layout from "../ui/layout.module.css";
+import SetupScript from "./SetupScript";
 import styles from "./AddDatabase.module.css";
 
 const ENVIRONMENTS: { key: NonNullable<CreateDatabasePayload["environment"]>; label: string }[] = [
@@ -60,27 +61,11 @@ export default function AddDatabase() {
 }
 
 function Prepare() {
-  const [plans, setPlans] = useState(true);
-  const [indexTests, setIndexTests] = useState(false);
   return (
     <Panel title="1. Prepare access" width={400}>
       <div className={form.form}>
         <p>Create a user for PG Vitals in your database. Skip this if you have one. Nothing is installed on your server.</p>
-        <label className={form.check}>
-          <input type="checkbox" checked={plans} onChange={(e) => setPlans(e.target.checked)} />
-          <span>
-            Show query plans
-            <small>PostgreSQL only explains a query to a user who may read its tables. PG Vitals asks for the plan, not for the rows.</small>
-          </span>
-        </label>
-        <label className={form.check}>
-          <input type="checkbox" checked={indexTests} onChange={(e) => setIndexTests(e.target.checked)} />
-          <span>
-            Test indexes before creating them
-            <small>Needs the extension HypoPG. Not every provider has it.</small>
-          </span>
-        </label>
-        <CodeBlock code={setupSql({ plans, indexTests })} />
+        <SetupScript />
       </div>
     </Panel>
   );

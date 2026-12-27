@@ -1,0 +1,91 @@
+/* Longer texts: docs, guides and legal pages */
+.prose {
+  color: var(--c-text);
+  overflow-wrap: break-word;
+}
+
+.prose > :first-child {
+  margin-top: 0;
+}
+
+.prose h2 {
+  margin: 34px 0 8px;
+  font-size: 23px;
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: -0.025em;
+}
+
+.prose h3 {
+  margin: 24px 0 6px;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.prose p,
+.prose ul,
+.prose ol {
+  margin: 0 0 12px;
+}
+
+.prose ul,
+.prose ol {
+  padding-left: 22px;
+}
+
+.prose li {
+  margin: 5px 0;
+}
+
+.prose li::marker {
+  color: var(--c-muted);
+}
+
+.prose a:not([class]) {
+  color: var(--c-link);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.prose :is(p, li, td, th) code {
+  padding: 1px 5px;
+  background: var(--c-track);
+  border-radius: 5px;
+  font-family: var(--font-code);
+  font-size: 0.87em;
+  overflow-wrap: anywhere;
+}
+
+.prose td code {
+  white-space: nowrap;
+}
+
+/* A block of SQL or a table */
+.prose [data-block] {
+  margin: 10px 0 16px;
+}
+
+.prose [role="region"] {
+  margin: 10px 0 18px;
+  background: var(--c-panel);
+  border: 1px solid var(--c-line);
+  border-radius: var(--c-radius);
+  font-size: 14px;
+}
+
+.prose [role="region"] :is(td, th) {
+  padding: 8px 12px;
+  vertical-align: top;
+}
+
+.note {
+  margin: 14px 0 18px;
+  padding: 11px 14px;
+  background: var(--c-tile-blue);
+  border-radius: var(--c-radius);
+}
+
+.note[data-tone="warning"] {
+  background: var(--c-tile-coral);
+}

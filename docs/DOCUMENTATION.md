@@ -9,7 +9,7 @@ Welcome to the **PG Vitals** documentation portal. This hub indexes all operatio
 ### 1. Getting Started & Onboarding
 - 🚀 **[Quick Start Guide](QUICK_START.md)**: Zero-to-running local setup in 5 minutes with Docker Compose, TimescaleDB, and Redis.
 - 💻 **[How to Run](../how_to_run.md)**: Developer setup, running individual services, and local troubleshooting.
-- 🛡️ **[Read-Only User Setup Guide](../READONLY_USER_SETUP.md)**: SQL scripts for creating the `pgvitals_monitor` role on PostgreSQL 10–18+.
+- 🛡️ **[Read-Only User Setup Guide](../READONLY_USER_SETUP.md)**: SQL scripts for creating the `pgvitals_monitor` role on PostgreSQL 13 and newer.
 
 ### 2. Product Features & User Guides
 - 📖 **[End User Manual & Operational Guide](USER_MANUAL.md)**: Comprehensive guide detailing live session monitoring, lock trees, root blocker termination, index advisor, HypoPG simulation, EXPLAIN plan regression diffs, table bloat, autovacuum starvation, and log insights.

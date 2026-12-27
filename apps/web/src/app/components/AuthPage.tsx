@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { LogoIcon } from "./Logo";
+import Logo from "./Logo";
 import styles from "./AuthPage.module.css";
 
 /** Clerk draws its form itself. These follow our theme, because Clerk passes them on to the browser. */
@@ -25,7 +25,7 @@ export default function AuthPage({ children }: { children: ReactNode }) {
   return (
     <main className={styles.page}>
       <Link href="/" className={styles.brand}>
-        <LogoIcon size={40} />
+        <Logo size={40} />
         <span>PG Vitals</span>
       </Link>
       <p>Monitoring and alerts for PostgreSQL</p>

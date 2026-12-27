@@ -217,6 +217,9 @@ pnpm db:seed
 | TC-118 | 404 handling | 1. Navigate to `/databases/invalid-uuid` | Graceful error or redirect (not crash) | ⬜ | |
 | TC-119 | Billing page | 1. Navigate to `/settings/billing` | Billing page loads (placeholder if Stripe not configured) | ⬜ | Automated: `billing.spec.ts` |
 | TC-119a | Minimize the sidebar | 1. Click the button next to the logo<br>2. Point at an icon<br>3. Reload | Only icons show, a panel lists the pages, and it stays minimized | ⬜ | Automated: `smoke-navigation.spec.ts` |
+| TC-146 | Public pages | 1. Signed out, open `/`, `/quickstart`, `/docs`, `/faq`, `/security`, `/privacy` and `/terms`, also on a phone | Each opens in the new look, doesn't scroll sideways, and promises only what the app does | ⬜ | Automated: `public-pages.spec.ts` |
+| TC-147 | Docs by link | 1. Open `/docs#pooler-monitoring`<br>2. Go to the next topic and back | The topic of the address opens, and the browser's back button returns to it | ⬜ | Automated: `public-pages.spec.ts` |
+| TC-148 | Icon | 1. Look at the browser tab<br>2. On an iPhone, add the site to the Home Screen | Both show the blue mark | ⬜ | Partly automated: `public-pages.spec.ts` |
 
 ---
 
@@ -276,10 +279,10 @@ pnpm db:seed
 | Phases 8–10 Pages | 7 | | | | |
 | Adding a Database | 5 | | | | |
 | Team Management | 7 | | | | |
-| UI / UX | 11 | | | | |
+| UI / UX | 14 | | | | |
 | Retention & Security | 4 | | | | |
 | Spec 5 Extended Features (Phase 11) | 22 | | | | |
-| **TOTAL** | **106** | | | | |
+| **TOTAL** | **109** | | | | |
 
 ### Approval
 

@@ -206,7 +206,7 @@ pgvitals/
 │       │   ├── layout.tsx            # Root layout, fonts and theme
 │       │   ├── page.tsx              # All databases, or the landing page
 │       │   ├── styles/tokens.css     # Colors and fonts of the redesign
-│       │   ├── globals.css           # Styles of pages not redesigned yet
+│       │   ├── globals.css           # Base styles, and those of Billing and Pricing
 │       │   ├── fonts/                # Figtree, IBM Plex Mono
 │       │   ├── design/               # Preview of the shared components (404 in production)
 │       │   ├── lib/
@@ -226,7 +226,8 @@ pgvitals/
 │       │   │   ├── queries/             # The Queries page
 │       │   │   ├── alerts/, events/, schema/, health/, pooler/        # One folder per page
 │       │   │   ├── plans/, hints/, indexes/, config/, ai/
-│       │   │   ├── ThemeToggle.tsx      # Theme switch of the public pages
+│       │   │   ├── connect/, team/      # Add database and Team
+│       │   │   ├── public/              # The public pages and their frame
 │       │   │   └── ...                  # Full list in §7.3
 │       │   └── databases/
 │       │       ├── new/page.tsx         # Prepare access, test and add a database
@@ -251,8 +252,8 @@ pgvitals/
 │       │       ├── billing/page.tsx     # Billing management
 │       │       └── team/page.tsx        # Organization & team settings
 │       ├── src/middleware.ts           # Clerk route protection
-│       ├── tests/                      # Vitest unit tests (232 tests, 11 files)
-│       ├── e2e/                        # Playwright tests, mocked API (96 tests, 10 files)
+│       ├── tests/                      # Vitest unit tests (236 tests, 12 files)
+│       ├── e2e/                        # Playwright tests, mocked API (113 tests, 11 files)
 │       ├── e2e-fullstack/              # Playwright tests, real stack (29 tests, 9 files)
 │       ├── package.json
 │       ├── next.config.ts
@@ -329,8 +330,8 @@ pgvitals/
 | **Frontend** | Next.js | 15 | React framework + App Router |
 | **Styling** | Vanilla CSS | — | Custom design system with CSS variables |
 | **Charts** | Recharts | 2.x | Area charts, reference lines, tooltips + custom SVG gauges |
-| **Testing** | Vitest | 4.1 | Unit tests (476 tests in 33 files) |
-| **E2E Testing** | Playwright | 1.62 | 96 tests with a mocked API, 29 against a real collector, Postgres and Redis |
+| **Testing** | Vitest | 4.1 | Unit tests (480 tests in 34 files) |
+| **E2E Testing** | Playwright | 1.62 | 113 tests with a mocked API, 29 against a real collector, Postgres and Redis |
 | **Auth** | Clerk | `@clerk/nextjs` 7, `@clerk/backend` 3 | Sign-in, JWT verification |
 | **Billing** | Stripe | 22 | Checkout, portal, webhooks |
 | **Server State** | TanStack React Query | 5 | Client data fetching and cache |
@@ -1070,10 +1071,10 @@ Replication and log insights are meant to be Pro+, but their routes do not enfor
 | `/settings/billing` | `settings/billing/page.tsx` | Billing/subscription management |
 | `/settings/team` | `settings/team/page.tsx` | Name of the organization, invitations, people and roles. Shows only what your role may change |
 | `/sign-in`, `/sign-up` | `sign-in/`, `sign-up/` | Clerk authentication |
-| `/landing` (and `/` when signed out) | `landing/page.tsx` | Marketing page |
+| `/landing` (and `/` when signed out) | `landing/page.tsx` | What PG Vitals does, with the app's own blocking tree and wide chart and made-up data |
 | `/pricing` | `pricing/page.tsx` | Plan comparison |
-| `/docs`, `/quickstart`, `/faq` | same name | Public documentation |
-| `/security`, `/privacy`, `/terms` | same name | Trust and legal pages |
+| `/docs`, `/quickstart`, `/faq` | same name | Docs by topic (`#id`), setup in four steps, and questions |
+| `/security`, `/privacy`, `/terms` | same name | What the app can see and keeps, and the legal texts |
 
 ### 7.3 Components
 
@@ -1095,12 +1096,12 @@ Replication and log insights are meant to be Pro+, but their routes do not enfor
 | `events/ServerEvents` | The Server events page, with `EventDetails` |
 | `schema/SchemaChanges` | The Schema page |
 | `ScrollToTop` | Floating pill button for smooth 1-click return to top on long dashboard views |
-| `ThemeToggle` | Theme switch of the public pages |
 | `QueryProvider` | Global `@tanstack/react-query` context provider |
 | `AppShell` | Chooses the dashboard shell or the public layout |
 | `AuthTokenProvider` | Makes the Clerk token available to the API client |
-| `LandingPage`, `PublicNav`, `PublicFooter` | Public site |
-| `CodeCard`, `Logo` | Code block with copy button; brand mark |
+| `public/PublicPage` | Frame of the public pages: header with a menu on phones, title, footer with the theme. The texts are in `docsData.tsx` and `faqData.ts`. They may only promise what the code does; `e2e/public-pages.spec.ts` looks for claims that were removed |
+| `connect/SetupScript` | The setup SQL with its choices, on Add database and the public pages |
+| `Logo` | Brand mark, drawn the same in `icon.svg` and `apple-icon.png` |
 
 ### 7.4 Sidebar and Menu
 
@@ -1515,7 +1516,7 @@ pnpm dev                          # Start collector (3001) + web (3000)
 | `pnpm build` | All | Build all packages |
 | `pnpm lint` | All | Lint all packages |
 | `pnpm typecheck` | All | Type-check all packages |
-| `pnpm test` | All | Run Vitest test suite (476 tests) |
+| `pnpm test` | All | Run Vitest test suite (480 tests) |
 | `pnpm test:watch` | All | Run Vitest in watch mode |
 | `pnpm test:e2e` | Web | Run Playwright tests (needs a built web app) |
 | `pnpm test:e2e:ui` | Web | Run Playwright in UI mode |

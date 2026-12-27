@@ -1,0 +1,56 @@
+.find {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.find input {
+  flex: 1 1 200px;
+}
+
+.questions details {
+  border-top: 1px solid var(--c-line);
+}
+
+.questions details:last-child {
+  border-bottom: 1px solid var(--c-line);
+}
+
+.questions summary {
+  padding: 13px 28px 13px 2px;
+  background: linear-gradient(var(--c-muted), var(--c-muted)) right 6px center / 12px 2px no-repeat,
+    linear-gradient(var(--c-muted), var(--c-muted)) right 11px center / 2px 12px no-repeat;
+  font-size: 16px;
+  font-weight: 600;
+  list-style: none;
+  cursor: pointer;
+}
+
+.questions summary::-webkit-details-marker {
+  display: none;
+}
+
+/* Plus becomes minus */
+.questions details[open] summary {
+  background-size: 12px 2px, 0 0;
+}
+
+.questions summary:hover {
+  color: var(--c-link);
+}
+
+.questions summary:focus-visible {
+  outline: 2px solid var(--c-focus);
+}
+
+.questions p {
+  max-width: 66ch;
+  padding: 0 28px 16px 2px;
+  color: var(--c-muted);
+  overflow-wrap: anywhere;
+}
+
+.none {
+  color: var(--c-muted);
+}

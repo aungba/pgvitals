@@ -22,17 +22,10 @@ const plexMono = localFont({
   variable: "--font-plex-mono",
 });
 
+// The icons are icon.svg and apple-icon.png in this folder
 export const metadata: Metadata = {
-  title: "PG Vitals — PostgreSQL Monitoring & Diagnostics",
-  description:
-    "Real-time PostgreSQL connection monitoring, session analysis, index & vacuum advisors, and root-cause diagnostics.",
-  icons: {
-    icon: [
-      { url: "/icon.svg", type: "image/svg+xml" },
-    ],
-    apple: "/apple-icon.svg",
-    shortcut: "/icon.svg",
-  },
+  title: "PG Vitals · PostgreSQL monitoring and alerts",
+  description: "Watches your PostgreSQL databases, tells you when something goes wrong, and shows the session, query or setting behind it.",
 };
 
 export default function RootLayout({

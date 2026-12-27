@@ -19,11 +19,11 @@ Comprehensive answers to common questions about PG Vitals architecture, performa
 ## 1. General & Architecture
 
 ### What is PG Vitals?
-PG Vitals is a real-time PostgreSQL performance monitoring, root-cause diagnostic, and query optimization platform. It combines live connection tracking, lock tree analysis, query latency percentiles (P95/P99), automated index recommendations with HypoPG hypothetical simulation, autovacuum starvation detection, and Slack ChatOps remediation.
+It watches PostgreSQL databases, tells you when something goes wrong, and shows what caused it: the session that blocks the others, the query that got slower, the index that is missing, or the setting that doesn't fit.
 
 ### How does PG Vitals differ from tools like pgAdmin or Datadog?
-- **vs. pgAdmin / DBeaver**: While pgAdmin is a query editor and management tool, PG Vitals is an automated diagnostic and time-series telemetry platform. It continuously watches query plans, bloat, lock contention, and replication lag without manual inspection.
-- **vs. General APMs (Datadog, New Relic)**: General APMs focus on application-tier spans and basic host CPU/RAM metrics. PG Vitals is purpose-built for deep PostgreSQL internals—detecting circular lock waits, B-Tree index bloat, Transaction ID (XID) wraparound, HOT update efficiency, checkpoint fsync stalls, and generating zero-downtime `CONCURRENTLY` DDL scripts.
+- **pgAdmin, DBeaver**: show a database while you look at it. PG Vitals keeps watching, so you can also see what happened last night.
+- **Datadog, New Relic**: watch your whole system. PG Vitals only does PostgreSQL, and goes from the symptom to the session, plan or index behind it, with the SQL that helps.
 
 ### What is the architecture of PG Vitals?
 PG Vitals is structured as a TypeScript monorepo managed with `pnpm`:
@@ -37,16 +37,12 @@ PG Vitals is structured as a TypeScript monorepo managed with `pnpm`:
 ## 2. Performance & Overhead
 
 ### What is the performance impact on monitored databases?
-PG Vitals is engineered with minimal target overhead ($< 0.5\%$ CPU on monitored instances):
-- **Read-Only Connections**: All diagnostic queries execute with `SET default_transaction_read_only = on` and strict statement timeouts ($3\text{s}$).
-- **Connection Caching with LRU**: Monitored connections are pooled via an LRU cache with a 3-minute idle eviction policy, preventing connection churn.
-- **Strict Connection Limits**: The monitoring user is constrained to $3\text{–}5$ connections.
-- **$O(1)$ In-Memory SSE Hub**: The collector uses an internal `sessionBroadcaster` event hub. Even if 100 browser tabs are viewing the live dashboard, only a single lightweight poll occurs against the target database per interval.
+PG Vitals normally keeps at most two connections open, runs its checks in read-only transactions, and gives up on a check after 15 seconds at the latest. How much its checks cost depends on the server, for example on the number of tables. They carry the comment `/* pgvitals */`, so you can measure them in `pg_stat_statements`. Open browser tabs don't add checks.
 
-### How frequently does PG Vitals poll the database?
-- **Connection & Session Metrics**: Every $10$ seconds (configurable via `POLLING_INTERVAL_MS`).
-- **Query Statistics (`pg_stat_statements`)**: Every $5$ minutes (configurable via `QUERY_STATS_INTERVAL_MS`).
-- **Index & Bloat Analysis**: Background intervals or on-demand via the dashboard.
+### How often does PG Vitals check?
+- **Connections, sessions, locks**: every 10 seconds (`POLLING_INTERVAL_MS`)
+- **Queries, plans, indexes, vacuum, replication, PgBouncer, server events**: every 5 minutes (`QUERY_STATS_INTERVAL_MS`)
+- **Table sizes**: once an hour. **Schema**: once a day
 
 ---
 
@@ -61,23 +57,27 @@ PG Vitals is engineered with minimal target overhead ($< 0.5\%$ CPU on monitored
 The page **Add database** shows the SQL. PG Vitals doesn't need a superuser and doesn't end sessions itself: it gives you the SQL to run.
 
 ### How are connection strings and passwords stored?
-Connection strings are encrypted at rest using **AES-256-GCM** authenticated envelope encryption (`v1:iv:authTag:ciphertext`). The encryption key is derived from the 64-character hex `ENCRYPTION_KEY` environment variable or pluggable KMS providers (AWS KMS, GCP KMS, HashiCorp Vault).
+Connection strings are encrypted with **AES-256-GCM** (`v1:iv:authTag:ciphertext`) before they are saved. The key is `ENCRYPTION_KEY` in the settings of the collector, 64 hex characters.
 
-### Does PG Vitals store sensitive query parameters?
-No. `pg_stat_statements` automatically normalizes queries and replaces literals with placeholders (`$1`, `$2`). Furthermore, PG Vitals runs a query sanitization pipeline that strips inline SQL comments (`-- password=...`, `/* secret */`), nested JSON payloads, and array literals prior to saving snapshot data.
+### Does PG Vitals store the values in queries?
+`pg_stat_statements` replaces them with `$1` before PG Vitals sees them. In running queries, PG Vitals replaces numbers and quoted text itself before saving them. It recognizes them by their form, so a value in an unusual place can be missed.
+
+### Is anything sent to an AI?
+Only when someone presses **Get advice** and `GEMINI_API_KEY` or `OPENAI_API_KEY` is set. It then gets the SQL, the plan, and how often and how fast the query runs.
 
 ---
 
 ## 4. Target Database Compatibility
 
 ### Which PostgreSQL versions are supported?
-PG Vitals supports **PostgreSQL 10, 11, 12, 13, 14, 15, 16, 17, and 18+**. Version-specific catalog differences (e.g. `pg_stat_wal` in PG 14+, LSN functions, `pg_read_all_data` roles) are handled adaptively by the collector.
+**PostgreSQL 13 and newer.** Older versions name the columns of `pg_stat_statements` differently, so the speed of queries can't be read.
 
 ### Which cloud database providers are supported?
 PG Vitals works with any standard PostgreSQL endpoint, including:
 - **AWS RDS & AWS Aurora PostgreSQL**
 - **Google Cloud SQL & AlloyDB**
 - **Azure Database for PostgreSQL (Flexible Server)**
+- **DigitalOcean Managed Databases**
 - **Supabase**
 - **Neon Serverless Postgres**
 - **Timescale Cloud**
@@ -88,7 +88,7 @@ PG Vitals works with any standard PostgreSQL endpoint, including:
 ## 5. Extensions & Advanced Features
 
 ### What is `pg_stat_statements` and do I need it?
-`pg_stat_statements` is a standard PostgreSQL contrib module that tracks execution counts, total time, and block I/O per normalized SQL statement. While PG Vitals can monitor active connections and lock trees without it, `pg_stat_statements` is **strongly recommended** for query performance analytics, P95/P99 latency calculations, and index recommendations.
+`pg_stat_statements` is a standard PostgreSQL contrib module that tracks execution counts, total time, and block I/O per normalized SQL statement. While PG Vitals can monitor active connections and lock trees without it, `pg_stat_statements` is **strongly recommended** for query performance analytics, and index recommendations.
 
 To enable it:
 ```ini
@@ -104,21 +104,21 @@ CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
 [HypoPG](https://hypopg.readthedocs.io/) is an open-source extension that allows creating hypothetical, in-memory indexes that consume no disk space and do not perform table scans. PG Vitals uses HypoPG to run `EXPLAIN` simulations, proving whether an index will improve query performance before you build it in production.
 
 ### Can PG Vitals monitor PgBouncer connection pools?
-Yes! If your connection string points to PgBouncer or includes port 6432, PG Vitals queries `SHOW POOLS` and `SHOW CLIENTS` to track client wait queues, server active connections, and pool exhaustion risks.
+Yes. Enter the address of its admin console on the Pooler page. PG Vitals reads `SHOW POOLS` every 5 minutes, and shows how many clients wait and for how long.
 
 ---
 
 ## 6. Alerting & Integrations
 
 ### Which alert channels are supported?
-- **Slack**: Webhooks with interactive Block Kit cards and 1-click **⚡ Terminate Blocker** buttons.
-- **PagerDuty**: Events API v2 integration for on-call escalation.
-- **Microsoft Teams**: Office 365 / Adaptive Card webhooks.
-- **Email (SMTP)**: HTML incident notifications with diagnostic context.
-- **Custom Webhooks**: JSON POST payloads with HMAC-SHA256 signature verification.
+- **Slack**: a message with the cause and a link to the alert
+- **PagerDuty**: one incident per kind of alert, closed when the problem is gone
+- **Microsoft Teams**: a card in a channel
+- **Email**: through your own SMTP server
+- **Webhook**: JSON, signed with HMAC-SHA256
 
-### How does the Slack Remote Remediation work?
-When a critical lock storm or long-running blocker is detected, PG Vitals posts a message with a "Terminate Blocker" button. An authorized engineer can click the button directly in Slack; PG Vitals verifies the Slack HMAC signature and executes `SELECT pg_terminate_backend(pid)` safely, notifying the channel of the action.
+### Can I end a session from Slack?
+No. The message links to the alert, and the app gives you the SQL to run. The endpoint for Slack buttons exists but is switched off unless `SLACK_SIGNING_SECRET` is set, and no message has a button.
 
 ---
 

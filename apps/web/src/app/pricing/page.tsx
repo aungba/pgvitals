@@ -3,8 +3,8 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@clerk/nextjs";
-import PublicNav from "../components/PublicNav";
-import PublicFooter from "../components/PublicFooter";
+import PublicHeader from "../components/public/PublicHeader";
+import PublicFooter from "../components/public/PublicFooter";
 
 export default function PricingPage() {
   const { isSignedIn } = useAuth();
@@ -129,7 +129,7 @@ export default function PricingPage() {
       <div className="landing-glow-blob landing-glow-1" />
       <div className="landing-glow-blob landing-glow-2" />
 
-      <PublicNav />
+      <PublicHeader />
 
       <main className="landing-container" style={{ padding: "44px 24px 72px", maxWidth: 1180 }}>
         {/* Header */}

@@ -62,7 +62,7 @@ Once registered, your dashboard begins streaming live telemetry:
 
 | Feature | Location | What You'll See |
 | :--- | :--- | :--- |
-| **Live Sessions & Lock Trees** | `/databases/[id]` | Real-time connection gauges, active vs. idle in transaction states, root blocker PID identification with 1-click `pg_terminate_backend`, and time-travel replay scrubbers. |
+| **Live Sessions & Lock Trees** | `/databases/[id]` | What is wrong with its cause and the SQL that helps, who holds the connections, which session blocks others, and any moment before. |
 | **Hints** | `/databases/[id]/hints` | What 8 rules noticed in a period, such as blocked sessions, open transactions and services that hold most connections: one row per problem. |
 | **Query Performance & P95/P99** | `/databases/[id]/queries` | Statement-aware advice for INSERT/UPDATE/DELETE/SELECT, covering index recommendations (`INCLUDE`), disk spill warnings (`work_mem`), and I/O stall classification. |
 | **Indexes** | `/databases/[id]/indexes` | Missing, unused, redundant, invalid and bloated indexes with the SQL to fix them, and a HypoPG test before you create one. |

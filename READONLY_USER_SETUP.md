@@ -4,36 +4,28 @@ PG Vitals requires a **read-only monitoring user** on the target database to col
 
 ---
 
-## SQL Setup Scripts
+## SQL Setup Script
 
-### Option A: PostgreSQL 14, 15, 16, 17, or 18
-
-Run the following SQL as a superuser (e.g. `postgres`) on your target database:
+For PostgreSQL 13 and newer. Run it as an administrator, in the database to monitor. The page **Add database** shows the same script.
 
 ```sql
--- Create read-only user with a strict connection limit (e.g. 5 connections)
-CREATE USER pgvitals_monitor WITH PASSWORD 'your_secure_password' CONNECTION LIMIT 5;
+-- Run this as an administrator, in the database to monitor
+CREATE ROLE pgvitals_monitor WITH LOGIN PASSWORD 'choose_a_strong_password';
+GRANT CONNECT ON DATABASE your_database TO pgvitals_monitor;
 
-GRANT CONNECT ON DATABASE your_database_name TO pgvitals_monitor;
-GRANT pg_read_all_stats TO pgvitals_monitor;
-GRANT pg_read_all_data TO pgvitals_monitor;
-```
+-- See sessions, locks and statistics
+GRANT pg_monitor TO pgvitals_monitor;
 
----
+-- Collect the speed of queries
+CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
 
-### Option B: PostgreSQL 10, 11, 12, or 13
-
-Run the following SQL as a superuser (e.g. `postgres`) on your target database:
-
-```sql
--- Create read-only user with a strict connection limit (e.g. 5 connections)
-CREATE USER pgvitals_monitor WITH PASSWORD 'your_secure_password' CONNECTION LIMIT 5;
-
-GRANT CONNECT ON DATABASE your_database_name TO pgvitals_monitor;
-GRANT pg_read_all_stats TO pgvitals_monitor;
+-- Optional: show query plans. Repeat for each schema with tables
 GRANT USAGE ON SCHEMA public TO pgvitals_monitor;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO pgvitals_monitor;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO pgvitals_monitor;
+
+-- Optional: test an index without creating it
+CREATE EXTENSION IF NOT EXISTS hypopg;
 ```
 
 ---

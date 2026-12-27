@@ -68,36 +68,25 @@ Located at: `/databases/new`. The old address `/onboarding` leads here. Owners a
 
 Located at: `/databases/[id]`
 
-### 2.1 Connection Gauge & Utilization Breakdown
-- **Radial Gauge**: Displays live active connections vs. `max_connections` with sub-1% precision indicator (`<1%` when connections exist below 1% of ceiling).
-- **Warning Threshold**: Orange at $\ge 80\%$ utilization; Red at $\ge 90\%$.
-- **Composition Distribution Bar**: A multi-segment horizontal bar depicting the visual proportion of `Active` (green), `Idle in Transaction` (amber), and `Idle` (purple) connections.
-- **Detailed State Breakdown**: Displays exact counts and pool percentages for `Active`, `Idle in Transaction` (with alert pill), `Idle`, and `Available Capacity` headroom slots.
-- **Universal Locale Formatting**: All connection numbers and headroom totals feature standard thousands separators (e.g. `3,464`).
+### 2.1 What the page shows
+- **What is wrong**, the most serious first: what PG Vitals saw, where, why, and the SQL that helps.
+- **Connections** to the whole server, compared with `max_connections`. PG Vitals warns from 80%.
+- **Sessions that wait**: a tree with the session that blocks the others on top.
+- **Who holds the connections**: by service, user or client, with how many are active, idle or have an open transaction.
+- **Sessions**: first those worth a look. Open one for its full statement and the SQL to end it.
 
-### 2.2 Time-Travel Session Replay
-- Click any point on the **Connection Time-Series Chart** to jump back to that historical snapshot.
-- Use **Step Forward (`▶`)** and **Step Backward (`◀`)** to scrub through session activity frame-by-frame during an incident.
-- Click **"Exit Replay"** to return to live streaming.
+Connections and sessions are checked every 10 seconds.
 
-### 2.3 Root Blocker & Lock Storm Detection
-- When sessions are blocked waiting on row or table locks, PG Vitals identifies the **Root Blocker session ID (`pid`)**.
-- Displays the blocking query, running duration, and one-click copyable termination command:
-  ```sql
-  SELECT pg_terminate_backend(12345);
-  ```
+### 2.2 Going back in time
+- The time bar shows the connections of the chosen period, with a mark for each alert. Click it to see that moment on the whole page.
+- The moment is part of the address, so you can send the link to someone.
+- Return to live before you run SQL: the session may be gone by now.
 
-### 2.4 Cascading Lock Queue Storm Sentinel
-- **Detection**: Automatically detects when a root blocker or DDL query holds exclusive table locks and blocks $\ge 2$ downstream transactions.
-- **Alerting**: Triggers `lock_queue_storm` high-priority notifications with root PID and queued query counts.
-
-### 2.5 Real-Time Streaming (Server-Sent Events)
-- **Live Session Updates**: Provides low-latency streaming of active connections and blocking chains via Server-Sent Events (`/api/databases/[id]/live-sessions`).
-- **Zero-Polling Overhead**: Replaces aggressive HTTP polling with push-based delta streaming, eliminating polling overhead on both the browser and collector.
-
-### 2.6 Continuous Metric Rollups & Long-Term Trend Analysis
-- **Resolution Buckets**: Pre-aggregates high-frequency snapshots into `5m` (5-minute), `1h` (hourly), and `1d` (daily) resolution buckets.
-- **Fast Historical Analytics**: Enables instant multi-week and multi-month utilization and query performance graphs without loading hundreds of thousands of raw snapshot rows.
+### 2.3 When sessions block each other
+Look at the top of the tree. Often it is a transaction that was left open. Check what it is, then run the SQL yourself. It ends the session and undoes what it hasn't committed:
+```sql
+SELECT pg_terminate_backend(12345);
+```
 
 ---
 
@@ -105,16 +94,12 @@ Located at: `/databases/[id]`
 
 Located at: `/databases/[id]/queries`
 
-### 3.1 Statement-Aware Optimization Advice
-The Optimization Engine parses SQL statements from `pg_stat_statements` combined with runtime metrics (`calls`, `mean_time`, `shared_buffers`) to deliver statement-specific recommendations:
-
-| Statement Type | Diagnostic Trigger | Actionable Recommendation |
-| :--- | :--- | :--- |
-| **`INSERT`** | $> 500$ calls, $< 15$ms avg | **High-Frequency Writes**: Recommends multi-row `VALUES (...), (...)` batching (100–1,000 rows/query), PostgreSQL bulk `COPY`, or wrapping inserts in transactions to reduce network roundtrips and WAL commit overhead. |
-| **`UPDATE`** | $> 500$ calls, $< 15$ms avg | **High-Frequency Updates**: Recommends batch updates with `UPDATE ... FROM (VALUES (...))` or `WHERE id = ANY(...)`. |
-| **`DELETE`** | $> 500$ calls, $< 15$ms avg | **High-Frequency Deletes**: Recommends chunked deletions and array filtering `WHERE id = ANY(...)`. |
-| **`SELECT`** | $> 500$ calls, $< 15$ms avg | **N+1 Read Workload**: Suggests batching with `IN (...)` or `JOIN`s, and auto-generates covering index DDL. |
-| **Any Query** | `temp_blks_written > 0` | **Disk Spill**: Advises increasing `work_mem` or creating composite sorted indexes. |
+### 3.1 Finding what got slower
+- Choose a period and what to compare it with: just before, the same time yesterday, or last week.
+- **Slower** means that the average time rose by 30% or more. **More calls** and **New** point to the application instead.
+- **Database time** is the share of all time spent on queries. **Added/min** shows which queries put the most new work on the database.
+- **Disk spill** is data that didn't fit into `work_mem`.
+- Below the table are suggestions, for example to combine many small inserts, or to look for a query that runs once per row.
 
 ### 3.2 Covering Index Generation (`INCLUDE`)
 For point-lookup queries, PG Vitals extracts the `WHERE` filters and projection columns to generate production-safe non-blocking DDL:
@@ -438,7 +423,7 @@ PG Vitals exposes a fully documented REST and Server-Sent Events API powered by 
 
 ### 17.5 Security, Secret Encryption & Query Redaction
 - **Strict Production CORS**: Enforces strict origin validation in production environments, matching against configured `ALLOWED_ORIGINS` and `DASHBOARD_BASE_URL`.
-- **Envelope Key Provider Interface**: Implements a pluggable `KeyProvider` architecture supporting versioned key storage (`v1:iv:authTag:ciphertext`) with AWS KMS, GCP KMS, and Vault extensibility.
+- **Encrypted addresses**: Connection strings are encrypted with AES-256-GCM (`v1:iv:authTag:ciphertext`), with the key in `ENCRYPTION_KEY`.
 - **PII & Comment Sanitization**: SQL text sanitization redacts sensitive credentials in comments (`-- password=...`, `/* token: ... */`), nested JSON payloads, and array literals before storage.
 
 ---

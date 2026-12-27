@@ -5,26 +5,11 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef, type ReactNode } from "react";
 import { MAIN_PAGES, NAV_GROUPS, locate, pageHref } from "../../lib/navigation";
 import { setSidebarSmall, useSidebarSmall } from "../../lib/sidebar";
+import Logo from "../Logo";
 import AccountMenu from "./AccountMenu";
 import DatabaseSwitcher from "./DatabaseSwitcher";
 import SectionNav from "./SectionNav";
 import styles from "./Header.module.css";
-
-function Mark() {
-  return (
-    <svg width="24" height="24" viewBox="0 0 28 28" aria-hidden="true">
-      <rect width="28" height="28" rx="9" fill="var(--c-button)" />
-      <path
-        d="M5 15h4l3-7 4 13 3-6h4"
-        fill="none"
-        stroke="var(--c-button-text)"
-        strokeWidth="2.4"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
 
 function Icon({ path }: { path: string }) {
   return (
@@ -74,7 +59,7 @@ export default function Header() {
     <header className={styles.header}>
       <div className={styles.top}>
         <Link href="/" className={styles.logo} aria-label="PG Vitals, all databases">
-          <Mark />
+          <Logo />
           <span>PG Vitals</span>
         </Link>
         <button

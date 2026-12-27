@@ -2,7 +2,7 @@
 
 <div align="center">
 
-**Real-time PostgreSQL performance telemetry, root-cause diagnostics, index simulation, and automated remediation.**
+**Watches PostgreSQL databases, tells you when something goes wrong, and shows the session, query or setting behind it.**
 
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.0+-blue.svg)](https://www.typescriptlang.org/)
 [![Next.js](https://img.shields.io/badge/Next.js-14-black.svg)](https://nextjs.org/)
@@ -18,13 +18,13 @@
 ## ⚡ Highlights & Key Capabilities
 
 - **🔴 Session Monitoring, Live and in the Past**: Connections, blocked sessions and the main problem with its cause and fix, now or at any moment on the time bar.
-- **🔒 Lock Tree Analysis & 1-Click Blocker Termination**: Instant identification of root blocker sessions and cascading lock storm sentinels with safe `pg_terminate_backend` execution.
-- **⚡ Query Optimization & Tail Latencies (P95/P99)**: Continuous `pg_stat_statements` delta tracking, log-normal P95/P99 latency modeling, and disk vs. CPU I/O stall classification (`track_io_timing`).
-- **💡 Index Advisor & HypoPG Hypothetical Simulation**: Scan for unused, invalid (`indisvalid = false`), redundant, and bloated indexes, with zero-risk in-memory query planner simulation using HypoPG before creating physical indexes.
-- **🔍 EXPLAIN Plan Regression Visualizer**: Multi-factor cost change alerts, dropped index detection, and side-by-side visual diffs comparing baseline vs. regressed query execution trees.
-- **🧹 VACUUM & Storage Health Sentinel**: Real-time table bloat tracking, Transaction ID (XID) wraparound monitors, Heap-Only Tuple (HOT) update ratio tuners, and autovacuum worker starvation guards.
-- **📡 Multi-Channel Alerting & Slack ChatOps**: Instant alerting across Slack, PagerDuty, Microsoft Teams, Email, and Webhooks, with interactive in-channel blocker termination cards.
-- **🛡️ Minimal Target Database Overhead**: Non-intrusive read-only transactions, LRU connection pooling with 3-minute idle eviction, query comment/PII redaction, and AES-256-GCM envelope encryption.
+- **🔒 Blocking Sessions**: The session that blocks the others on top of a tree, with the SQL to end it.
+- **⚡ Queries**: Their speed in any period, compared with just before, yesterday or last week.
+- **💡 Indexes**: Missing, unused, redundant, invalid and bloated ones. HypoPG tests a new index without creating it.
+- **🔍 Query Plans**: Tells you when PostgreSQL switches to a worse plan, and what changed.
+- **🧹 Vacuum, Storage and Replication**: Dead rows, wasted space, transaction IDs, replicas that are behind and slots that keep WAL.
+- **📡 Alerts**: Slack, PagerDuty, Microsoft Teams, email and signed webhooks, with one message per problem.
+- **🛡️ Careful with Your Database**: Read-only transactions, at most two connections as a rule, encrypted addresses, and values removed from saved SQL.
 
 ---
 
@@ -75,7 +75,7 @@ Explore the complete PG Vitals documentation suite:
 | 📖 **[User Manual & Operations Guide](docs/USER_MANUAL.md)** | Deep dive into every feature: lock trees, index advisor, HypoPG, EXPLAIN regression diffs, and VACUUM health. |
 | 🏗️ **[System Architecture](docs/ARCHITECTURE.md)** | Technical design: monorepo layout, TimescaleDB hypertables, BullMQ queues, and in-memory SSE broadcaster. |
 | 🔌 **[API Reference](docs/API_REFERENCE.md)** | Fastify REST endpoints, SSE streams, payload schemas, and OpenAPI 3.1 documentation. |
-| 🛡️ **[Read-Only User Setup Guide](READONLY_USER_SETUP.md)** | Copy-paste SQL scripts to create the `pgvitals_monitor` role on PostgreSQL 10–18+. |
+| 🛡️ **[Read-Only User Setup Guide](READONLY_USER_SETUP.md)** | Copy-paste SQL scripts to create the `pgvitals_monitor` role on PostgreSQL 13 and newer. |
 | 🔐 **[Clerk Authentication Setup](docs/clerk_auth_setup.md)** | Guide for enabling Clerk multi-tenant authentication, organizations, and user roles. |
 | 🚢 **[Production Deployment Guide](deployment_guide.md)** | Comprehensive production guide for Linux/PM2, Nginx reverse proxy, and Jenkins CI/CD pipeline. |
 
@@ -113,9 +113,9 @@ pnpm lint             # Run ESLint across all packages
 
 ## 🔒 Security & Privacy
 
-- **Safe Read-Only Transactions**: Monitoring queries run with `SET default_transaction_read_only = on` and $3\text{s}$ timeouts.
-- **Encrypted Credentials**: Monitored database connection strings are encrypted at rest using **AES-256-GCM** authenticated envelope encryption.
-- **SQL Sanitization**: Query literals are parameterized via `pg_stat_statements`, and comments (`-- token=...`, `/* password */`), JSON credentials, and array literals are scrubbed before storage.
+- **Read-only**: Checks run in read-only transactions, and PG Vitals gives up on one after 15 seconds at the latest.
+- **Encrypted addresses**: Connection strings are encrypted with AES-256-GCM before they are saved.
+- **Values removed from SQL**: `pg_stat_statements` replaces them, and PG Vitals does it for running queries, as far as it recognizes them.
 
 ---
 
