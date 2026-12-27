@@ -1,387 +1,235 @@
 /* ===================================================================
-   PG Vitals — GUC Configuration Advisor (PGTune Engine)
-   Calculates optimal PostgreSQL server settings based on hardware
-   capacity and workload profile, compares against live pg_settings,
-   and generates production-safe ALTER SYSTEM and postgresql.conf scripts.
+   Configuration Advisor — compares PostgreSQL's settings with values
+   that suit the server's memory, CPU, disk and use. Sizes and times are
+   compared as such, so 524288 pages and 4GB are equal.
    =================================================================== */
 
-export type WorkloadType = "web" | "oltp" | "dw" | "mixed" | "desktop";
-export type DiskType = "ssd" | "hdd" | "san";
+export const WORKLOADS = ["web", "oltp", "dw", "mixed", "desktop"] as const;
+export const DISKS = ["ssd", "hdd", "san"] as const;
+export const HOSTS = ["self", "rds", "azure", "digitalocean", "managed"] as const;
+export type WorkloadType = (typeof WORKLOADS)[number];
+export type DiskType = (typeof DISKS)[number];
+/** Who runs the server. It decides how settings are changed. */
+export type HostKind = (typeof HOSTS)[number];
 
 export interface HardwareProfile {
   totalRamGb: number;
   cpuCores: number;
   diskType: DiskType;
   workloadType: WorkloadType;
-  maxConnections?: number;
-  pgVersion?: number; // e.g. 14, 15, 16, 17
+  maxConnections: number;
 }
 
 export interface LiveSetting {
   name: string;
   setting: string;
   unit: string | null;
-  category: string;
-  context: string; // 'postmaster' | 'sighup' | 'user' | etc.
-  bootVal: string | null;
-  resetVal: string | null;
-  shortDesc: string | null;
-}
-
-export interface GucRecommendation {
-  name: string;
-  category: "memory" | "wal" | "storage" | "parallelism" | "diagnostics";
-  currentValue: string;
-  currentValueFormatted: string;
-  recommendedValue: string;
-  recommendedValueFormatted: string;
-  status: "optimal" | "warning" | "critical" | "info";
-  restartRequired: boolean;
+  /** 'postmaster' needs a restart. */
   context: string;
+}
+
+export type Category = "memory" | "wal" | "storage" | "parallelism" | "diagnostics";
+
+export interface SettingAdvice {
+  name: string;
+  category: Category;
+  /** As people write it: 4GB, 15min, on. */
+  current: string;
+  restartRequired: boolean;
+  /** What the setting does. */
+  about: string;
+  /** Null without a profile, or when the current value is fine. */
+  recommended: string | null;
+  /** The same in the unit of pg_settings, which managed databases ask for. */
+  recommendedRaw: string | null;
   unit: string | null;
-  reason: string;
+  status: "optimal" | "info" | "warning" | "critical" | "unknown";
+  /** Not for everyone: what can go wrong with it. */
+  risk: string | null;
 }
 
-export interface GucAdviceReport {
-  profile: HardwareProfile;
-  summary: {
-    totalEvaluated: number;
-    optimalCount: number;
-    warningCount: number;
-    criticalCount: number;
-    restartRequiredCount: number;
-  };
-  recommendations: GucRecommendation[];
-  alterSystemSql: string;
-  postgresqlConfSnippet: string;
+/* ---- Units ---- */
+
+const BYTES: Record<string, number> = { B: 1, kB: 1024, MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 };
+const MILLISECONDS: Record<string, number> = { us: 0.001, ms: 1, s: 1000, min: 60_000, h: 3_600_000, d: 86_400_000 };
+
+/** A setting as bytes, milliseconds or a plain number. Null when it isn't one. */
+export function toBase(value: string, unit: string | null = null): number | null {
+  const match = value.trim().match(/^(-?[0-9.]+)\s*([a-zA-Z]*)$/);
+  if (!match) return null;
+  const number = parseFloat(match[1]);
+  if (Number.isNaN(number)) return null;
+  // Special values such as -1 have no unit
+  if (number < 0) return number;
+  // "8kB" is a unit of pg_settings: pages
+  const [, times, name] = (match[2] || unit || "").match(/^(\d*)([a-zA-Z]*)$/) ?? [];
+  if (!name) return number;
+  const factor = BYTES[name] ?? MILLISECONDS[name];
+  return factor === undefined ? null : number * factor * (times ? Number(times) : 1);
 }
 
-/**
- * Normalizes memory strings (e.g., '128MB', '16GB', '8192kB', '4096', etc.) to megabytes for comparison.
- */
-export function parseMemoryToMb(val: string, unit: string | null = null): number {
-  if (!val) return 0;
-  const clean = val.trim().toLowerCase();
+const inUnits = (value: number, units: Record<string, number>) => {
+  // The largest unit without a fraction, because older versions refuse 12.8GB
+  const [name, factor] = Object.entries(units).filter(([, f]) => f >= 1 && Number.isInteger(value / f)).pop() ?? Object.entries(units)[0];
+  return `${value / factor}${name}`;
+};
 
-  // If unit is explicitly provided from pg_settings (e.g. '8kB', '16kB', 'kB', 'MB', 'GB')
-  const numMatch = clean.match(/^([0-9.]+)\s*([a-z]*)$/);
-  if (!numMatch) return 0;
-
-  const rawNum = parseFloat(numMatch[1]);
-  const rawUnit = numMatch[2] || (unit ? unit.toLowerCase() : "");
-
-  if (rawUnit === "8kb") return (rawNum * 8) / 1024;
-  if (rawUnit === "16kb") return (rawNum * 16) / 1024;
-  if (rawUnit === "kb" || rawUnit === "k") return rawNum / 1024;
-  if (rawUnit === "mb" || rawUnit === "m") return rawNum;
-  if (rawUnit === "gb" || rawUnit === "g") return rawNum * 1024;
-  if (rawUnit === "tb" || rawUnit === "t") return rawNum * 1024 * 1024;
-
-  // Assume 8kB pages if no unit on standard buffer settings like shared_buffers
-  return (rawNum * 8) / 1024;
+/** 524288 pages → "4GB", 900 s → "15min" */
+export function formatSetting(value: string, unit: string | null): string {
+  if (!unit) return value;
+  const base = toBase(value, unit);
+  if (base === null || base < 0) return value;
+  if (base === 0) return "0";
+  return inUnits(base, unit.replace(/^\d+/, "") in BYTES ? BYTES : MILLISECONDS);
 }
 
-/**
- * Formats megabytes into a human-readable PostgreSQL unit string (e.g., '4GB', '256MB', '64kB').
- */
-export function formatMb(mb: number): string {
-  if (mb >= 1024 && mb % 1024 === 0) {
-    return `${Math.round(mb / 1024)}GB`;
-  }
-  if (mb >= 1024) {
-    return `${(mb / 1024).toFixed(1)}GB`;
-  }
-  if (mb >= 1) {
-    return `${Math.round(mb)}MB`;
-  }
-  return `${Math.round(mb * 1024)}kB`;
-}
+/** Round numbers, a little lower: 819 MB → 768MB, 3276 MB → 3GB */
+const mb = (value: number) => {
+  const step = Math.max(1, 2 ** Math.floor(Math.log2(value)) / 8);
+  const round = Math.floor(value / step) * step;
+  return round >= 1024 && round % 1024 === 0 ? `${round / 1024}GB` : `${round}MB`;
+};
 
-/**
- * Computes optimal settings based on hardware profile and PostgreSQL best practices.
- */
+/* ---- Values ---- */
+
+/** Values that suit a server which only runs PostgreSQL. */
 export function computeOptimalSettings(profile: HardwareProfile): Record<string, string> {
-  const ramMb = profile.totalRamGb * 1024;
-  const cores = Math.max(1, profile.cpuCores);
-  const maxConns = profile.maxConnections || (profile.workloadType === "dw" ? 40 : profile.workloadType === "web" ? 200 : 100);
+  const { workloadType: workload, diskType: disk, maxConnections } = profile;
+  const ram = profile.totalRamGb * 1024;
+  const cores = Math.max(1, Math.floor(profile.cpuCores));
+  const warehouse = workload === "dw";
+  const desktop = workload === "desktop";
+  const fast = disk !== "hdd";
 
-  // 1. Memory Settings
-  let sharedBuffersMb: number;
-  let effectiveCacheSizeMb: number;
-  let maintenanceWorkMemMb: number;
-  let workMemMb: number;
-
-  switch (profile.workloadType) {
-    case "dw":
-      sharedBuffersMb = Math.min(ramMb * 0.4, 32 * 1024);
-      effectiveCacheSizeMb = ramMb * 0.75;
-      maintenanceWorkMemMb = Math.min(ramMb * 0.1, 4 * 1024);
-      workMemMb = Math.max(4, Math.floor((ramMb - sharedBuffersMb) / (maxConns * 2)));
-      break;
-    case "desktop":
-      sharedBuffersMb = Math.min(ramMb * 0.15, 1024);
-      effectiveCacheSizeMb = ramMb * 0.5;
-      maintenanceWorkMemMb = Math.min(ramMb * 0.05, 512);
-      workMemMb = Math.max(4, Math.floor((ramMb - sharedBuffersMb) / (maxConns * 4)));
-      break;
-    case "web":
-    case "oltp":
-    case "mixed":
-    default:
-      // Standard recommended 25% of RAM, capped around 16-32GB for NUMA and OS caching
-      sharedBuffersMb = Math.min(ramMb * 0.25, 16 * 1024);
-      effectiveCacheSizeMb = ramMb * 0.75;
-      maintenanceWorkMemMb = Math.min(ramMb * 0.05, 2 * 1024);
-      workMemMb = Math.max(4, Math.floor((ramMb - sharedBuffersMb) / (maxConns * 3)));
-      break;
-  }
-
-  // Cap work_mem to reasonable limits to prevent OOM
-  workMemMb = Math.min(workMemMb, 1024);
-
-  // WAL buffers: 3% of shared_buffers up to 16MB (Postgres 14+ default max) or 64MB
-  const walBuffersMb = Math.min(64, Math.max(16, Math.floor(sharedBuffersMb * 0.03)));
-
-  // Checkpoint & WAL sizing
-  const minWalSizeMb = profile.workloadType === "dw" ? 4 * 1024 : Math.min(2 * 1024, Math.max(512, Math.floor(ramMb * 0.05)));
-  const maxWalSizeMb = profile.workloadType === "dw" ? 16 * 1024 : Math.min(8 * 1024, Math.max(2 * 1024, minWalSizeMb * 4));
-
-  // Storage / Planner Cost
-  const isSsd = profile.diskType === "ssd" || profile.diskType === "san";
-  const randomPageCost = isSsd ? "1.1" : "4.0";
-  const effectiveIoConcurrency = isSsd ? (profile.diskType === "san" ? "300" : "200") : "2";
-
-  // Parallelism
-  const maxWorkerProcesses = cores.toString();
-  const maxParallelWorkers = cores.toString();
-  const maxParallelWorkersPerGather = Math.min(4, Math.max(1, Math.floor(cores / 2))).toString();
+  const shared = Math.floor(Math.min(ram * (warehouse ? 0.4 : desktop ? 0.15 : 0.25), (warehouse ? 32 : desktop ? 1 : 16) * 1024));
+  const workMem = Math.floor((ram - shared) / (maxConnections * (warehouse ? 2 : desktop ? 4 : 3)));
+  const minWal = warehouse ? 4096 : Math.floor(Math.min(2048, Math.max(512, ram * 0.05)));
 
   return {
-    shared_buffers: formatMb(sharedBuffersMb),
-    effective_cache_size: formatMb(effectiveCacheSizeMb),
-    maintenance_work_mem: formatMb(maintenanceWorkMemMb),
-    work_mem: formatMb(workMemMb),
-    wal_buffers: formatMb(walBuffersMb),
-    min_wal_size: formatMb(minWalSizeMb),
-    max_wal_size: formatMb(maxWalSizeMb),
+    shared_buffers: mb(shared),
+    effective_cache_size: mb(Math.floor(ram * (desktop ? 0.5 : 0.75))),
+    maintenance_work_mem: mb(Math.max(64, Math.floor(Math.min(ram * (warehouse ? 0.1 : 0.05), warehouse ? 4096 : desktop ? 512 : 2048)))),
+    work_mem: mb(Math.min(1024, Math.max(4, workMem))),
+    wal_buffers: "16MB",
+    min_wal_size: mb(minWal),
+    max_wal_size: mb(warehouse ? 16384 : Math.min(8192, Math.max(2048, minWal * 4))),
     checkpoint_completion_target: "0.9",
-    checkpoint_timeout: profile.workloadType === "dw" ? "30min" : "15min",
-    default_statistics_target: profile.workloadType === "dw" ? "500" : "100",
-    random_page_cost: randomPageCost,
-    effective_io_concurrency: effectiveIoConcurrency,
-    max_worker_processes: maxWorkerProcesses,
-    max_parallel_workers: maxParallelWorkers,
-    max_parallel_workers_per_gather: maxParallelWorkersPerGather,
+    checkpoint_timeout: warehouse ? "30min" : "15min",
+    default_statistics_target: warehouse ? "500" : "100",
+    random_page_cost: fast ? "1.1" : "4",
+    effective_io_concurrency: disk === "san" ? "300" : fast ? "200" : "2",
+    max_worker_processes: String(Math.max(8, cores)),
+    max_parallel_workers: String(cores),
+    max_parallel_workers_per_gather: String(Math.min(4, Math.max(1, Math.floor(cores / 2)))),
     track_io_timing: "on",
-    idle_in_transaction_session_timeout: "60000", // 60s in ms
-    autovacuum_vacuum_cost_limit: isSsd ? "2000" : "200",
+    idle_in_transaction_session_timeout: "10min",
+    autovacuum_vacuum_cost_limit: fast ? "2000" : "200",
     autovacuum_max_workers: cores >= 8 ? "5" : "3",
   };
 }
 
-/**
- * Generates an end-to-end GUC advice report comparing live database settings with optimal targets.
- */
-export function generateGucReport(
-  profile: HardwareProfile,
-  liveSettings: LiveSetting[]
-): GucAdviceReport {
-  const liveMap = new Map<string, LiveSetting>();
-  for (const s of liveSettings) {
-    liveMap.set(s.name, s);
-  }
+type Judge = (current: number, target: number, profile: HardwareProfile) => SettingAdvice["status"];
+const atLeast: Judge = (current, target) => (current >= target * 0.95 ? "optimal" : "info");
+/** Off by less than this is no reason to change it. */
+const near = (part: number, status: SettingAdvice["status"]): Judge => (current, target) =>
+  Math.abs(current - target) <= target * part ? "optimal" : status;
+const memoryPerTask: Judge = (current, target) => (current < target * 0.25 ? "warning" : current > target * 4 ? "info" : "optimal");
 
-  const optimal = computeOptimalSettings(profile);
-  const recommendations: GucRecommendation[] = [];
+const SETTINGS: Record<string, { category: Category; about: string; judge: Judge; risk?: (current: number, target: number) => string | null }> = {
+  shared_buffers: {
+    category: "memory", about: "PostgreSQL's own cache. About a quarter of the memory leaves enough for the cache of the operating system.",
+    judge: (current, target) => (current <= 128 * BYTES.MB && target > 512 * BYTES.MB ? "critical" : near(0.3, "warning")(current, target, null as never)),
+  },
+  effective_cache_size: {
+    category: "memory", about: "How much memory the planner expects for caching. It reserves nothing, but a low value makes index scans look expensive.",
+    judge: near(0.3, "info"),
+  },
+  work_mem: {
+    category: "memory", about: "Memory for each sort or hash. One query can use it several times, so a high value with many connections can use up the memory.",
+    judge: memoryPerTask,
+  },
+  maintenance_work_mem: {
+    category: "memory", about: "Memory for VACUUM and CREATE INDEX. Each autovacuum worker can use this much.",
+    judge: memoryPerTask,
+  },
+  wal_buffers: { category: "wal", about: "Memory for changes before they are written to the WAL.", judge: atLeast },
+  min_wal_size: { category: "wal", about: "WAL files kept for reuse, so that new ones aren't created all the time.", judge: atLeast },
+  max_wal_size: {
+    category: "wal", about: "How much WAL can collect before a checkpoint starts early. Early checkpoints write more.",
+    judge: atLeast,
+    risk: (current, target) => `Needs up to ${inUnits(target - (target % BYTES.MB), BYTES)} of disk space for WAL, and recovery after a crash takes longer.`,
+  },
+  checkpoint_completion_target: {
+    category: "wal", about: "Spreads the writes of a checkpoint over the time until the next one.",
+    judge: (current) => (current < 0.8 ? "warning" : "optimal"),
+  },
+  checkpoint_timeout: { category: "wal", about: "The longest time between two checkpoints. Longer means fewer writes, but a longer recovery after a crash.", judge: atLeast },
+  random_page_cost: {
+    category: "storage", about: "What the planner thinks a random read costs, compared with reading in order. On an SSD both are nearly equal.",
+    judge: (current, target) => (target < 2 ? (current >= 3 ? "warning" : current > 2 ? "info" : "optimal") : current < 2 ? "info" : "optimal"),
+  },
+  effective_io_concurrency: { category: "storage", about: "How many reads the disk can do at once.", judge: atLeast },
+  default_statistics_target: { category: "storage", about: "How many rows ANALYZE looks at. More makes better plans for uneven data, and ANALYZE slower.", judge: atLeast },
+  max_worker_processes: {
+    category: "parallelism", about: "All background processes together, also those of extensions and logical replication.", judge: atLeast,
+    risk: () => "Needs a restart. Set it on every replica first: a replica with a lower value doesn't start.",
+  },
+  max_parallel_workers: { category: "parallelism", about: "Workers that parallel queries can use together.", judge: atLeast },
+  max_parallel_workers_per_gather: { category: "parallelism", about: "Workers that one step of a query can use.", judge: atLeast },
+  track_io_timing: {
+    category: "diagnostics", about: "Measures how long reads and writes take, so that PG Vitals can show slow disks.",
+    judge: (current) => (current ? "optimal" : "warning"),
+  },
+  idle_in_transaction_session_timeout: {
+    category: "diagnostics", about: "Ends sessions that leave a transaction open. Those keep locks and stop VACUUM from cleaning up.",
+    judge: (current) => (current > 0 ? "optimal" : "info"),
+    risk: () => "It applies to every application on the server. One that waits this long inside a transaction loses its connection.",
+  },
+  autovacuum_vacuum_cost_limit: { category: "diagnostics", about: "How much autovacuum can do before it pauses. All workers share it.", judge: atLeast },
+  autovacuum_max_workers: { category: "diagnostics", about: "How many tables autovacuum can clean at the same time.", judge: atLeast },
+};
 
-  for (const [name, targetVal] of Object.entries(optimal)) {
-    const live = liveMap.get(name);
-    const currentValue = live ? live.setting : "default";
-    const context = live?.context || "sighup";
-    const restartRequired = context === "postmaster";
-    const unit = live?.unit || null;
+/** What to read from pg_settings. */
+export const SETTING_NAMES = [...Object.keys(SETTINGS), "max_connections", "vacuum_cost_limit"];
 
-    let category: GucRecommendation["category"] = "memory";
-    let reason = "";
+const comparable = (value: string, unit: string | null) => (value === "on" ? 1 : value === "off" ? 0 : toBase(value, unit));
 
-    switch (name) {
-      case "shared_buffers":
-        category = "memory";
-        reason = `Dedicated database cache. 25% of total system RAM allows PostgreSQL to buffer hot pages while leaving RAM for the operating system page cache.`;
-        break;
-      case "effective_cache_size":
-        category = "memory";
-        reason = `Planner estimate of total memory available for disk caching (RAM + OS cache). Informs the planner whether index scans will fit in memory.`;
-        break;
-      case "work_mem":
-        category = "memory";
-        reason = `Memory allocated per complex sort/hash operation. Sized to allow fast in-memory sorting without risking out-of-memory (OOM) killer crashes under max concurrency.`;
-        break;
-      case "maintenance_work_mem":
-        category = "memory";
-        reason = `Memory allocated for maintenance operations: VACUUM, CREATE INDEX, and ALTER TABLE. Accelerates autovacuum and index creation significantly.`;
-        break;
-      case "wal_buffers":
-        category = "wal";
-        reason = `Write-Ahead Logging buffer space in shared memory. Adequate sizing avoids premature WAL disk writes during high-throughput transactions.`;
-        break;
-      case "min_wal_size":
-      case "max_wal_size":
-        category = "wal";
-        reason = `Defines the WAL segment retention window between checkpoints. Sized to absorb write spikes without thrashing disk space.`;
-        break;
-      case "checkpoint_completion_target":
-        category = "wal";
-        reason = `Spreads checkpoint I/O over 90% of the checkpoint interval to smooth out write I/O spikes and avoid storage starvation.`;
-        break;
-      case "checkpoint_timeout":
-        category = "wal";
-        reason = `Maximum time between automatic WAL checkpoints. A 15–30 minute window balances crash recovery time and write performance.`;
-        break;
-      case "random_page_cost":
-        category = "storage";
-        reason = `Planner cost ratio of non-sequential to sequential disk page fetches. SSDs should use 1.1 (near-equal access time), preventing unwarranted sequential scans.`;
-        break;
-      case "effective_io_concurrency":
-        category = "storage";
-        reason = `Number of concurrent asynchronous disk I/O requests the underlying storage subsystem can service simultaneously. High on SSD/NVMe/SAN.`;
-        break;
-      case "default_statistics_target":
-        category = "storage";
-        reason = `Sample size for ANALYZE statistics. Higher values create more detailed planner histograms for complex join/filter selectivity.`;
-        break;
-      case "max_worker_processes":
-      case "max_parallel_workers":
-      case "max_parallel_workers_per_gather":
-        category = "parallelism";
-        reason = `Enables CPU parallel query execution across available hardware cores for large aggregations and sequential scans.`;
-        break;
-      case "track_io_timing":
-        category = "diagnostics";
-        reason = `Enables measuring block read and write times in pg_stat_statements. Vital for identifying disk bottlenecks with minimal overhead.`;
-        break;
-      case "idle_in_transaction_session_timeout":
-        category = "diagnostics";
-        reason = `Terminates connections that have opened a transaction and abandoned it after 60 seconds, preventing table bloat and XID wraparound.`;
-        break;
-      case "autovacuum_vacuum_cost_limit":
-      case "autovacuum_max_workers":
-        category = "diagnostics";
-        reason = `Prevents autovacuum worker starvation on write-heavy databases by increasing throttle limits and parallel worker allocation.`;
-        break;
-    }
+/** Without a profile, only the current values. Settings that this server doesn't have are left out. */
+export function adviseSettings(live: LiveSetting[], profile: HardwareProfile | null): SettingAdvice[] {
+  const byName = new Map(live.map((s) => [s.name, s]));
+  const targets = profile && computeOptimalSettings(profile);
+  return Object.entries(SETTINGS).flatMap(([name, { category, about, judge, risk }]): SettingAdvice[] => {
+    const found = byName.get(name);
+    if (!found) return [];
+    // -1 means: the same as for a manual VACUUM
+    const inherited = name === "autovacuum_vacuum_cost_limit" && found.setting === "-1" ? byName.get("vacuum_cost_limit") : undefined;
+    const { setting, unit } = inherited ?? found;
+    const base = { name, category, about, unit, current: formatSetting(setting, unit), restartRequired: found.context === "postmaster" };
+    const nothing = { recommended: null, recommendedRaw: null, risk: null };
 
-    // Evaluate status
-    let status: GucRecommendation["status"] = "optimal";
-
-    if (name === "shared_buffers") {
-      const curMb = parseMemoryToMb(currentValue, unit);
-      const targetMb = parseMemoryToMb(targetVal);
-      if (curMb <= 128 && targetMb > 512) {
-        status = "critical"; // Default 128MB on production machine
-      } else if (Math.abs(curMb - targetMb) / targetMb > 0.3) {
-        status = "warning";
-      }
-    } else if (name === "random_page_cost") {
-      const cur = parseFloat(currentValue);
-      const target = parseFloat(targetVal);
-      if (profile.diskType === "ssd" && cur >= 3.5) {
-        status = "warning"; // 4.0 on SSD causes unnecessary Seq Scans
-      }
-    } else if (name === "track_io_timing") {
-      if (currentValue.toLowerCase() === "off") {
-        status = "warning";
-      }
-    } else if (name === "checkpoint_completion_target") {
-      const cur = parseFloat(currentValue);
-      if (cur < 0.8) {
-        status = "warning";
-      }
-    } else if (name === "work_mem" || name === "maintenance_work_mem") {
-      const curMb = parseMemoryToMb(currentValue, unit);
-      const targetMb = parseMemoryToMb(targetVal);
-      if (curMb < targetMb * 0.25) {
-        status = "warning";
-      }
-    } else {
-      if (currentValue.toLowerCase() !== targetVal.toLowerCase()) {
-        status = "info";
-      }
-    }
-
-    recommendations.push({
-      name,
-      category,
-      currentValue,
-      currentValueFormatted: formatValue(name, currentValue, unit),
-      recommendedValue: targetVal,
-      recommendedValueFormatted: targetVal,
-      status,
-      restartRequired,
-      context,
-      unit,
-      reason,
-    });
-  }
-
-  // Generate ALTER SYSTEM script
-  const alterStatements = recommendations
-    .filter((r) => r.status !== "optimal")
-    .map((r) => `ALTER SYSTEM SET ${r.name} = '${r.recommendedValue}';`)
-    .join("\n");
-
-  const alterSystemSql = `-- PG Vitals Automated GUC Recommendations
--- Hardware Profile: ${profile.totalRamGb}GB RAM, ${profile.cpuCores} Cores, ${profile.diskType.toUpperCase()} Disk, ${profile.workloadType.toUpperCase()} Workload
-${alterStatements}
-
--- Reload non-restart parameters immediately:
-SELECT pg_reload_conf();
--- (Note: Settings marked as requiring restart will take effect on next PostgreSQL service restart)`;
-
-  // Generate postgresql.conf block
-  const confLines = recommendations
-    .map((r) => `${r.name} = '${r.recommendedValue}'\t# ${r.reason.slice(0, 70)}...`)
-    .join("\n");
-
-  const postgresqlConfSnippet = `# -------------------------------------------------------------
-# PG Vitals Recommended postgresql.conf Settings
-# Profile: ${profile.totalRamGb}GB RAM, ${profile.cpuCores} Cores, ${profile.diskType.toUpperCase()}, ${profile.workloadType.toUpperCase()}
-# Generated: ${new Date().toISOString()}
-# -------------------------------------------------------------
-${confLines}`;
-
-  const summary = {
-    totalEvaluated: recommendations.length,
-    optimalCount: recommendations.filter((r) => r.status === "optimal").length,
-    warningCount: recommendations.filter((r) => r.status === "warning").length,
-    criticalCount: recommendations.filter((r) => r.status === "critical").length,
-    restartRequiredCount: recommendations.filter((r) => r.restartRequired && r.status !== "optimal").length,
-  };
-
-  return {
-    profile,
-    summary,
-    recommendations,
-    alterSystemSql,
-    postgresqlConfSnippet,
-  };
+    const current = comparable(setting, unit);
+    const target = targets && comparable(targets[name], null);
+    if (!profile || !targets || target === null || current === null) return [{ ...base, ...nothing, status: "unknown" }];
+    const status = judge(current, target, profile);
+    if (status === "optimal") return [{ ...base, ...nothing, status }];
+    const one = unit ? toBase("1", unit)! : 1;
+    return [{
+      ...base, status,
+      recommended: targets[name],
+      recommendedRaw: unit ? String(Math.round(target / one)) : targets[name],
+      risk: risk?.(current, target) ?? null,
+    }];
+  });
 }
 
-function formatValue(name: string, val: string, unit: string | null): string {
-  if (!val) return "default";
-  if (unit && unit.toLowerCase() === "8kb") {
-    const mb = (parseFloat(val) * 8) / 1024;
-    return formatMb(mb);
-  }
-  if (unit && unit.toLowerCase() === "kb") {
-    const mb = parseFloat(val) / 1024;
-    return formatMb(mb);
-  }
-  if (unit && unit.toLowerCase() === "ms") {
-    return `${val}ms`;
-  }
-  if (unit) {
-    return `${val}${unit}`;
-  }
-  return val;
+/* ---- Host ---- */
+
+/** Who runs the server, from its address and the settings that only their servers have. */
+export function detectHost(hostname: string, hints: { rds: boolean; azure: boolean; managed: boolean }): HostKind {
+  const host = hostname.toLowerCase();
+  if (hints.rds || /\.rds\.amazonaws\.com(\.cn)?$/.test(host)) return "rds";
+  if (hints.azure || /\.postgres\.(cosmos\.)?(database\.)?azure\.com$/.test(host) || /\.postgres\.database\.\w+\.\w+$/.test(host)) return "azure";
+  if (/\.ondigitalocean\.com$/.test(host)) return "digitalocean";
+  if (hints.managed || /\.(supabase\.(co|com)|neon\.tech|aivencloud\.com|render\.com|rlwy\.net)$/.test(host)) return "managed";
+  return "self";
 }

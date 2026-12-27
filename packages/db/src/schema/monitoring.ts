@@ -102,4 +102,7 @@ export const rootCauseHints = pgTable("root_cause_hints", {
   detectedAt: timestamp("detected_at", { withTimezone: true })
     .defaultNow()
     .notNull(),
-});
+}, (table) => [
+  index("idx_root_cause_hints_db_time").on(table.monitoredDbId, table.detectedAt),
+  index("idx_root_cause_hints_snapshot").on(table.snapshotId),
+]);

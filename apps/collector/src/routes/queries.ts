@@ -9,8 +9,8 @@ import { captureExplain } from "../collector/explain-capture.js";
 import { estimatePercentiles } from "../collector/percentile-calculator.js";
 import { authMiddleware, requireRole } from "../middleware/auth.js";
 import { getLimits, requireFeature } from "../middleware/plan-limits.js";
-import { analyzePlanRegression } from "../collector/plan-regression-collector.js";
-import { optimizeQueryWithAi } from "../collector/ai-query-optimizer.js";
+import { analyzePlanRegression, costliestTable } from "../collector/plan-regression-collector.js";
+import { AiError, aiProvider, analyzeQueryWithRules, optimizeQueryWithAi } from "../collector/ai-query-optimizer.js";
 import { parsePeriod, type PeriodQuerystring } from "../lib/period.js";
 import { compareWindows, meanTimeTrends, querySeries, queryWindow, type WindowQuery, type WindowSort } from "../collector/query-windows.js";
 
@@ -596,6 +596,7 @@ export default async function queryRoutes(app: FastifyInstance): Promise<void> {
                 planShapeHash: plan.planShapeHash,
                 estimatedCost: plan.estimatedCost,
                 planFlags: plan.planFlags as Record<string, unknown> | null,
+                table: costliestTable(plan.planJson),
               }
             );
             if (regressionAnalysis?.isRegression) {
@@ -851,49 +852,36 @@ export default async function queryRoutes(app: FastifyInstance): Promise<void> {
     }
   );
 
-  /**
-   * POST /api/databases/:id/queries/ai-optimize
-   * AI-Powered Query Explainer & Rewriter
-   */
+  /** GET — who would receive a query sent to ai-optimize. */
+  app.get<{ Params: { id: string } }>("/api/databases/:id/queries/ai-provider", { preHandler: [authMiddleware] }, async (request, reply) => {
+    if (!(await verifyDbOwnership(request.params.id, request.auth.orgId))) {
+      return reply.status(404).send({ error: "Database not found" });
+    }
+    return reply.send({ provider: aiProvider() });
+  });
+
+  /** POST — advice for one query. `rulesOnly` keeps it on this server. */
   app.post<{
     Params: { id: string };
-    Body: {
-      queryText: string;
-      planJson?: any;
-      meanLatencyMs?: number;
-      calls?: number;
-    };
-  }>(
-    "/api/databases/:id/queries/ai-optimize",
-    { preHandler: [authMiddleware] },
-    async (request, reply) => {
-      try {
-        const { id } = request.params;
-        const orgId = request.auth.orgId;
-
-        if (!(await verifyDbOwnership(id, orgId))) {
-          return reply.status(404).send({ error: "Database not found" });
-        }
-
-        const { queryText, planJson, meanLatencyMs, calls } = request.body || {};
-        if (!queryText || typeof queryText !== "string" || !queryText.trim()) {
-          return reply.status(400).send({ error: "queryText is required" });
-        }
-
-        const result = await optimizeQueryWithAi({
-          queryText,
-          planJson,
-          meanLatencyMs,
-          calls,
-        });
-
-        return reply.send(result);
-      } catch (err: any) {
-        request.log.error({ err }, "Failed to optimize query with AI");
-        return reply.status(500).send({ error: "Failed to optimize query with AI" });
-      }
+    Body: { queryText?: unknown; planJson?: unknown; meanLatencyMs?: unknown; calls?: unknown; rulesOnly?: unknown } | undefined;
+  }>("/api/databases/:id/queries/ai-optimize", { preHandler: [authMiddleware] }, async (request, reply) => {
+    if (!(await verifyDbOwnership(request.params.id, request.auth.orgId))) {
+      return reply.status(404).send({ error: "Database not found" });
     }
-  );
+    const { queryText, planJson, meanLatencyMs, calls, rulesOnly } = request.body ?? {};
+    if (typeof queryText !== "string" || !queryText.trim()) {
+      return reply.status(400).send({ error: "queryText is required" });
+    }
+    const number = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+    const options = { queryText, planJson, meanLatencyMs: number(meanLatencyMs), calls: number(calls) };
+    try {
+      return reply.send(rulesOnly === true ? analyzeQueryWithRules(options) : await optimizeQueryWithAi(options));
+    } catch (err) {
+      if (err instanceof AiError) return reply.status(502).send({ error: err.message });
+      request.log.error({ err }, "Failed to analyze a query");
+      return reply.status(500).send({ error: "Failed to analyze the query" });
+    }
+  });
 }
 
 /** The fields of serializeQueryStat that exist for a period, plus the change. */

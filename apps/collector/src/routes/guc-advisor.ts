@@ -1,147 +1,82 @@
 import type { FastifyInstance } from "fastify";
+import { and, eq } from "drizzle-orm";
 import { db, monitoredDatabases } from "@pgvitals/db";
-import { eq, and } from "drizzle-orm";
-import { decrypt } from "../lib/encryption.js";
-import { safeQuery } from "../lib/safe-query.js";
-import { config } from "../config.js";
-import { authMiddleware } from "../middleware/auth.js";
 import {
-  generateGucReport,
-  type HardwareProfile,
-  type LiveSetting,
-  type DiskType,
-  type WorkloadType,
+  DISKS, SETTING_NAMES, WORKLOADS, adviseSettings, detectHost,
+  type DiskType, type HardwareProfile, type LiveSetting, type WorkloadType,
 } from "../collector/guc-advisor.js";
+import { config } from "../config.js";
+import { describeError } from "../lib/describe-error.js";
+import { decrypt } from "../lib/encryption.js";
+import { hideErrors } from "../lib/route-errors.js";
+import { safeQuery } from "../lib/safe-query.js";
+import { authMiddleware } from "../middleware/auth.js";
 
-interface GucAdviceQuery {
-  totalRamGb?: string;
-  cpuCores?: string;
-  diskType?: string;
-  workloadType?: string;
-  maxConnections?: string;
+type ProfileQuery = Partial<Record<"totalRamGb" | "cpuCores" | "diskType" | "workloadType" | "maxConnections", string>>;
+
+/** The profile asked for, null when there is none, or what is wrong with it. */
+export function parseProfile(query: ProfileQuery, maxConnections: number): HardwareProfile | null | { error: string } {
+  if (query.totalRamGb === undefined) return null;
+  const ram = Number(query.totalRamGb);
+  const cores = Number(query.cpuCores);
+  const connections = query.maxConnections === undefined ? maxConnections : Number(query.maxConnections);
+  if (!(ram >= 0.5 && ram <= 24_576)) return { error: "Memory must be between 0.5 and 24576 GB" };
+  if (!(Number.isInteger(cores) && cores >= 1 && cores <= 1024)) return { error: "CPU cores must be a whole number from 1 to 1024" };
+  if (!(Number.isInteger(connections) && connections >= 1 && connections <= 262_143)) return { error: "Connections must be a whole number from 1 to 262143" };
+  if (!DISKS.includes(query.diskType as DiskType)) return { error: `The disk must be one of ${DISKS.join(", ")}` };
+  if (!WORKLOADS.includes(query.workloadType as WorkloadType)) return { error: `The workload must be one of ${WORKLOADS.join(", ")}` };
+  return {
+    totalRamGb: ram, cpuCores: cores, maxConnections: connections,
+    diskType: query.diskType as DiskType, workloadType: query.workloadType as WorkloadType,
+  };
 }
 
+const SETTINGS_QUERY = `
+SELECT name, setting, unit, context FROM pg_settings WHERE name IN (${SETTING_NAMES.map((n) => `'${n}'`).join(", ")})`;
+
+const HOST_QUERY = `
+SELECT
+  current_setting('server_version') AS version,
+  EXISTS (SELECT 1 FROM pg_settings WHERE name LIKE 'rds.%') OR EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'rds_superuser') AS rds,
+  EXISTS (SELECT 1 FROM pg_settings WHERE name LIKE 'azure.%') OR EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'azure_pg_admin') AS azure,
+  EXISTS (SELECT 1 FROM pg_roles WHERE rolname IN ('cloudsqlsuperuser', 'alloydbsuperuser', 'neon_superuser', 'supabase_admin')) AS managed`;
+
 export default async function gucRoutes(app: FastifyInstance): Promise<void> {
-  /**
-   * GET /api/databases/:id/guc-advice
-   * Inspects live pg_settings on monitored database and calculates PGTune recommendations.
-   */
-  app.get<{ Params: { id: string }; Querystring: GucAdviceQuery }>(
+  hideErrors(app, "Failed to load the configuration");
+
+  /** GET — the settings now, and with a profile of the server, what to change. */
+  app.get<{ Params: { id: string }; Querystring: ProfileQuery }>(
     "/api/databases/:id/guc-advice",
     { preHandler: [authMiddleware] },
     async (request, reply) => {
-      const { id } = request.params;
-      const orgId = request.auth.orgId;
-
-      // 1. Verify database ownership
-      const [monitoredDb] = await db
-        .select()
+      const [row] = await db
+        .select({ encrypted: monitoredDatabases.connectionStringEncrypted, cpuCores: monitoredDatabases.cpuCores })
         .from(monitoredDatabases)
-        .where(
-          and(
-            eq(monitoredDatabases.id, id),
-            eq(monitoredDatabases.orgId, orgId)
-          )
-        )
-        .limit(1);
+        .where(and(eq(monitoredDatabases.id, request.params.id), eq(monitoredDatabases.orgId, request.auth.orgId)));
+      if (!row) return reply.status(404).send({ error: "Database not found" });
 
-      if (!monitoredDb) {
-        return reply.status(404).send({ error: "Database not found" });
-      }
-
-      // 2. Decrypt connection string
-      const connStr = decrypt(
-        monitoredDb.connectionStringEncrypted,
-        config.encryptionKey
-      );
-
-      // 3. Query relevant pg_settings from target database
-      const settingsQuery = `
-        SELECT
-          name,
-          setting,
-          unit,
-          category,
-          context,
-          boot_val AS "bootVal",
-          reset_val AS "resetVal",
-          short_desc AS "shortDesc"
-        FROM pg_settings
-        WHERE name IN (
-          'shared_buffers',
-          'effective_cache_size',
-          'maintenance_work_mem',
-          'work_mem',
-          'wal_buffers',
-          'min_wal_size',
-          'max_wal_size',
-          'checkpoint_completion_target',
-          'checkpoint_timeout',
-          'default_statistics_target',
-          'random_page_cost',
-          'effective_io_concurrency',
-          'max_worker_processes',
-          'max_parallel_workers',
-          'max_parallel_workers_per_gather',
-          'max_connections',
-          'track_io_timing',
-          'idle_in_transaction_session_timeout',
-          'autovacuum_vacuum_cost_limit',
-          'autovacuum_max_workers'
-        );
-      `;
-
-      let liveSettings: LiveSetting[] = [];
-      let detectedMaxConns = 100;
-
+      const connectionString = decrypt(row.encrypted, config.encryptionKey);
+      let live: LiveSetting[];
+      let server: { version: string; rds: boolean; azure: boolean; managed: boolean };
       try {
-        const rows = await safeQuery<(LiveSetting & Record<string, unknown>)[]>(connStr, settingsQuery, {
-          timeoutMs: 5000,
-        });
-        liveSettings = rows;
-
-        const maxConnSetting = rows.find((r) => r.name === "max_connections");
-        if (maxConnSetting && parseInt(maxConnSetting.setting, 10)) {
-          detectedMaxConns = parseInt(maxConnSetting.setting, 10);
-        }
-      } catch (err: any) {
-        request.log.warn(
-          { dbId: id, err: err.message },
-          "Failed to query live pg_settings, proceeding with defaults"
-        );
+        live = [...(await safeQuery<(LiveSetting & Record<string, unknown>)[]>(connectionString, SETTINGS_QUERY, { timeoutMs: 5000 }))];
+        [server] = await safeQuery<(typeof server & Record<string, unknown>)[]>(connectionString, HOST_QUERY, { timeoutMs: 5000 });
+      } catch (err) {
+        // Advice without the real values would be a guess
+        request.log.warn({ err, dbId: request.params.id }, "Failed to read pg_settings");
+        return reply.status(502).send({ error: `The settings can't be read: ${describeError(err)}` });
       }
 
-      // 4. Build HardwareProfile from query params or safe defaults
-      const query = request.query || {};
-      const totalRamGb = query.totalRamGb ? Math.max(1, parseFloat(query.totalRamGb)) : 8;
-      const cpuCores = query.cpuCores ? Math.max(1, parseInt(query.cpuCores, 10)) : 4;
-      const diskType = (["ssd", "hdd", "san"].includes(query.diskType || "")
-        ? query.diskType
-        : "ssd") as DiskType;
-      const workloadType = (["web", "oltp", "dw", "mixed", "desktop"].includes(
-        query.workloadType || ""
-      )
-        ? query.workloadType
-        : "web") as WorkloadType;
-      const maxConnections = query.maxConnections
-        ? parseInt(query.maxConnections, 10)
-        : detectedMaxConns;
-
-      const profile: HardwareProfile = {
-        totalRamGb,
-        cpuCores,
-        diskType,
-        workloadType,
-        maxConnections,
-      };
-
-      // 5. Generate PGTune advice report
-      const report = generateGucReport(profile, liveSettings);
-
+      const maxConnections = Number(live.find((s) => s.name === "max_connections")?.setting) || 100;
+      const profile = parseProfile(request.query, maxConnections);
+      if (profile && "error" in profile) return reply.status(400).send(profile);
       return reply.send({
-        databaseId: id,
-        databaseName: monitoredDb.name,
-        report,
+        version: server.version,
+        host: detectHost(new URL(connectionString).hostname, server),
+        known: { cpuCores: row.cpuCores, maxConnections },
+        profile,
+        settings: adviseSettings(live, profile),
+        checkedAt: new Date().toISOString(),
       });
     }
   );

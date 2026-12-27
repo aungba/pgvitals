@@ -5,13 +5,10 @@ import { safeQuery } from "./safe-query.js";
 /* ===================================================================
    Robust EXPLAIN Plan Executor
    
-   Supports parameterized queries from pg_stat_statements ($1, $2, etc.)
-   using multi-tier execution:
-   1. Direct EXPLAIN (for queries without parameters)
-   2. Untyped PREPARE + EXPLAIN (GENERIC_PLAN) [Postgres 16+]
-   3. Typed PREPARE + EXPLAIN (GENERIC_PLAN)
-   4. PREPARE + EXECUTE with dummy arguments
-   5. Context-aware Smart Parameter Substitution (LIMIT, OFFSET, typecasts, etc.)
+   Queries from pg_stat_statements have $1 instead of values, which EXPLAIN
+   refuses. Those that the user didn't give get an example value, so the plan
+   can differ from the one of a real call. PREPARE would avoid that, but isn't
+   a read-only statement.
    =================================================================== */
 
 export interface PlanNode {
@@ -201,6 +198,13 @@ export function isQueryTruncated(queryText: string): boolean {
   return false;
 }
 
+/** Changes SQL, but not the text between quotes: 'costs $2' has no parameter. */
+function outsideQuotes(sql: string, change: (sql: string) => string): string {
+  const quoted: string[] = [];
+  const masked = sql.replace(/'(?:[^']|'')*'/g, (text) => `\u0000${quoted.push(text) - 1}\u0000`);
+  return change(masked).replace(/\u0000(\d+)\u0000/g, (_, i: string) => quoted[Number(i)]);
+}
+
 /**
  * Extracts parameter count and identifiers (e.g. $1, $2, $3).
  */
@@ -209,7 +213,7 @@ export function extractParameterInfo(queryText: string): {
   maxParamIndex: number;
   paramMatches: string[];
 } {
-  const matches = queryText.match(/\$\d+/g) || [];
+  const matches = queryText.replace(/'(?:[^']|'')*'/g, "''").match(/\$\d+/g) || [];
   const indices = matches.map((m) => parseInt(m.slice(1), 10)).filter((n) => !isNaN(n));
   const maxParamIndex = indices.length > 0 ? Math.max(...indices) : 0;
 
@@ -231,19 +235,13 @@ export function applyUserParameters(
     return queryText;
   }
 
-  let result = queryText;
-  // Sort keys by length descending ($10 before $1) so replacing $1 doesn't mess up $10
-  const sortedKeys = Object.keys(parameters).sort((a, b) => b.length - a.length);
-
-  for (const key of sortedKeys) {
-    const rawVal = parameters[key];
-    if (rawVal === undefined || rawVal === null) continue;
-    const formattedKey = key.startsWith("$") ? `\\${key}` : `\\$${key}`;
-    const regex = new RegExp(`${formattedKey}\\b`, "g");
-    result = result.replace(regex, rawVal);
-  }
-
-  return result;
+  // In one pass, so that a value containing $2 stays as it is
+  return outsideQuotes(queryText, (sql) =>
+    sql.replace(/\$(\d+)\b/g, (parameter, n: string) => {
+      const value = parameters[parameter] ?? parameters[n];
+      return typeof value === "string" && value.trim() ? value : parameter;
+    })
+  );
 }
 
 /**
@@ -254,6 +252,10 @@ export function substituteQueryParameters(
   queryText: string,
   defaultParamValue: "string" | "number" | "null" | "default" = "string"
 ): string {
+  return outsideQuotes(queryText, (sql) => fillParameters(sql, defaultParamValue));
+}
+
+function fillParameters(queryText: string, defaultParamValue: "string" | "number" | "null" | "default"): string {
   let modified = queryText;
 
   // 1. Replace LIMIT $N -> LIMIT 100
@@ -527,72 +529,7 @@ export async function executeRobustExplain(
   }
 
   // ─────────────────────────────────────────────────────────────
-  // Strategy 2: PREPARE statement + EXPLAIN (GENERIC_PLAN)
-  // ─────────────────────────────────────────────────────────────
-  if (!rawJsonResult && paramInfo.hasParameters) {
-    const stmtName = `pgv_exp_${Date.now()}_${Math.floor(Math.random() * 100000)}`;
-
-    // 2a. Untyped PREPARE (Postgres infers column types automatically) + GENERIC_PLAN (PG 16+)
-    try {
-      await safeQuery(connectionString, `DEALLOCATE ${stmtName}`, { timeoutMs: 3000 }).catch(() => {});
-      await safeQuery(
-        connectionString,
-        `PREPARE ${stmtName} AS ${workingQuery}`,
-        { timeoutMs: 5000 }
-      );
-
-      rawJsonResult = await safeQuery<Array<{ "QUERY PLAN": PlanNode[] | PlanNode }>>(
-        connectionString,
-        `EXPLAIN (FORMAT JSON, GENERIC_PLAN) EXECUTE ${stmtName}`,
-        { timeoutMs }
-      );
-
-      try {
-        rawTextResult = await safeQuery<Array<{ "QUERY PLAN": string }>>(
-          connectionString,
-          `EXPLAIN (GENERIC_PLAN) EXECUTE ${stmtName}`,
-          { timeoutMs: 5000 }
-        );
-      } catch {
-        // text plan optional
-      }
-
-      await safeQuery(connectionString, `DEALLOCATE ${stmtName}`, { timeoutMs: 3000 }).catch(() => {});
-      usedStrategy = "prepare_generic_untyped";
-    } catch (untypedErr) {
-      checkPermissionError(untypedErr);
-      log?.debug({ err: untypedErr }, "Untyped PREPARE + GENERIC_PLAN failed, trying typed PREPARE");
-      await safeQuery(connectionString, `DEALLOCATE ${stmtName}`, { timeoutMs: 3000 }).catch(() => {});
-    }
-
-    // 2b. Typed PREPARE with `(unknown, ...)` + GENERIC_PLAN
-    if (!rawJsonResult) {
-      try {
-        const paramTypes = Array(paramInfo.maxParamIndex).fill("unknown").join(", ");
-        await safeQuery(
-          connectionString,
-          `PREPARE ${stmtName}(${paramTypes}) AS ${workingQuery}`,
-          { timeoutMs: 5000 }
-        );
-
-        rawJsonResult = await safeQuery<Array<{ "QUERY PLAN": PlanNode[] | PlanNode }>>(
-          connectionString,
-          `EXPLAIN (FORMAT JSON, GENERIC_PLAN) EXECUTE ${stmtName}`,
-          { timeoutMs }
-        );
-
-        await safeQuery(connectionString, `DEALLOCATE ${stmtName}`, { timeoutMs: 3000 }).catch(() => {});
-        usedStrategy = "prepare_generic_typed";
-      } catch (typedErr) {
-        checkPermissionError(typedErr);
-        log?.debug({ err: typedErr }, "Typed PREPARE + GENERIC_PLAN failed, trying EXECUTE with dummy args");
-        await safeQuery(connectionString, `DEALLOCATE ${stmtName}`, { timeoutMs: 3000 }).catch(() => {});
-      }
-    }
-  }
-
-  // ─────────────────────────────────────────────────────────────
-  // Strategy 3: Context-aware Parameter Substitution Fallbacks
+  // Strategy 2: Context-aware Parameter Substitution Fallbacks
   // ─────────────────────────────────────────────────────────────
   if (!rawJsonResult) {
     const substitutionModes: Array<"string" | "number" | "null"> = [

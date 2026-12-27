@@ -2,7 +2,7 @@ import { eq, sql } from "drizzle-orm";
 import { db, monitoredDatabases } from "@pgvitals/db";
 
 /** Checks that can rightly find nothing. Without this, "found nothing" looks the same as "didn't run". */
-export type Check = "replication" | "slots" | "pooler";
+export type Check = "replication" | "slots" | "pooler" | "indexes";
 
 export interface CheckStatus {
   /** When the check last worked. The rows it stored have this same time. */

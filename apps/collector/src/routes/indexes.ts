@@ -1,249 +1,96 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { and, asc, eq } from "drizzle-orm";
 import { db, indexRecommendations, monitoredDatabases } from "@pgvitals/db";
-import { eq, and, desc } from "drizzle-orm";
+import { isHypoPGAvailable, simulateIndex } from "../collector/hypopg-simulator.js";
 import { analyzeIndexes } from "../collector/index-advisor.js";
-import { simulateIndex, isHypoPGAvailable } from "../collector/hypopg-simulator.js";
-import { decrypt } from "../lib/encryption.js";
 import { config } from "../config.js";
+import { lastCheck } from "../lib/check-status.js";
+import { verifyDbOwnership } from "../lib/db-ownership.js";
+import { decrypt } from "../lib/encryption.js";
+import { hideErrors } from "../lib/route-errors.js";
 import { authMiddleware, requireRole } from "../middleware/auth.js";
 import { requireFeature } from "../middleware/plan-limits.js";
 
 /* ===================================================================
-   Index Advisor Routes — Phase 5
+   Index Advisor Routes
    =================================================================== */
 
-/**
- * Verifies that the given database belongs to the given organization.
- */
-async function verifyDbOwnership(dbId: string, orgId: string): Promise<boolean> {
-  const [mdb] = await db
-    .select({ id: monitoredDatabases.id })
-    .from(monitoredDatabases)
-    .where(and(eq(monitoredDatabases.id, dbId), eq(monitoredDatabases.orgId, orgId)))
-    .limit(1);
-  return !!mdb;
-}
+type Request = FastifyRequest<{ Params: { id: string; recId: string }; Body: { indexDdl?: unknown; testQuery?: unknown } | undefined }>;
+
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 export default async function indexRoutes(app: FastifyInstance): Promise<void> {
-  /**
-   * GET /api/databases/:id/index-recommendations
-   * List all index recommendations for a database.
-   * Query params: ?type=unused|missing&dismissed=true|false
-   */
-  app.get<{
-    Params: { id: string };
-    Querystring: { type?: string; dismissed?: string };
-  }>(
-    "/api/databases/:id/index-recommendations",
-    { preHandler: [authMiddleware, requireFeature('indexAdvisorEnabled')] },
-    async (request, reply) => {
-      try {
-        const { id } = request.params;
-        const { type, dismissed } = request.query;
-
-        // Verify database belongs to this org
-        if (!await verifyDbOwnership(id, request.auth.orgId)) {
-          return reply.status(404).send({ error: "Database not found" });
-        }
-
-        let query = db
-          .select()
-          .from(indexRecommendations)
-          .where(eq(indexRecommendations.monitoredDbId, id))
-          .orderBy(desc(indexRecommendations.detectedAt))
-          .$dynamic();
-
-        // Additional filters
-        const conditions = [eq(indexRecommendations.monitoredDbId, id)];
-        if (type === "unused" || type === "missing") {
-          conditions.push(eq(indexRecommendations.recommendationType, type));
-        }
-        if (dismissed === "true") {
-          conditions.push(eq(indexRecommendations.dismissed, true));
-        } else if (dismissed === "false" || dismissed === undefined) {
-          conditions.push(eq(indexRecommendations.dismissed, false));
-        }
-
-        const recommendations = await db
-          .select()
-          .from(indexRecommendations)
-          .where(and(...conditions))
-          .orderBy(desc(indexRecommendations.detectedAt))
-          .limit(100);
-
-        return reply.send({
-          recommendations: recommendations.map((r) => ({
-            id: r.id,
-            monitoredDbId: r.monitoredDbId,
-            tableName: r.tableName,
-            indexName: r.indexName,
-            recommendationType: r.recommendationType,
-            suggestedDdl: r.suggestedDdl,
-            reason: r.reason,
-            impact: r.impact,
-            metadata: r.metadata,
-            detectedAt: r.detectedAt.toISOString(),
-            dismissed: r.dismissed,
-            dismissedAt: r.dismissedAt?.toISOString() ?? null,
-          })),
-        });
-      } catch (err) {
-        request.log.error({ err }, "Failed to list index recommendations");
-        return reply.status(500).send({ error: "Failed to list recommendations" });
-      }
+  hideErrors(app, "Failed to load or change the index advice");
+  const owned = async (request: Request, reply: FastifyReply) => {
+    if (!(await verifyDbOwnership(request.params.id, request.auth.orgId))) {
+      return reply.status(404).send({ error: "Database not found" });
     }
-  );
+  };
+  const paid = requireFeature("indexAdvisorEnabled");
+  const read = { preHandler: [authMiddleware, owned, paid] as never };
+  const edit = { preHandler: [authMiddleware, owned, requireRole("owner", "admin"), paid] as never };
 
-  /**
-   * POST /api/databases/:id/index-recommendations/:recId/dismiss
-   * Dismiss a recommendation.
-   */
-  app.post<{ Params: { id: string; recId: string } }>(
-    "/api/databases/:id/index-recommendations/:recId/dismiss",
-    { preHandler: [authMiddleware, requireRole('owner', 'admin'), requireFeature('indexAdvisorEnabled')] },
-    async (request, reply) => {
-      try {
-        const { id, recId } = request.params;
+  /** GET — all advice, also dismissed, and how the last check went. */
+  app.get("/api/databases/:id/index-recommendations", read, async (request: Request, reply) => {
+    const { id } = request.params;
+    const r = indexRecommendations;
+    const [rows, { at, error }] = await Promise.all([
+      db.select().from(r).where(eq(r.monitoredDbId, id)).orderBy(asc(r.tableName), asc(r.indexName)),
+      lastCheck(id, "indexes"),
+    ]);
+    return reply.send({
+      checkedAt: at,
+      error,
+      access: request.auth.role === "member" ? "view" : "edit",
+      recommendations: rows.map(({ metadata, detectedAt, dismissedAt, ...row }) => ({
+        ...row,
+        metadata,
+        detectedAt: detectedAt.toISOString(),
+        dismissedAt: dismissedAt?.toISOString() ?? null,
+      })),
+    });
+  });
 
-        // Verify database belongs to this org
-        if (!await verifyDbOwnership(id, request.auth.orgId)) {
-          return reply.status(404).send({ error: "Database not found" });
-        }
-
-        const [updated] = await db
+  const setDismissed = (dismissed: boolean) => async (request: Request, reply: FastifyReply) => {
+    const { id, recId } = request.params;
+    const [updated] = UUID.test(recId)
+      ? await db
           .update(indexRecommendations)
-          .set({ dismissed: true, dismissedAt: new Date() })
+          .set({ dismissed, dismissedAt: dismissed ? new Date() : null })
           .where(and(eq(indexRecommendations.id, recId), eq(indexRecommendations.monitoredDbId, id)))
-          .returning();
+          .returning({ id: indexRecommendations.id })
+      : [];
+    return updated ? reply.send({ success: true }) : reply.status(404).send({ error: "Recommendation not found" });
+  };
+  app.post("/api/databases/:id/index-recommendations/:recId/dismiss", edit, setDismissed(true));
+  app.post("/api/databases/:id/index-recommendations/:recId/restore", edit, setDismissed(false));
 
-        if (!updated) {
-          return reply.status(404).send({ error: "Recommendation not found" });
-        }
+  /** POST — checks the indexes now. */
+  app.post("/api/databases/:id/index-recommendations/analyze", read, async (request: Request, reply) => {
+    const result = await analyzeIndexes(request.params.id, request.log);
+    return "error" in result ? reply.status(502).send({ error: `The database can't be read: ${result.error}` }) : reply.send(result);
+  });
 
-        return reply.send({ success: true });
-      } catch (err) {
-        request.log.error({ err }, "Failed to dismiss recommendation");
-        return reply.status(500).send({ error: "Failed to dismiss recommendation" });
-      }
+  /** POST — compares the plan of a query with and without an index that HypoPG pretends to have. */
+  app.post("/api/databases/:id/indexes/simulate", read, async (request: Request, reply) => {
+    const { indexDdl, testQuery } = request.body ?? {};
+    if (typeof indexDdl !== "string" || typeof testQuery !== "string" || !indexDdl.trim() || !testQuery.trim()) {
+      return reply.status(400).send({ error: "indexDdl and testQuery are required" });
     }
-  );
-
-  /**
-   * POST /api/databases/:id/index-recommendations/:recId/restore
-   * Un-dismiss (restore) a recommendation.
-   */
-  app.post<{ Params: { id: string; recId: string } }>(
-    "/api/databases/:id/index-recommendations/:recId/restore",
-    { preHandler: [authMiddleware, requireRole('owner', 'admin'), requireFeature('indexAdvisorEnabled')] },
-    async (request, reply) => {
-      try {
-        const { id, recId } = request.params;
-
-        // Verify database belongs to this org
-        if (!await verifyDbOwnership(id, request.auth.orgId)) {
-          return reply.status(404).send({ error: "Database not found" });
-        }
-
-        const [updated] = await db
-          .update(indexRecommendations)
-          .set({ dismissed: false, dismissedAt: null })
-          .where(and(eq(indexRecommendations.id, recId), eq(indexRecommendations.monitoredDbId, id)))
-          .returning();
-
-        if (!updated) {
-          return reply.status(404).send({ error: "Recommendation not found" });
-        }
-
-        return reply.send({ success: true });
-      } catch (err) {
-        request.log.error({ err }, "Failed to restore recommendation");
-        return reply.status(500).send({ error: "Failed to restore recommendation" });
-      }
+    const [row] = await db
+      .select({ encrypted: monitoredDatabases.connectionStringEncrypted })
+      .from(monitoredDatabases)
+      .where(eq(monitoredDatabases.id, request.params.id));
+    const connectionString = decrypt(row.encrypted, config.encryptionKey);
+    if (!(await isHypoPGAvailable(connectionString))) {
+      return reply.status(400).send({ error: "HypoPG extension is not installed on this database. Run: CREATE EXTENSION hypopg;" });
     }
-  );
-
-  /**
-   * POST /api/databases/:id/index-recommendations/analyze
-   * Trigger a fresh index analysis (on-demand).
-   */
-  app.post<{ Params: { id: string } }>(
-    "/api/databases/:id/index-recommendations/analyze",
-    { preHandler: [authMiddleware, requireFeature('indexAdvisorEnabled')] },
-    async (request, reply) => {
-      try {
-        const { id } = request.params;
-
-        // Verify database belongs to this org
-        if (!await verifyDbOwnership(id, request.auth.orgId)) {
-          return reply.status(404).send({ error: "Database not found" });
-        }
-
-        const result = await analyzeIndexes(id, request.log);
-        return reply.send(result);
-      } catch (err) {
-        request.log.error({ err }, "Failed to run index analysis");
-        return reply.status(500).send({ error: "Failed to run index analysis" });
-      }
+    try {
+      const result = await simulateIndex(connectionString, indexDdl, testQuery, request.log);
+      if (result) return reply.send(result);
+    } catch (err) {
+      return reply.status(400).send({ error: `Simulation failed: ${err instanceof Error ? err.message : String(err)}` });
     }
-  );
-
-  /**
-   * POST /api/databases/:id/indexes/simulate
-   * Run an ad-hoc HypoPG simulation for a given index DDL and test query.
-   */
-  app.post<{ Params: { id: string }; Body: { indexDdl: string; testQuery: string } }>(
-    "/api/databases/:id/indexes/simulate",
-    { preHandler: [authMiddleware, requireFeature("indexAdvisorEnabled")] },
-    async (request, reply) => {
-      const { id } = request.params;
-      const { indexDdl, testQuery } = request.body as { indexDdl: string; testQuery: string };
-
-      if (!indexDdl || !testQuery) {
-        return reply.status(400).send({ error: "indexDdl and testQuery are required" });
-      }
-
-      try {
-        if (!await verifyDbOwnership(id, request.auth.orgId)) {
-          return reply.status(404).send({ error: "Database not found" });
-        }
-
-        const [mdb] = await db
-          .select()
-          .from(monitoredDatabases)
-          .where(eq(monitoredDatabases.id, id))
-          .limit(1);
-
-        if (!mdb) {
-          return reply.status(404).send({ error: "Database not found" });
-        }
-
-        const connectionString = decrypt(mdb.connectionStringEncrypted, config.encryptionKey);
-
-        // Check HypoPG availability
-        const available = await isHypoPGAvailable(connectionString);
-        if (!available) {
-          return reply.status(400).send({
-            error: "HypoPG extension is not installed on this database. Run: CREATE EXTENSION hypopg;",
-          });
-        }
-
-        let result;
-        try {
-          result = await simulateIndex(connectionString, indexDdl, testQuery, request.log);
-        } catch (simErr: unknown) {
-          const msg = simErr instanceof Error ? simErr.message : String(simErr);
-          return reply.status(400).send({ error: `Simulation failed: ${msg}` });
-        }
-
-        if (!result) {
-          return reply.status(400).send({ error: "Simulation failed — check that the DDL and query are valid" });
-        }
-
-        return reply.send(result);
-      } catch (err) {
-        request.log.error({ err }, "Failed to run index simulation");
-        return reply.status(500).send({ error: "Failed to run index simulation" });
-      }
-    }
-  );
+    return reply.status(400).send({ error: "Simulation failed. Check the index and the query." });
+  });
 }

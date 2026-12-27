@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { decrypt } from "../lib/encryption.js";
 import { config } from "../config.js";
 import {
+  applyUserParameters,
   executeRobustExplain,
   type PlanWarning,
 } from "../lib/explain-executor.js";
@@ -25,7 +26,8 @@ export interface ExplainResult {
   planShapeHash?: string;
   topNodeType?: string;
   estimatedCost?: number | null;
-  strategyUsed?: string;
+  /** Values were made up for parameters like $1. */
+  exampleValues: boolean;
 }
 
 /**
@@ -124,7 +126,7 @@ export async function captureExplain(
     planShapeHash: explainOutput.planShapeHash,
     topNodeType: explainOutput.topNodeType,
     estimatedCost: explainOutput.estimatedCost,
-    strategyUsed: explainOutput.usedStrategy,
+    exampleValues: explainOutput.substitutedQueryText !== undefined && explainOutput.substitutedQueryText !== applyUserParameters(effectiveQuery, options?.customParameters),
   };
 }
 

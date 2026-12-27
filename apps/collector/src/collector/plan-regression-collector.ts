@@ -5,6 +5,7 @@ import { eq, and, desc, inArray, isNull, like, sql } from "drizzle-orm";
 import { decrypt } from "../lib/encryption.js";
 import { config } from "../config.js";
 import { generateFingerprint } from "../alerting/fingerprint.js";
+import { rootOf } from "./ai-query-optimizer.js";
 import type { GeneratedHint } from "./rules-engine.js";
 import {
   executeRobustExplain,
@@ -36,103 +37,69 @@ export interface PlanRegressionAnalysis {
   newCost?: number;
 }
 
+interface PlanFacts {
+  topNodeType?: string | null;
+  planShapeHash?: string | null;
+  estimatedCost?: number | null;
+  planFlags?: Record<string, unknown> | null;
+}
+
+const plainName = /^[a-z_][a-z0-9_]*$/;
+
+/** The table whose step costs the most without the steps below it. Its statistics are the first thing to renew. */
+export function costliestTable(planJson: unknown): string | null {
+  let worst: { table: string; cost: number } | null = null;
+  const walk = (node: PlanNode) => {
+    const below = (node.Plans ?? []).reduce((sum, child) => sum + (child["Total Cost"] ?? 0), 0);
+    const cost = Math.max(0, (node["Total Cost"] ?? 0) - below);
+    const table = node["Relation Name"];
+    if (table && (!worst || cost > worst.cost)) worst = { table, cost };
+    node.Plans?.forEach(walk);
+  };
+  const root = rootOf(planJson);
+  if (root) walk(root);
+  return (worst as { table: string } | null)?.table ?? null;
+}
+
 /**
- * Multi-factor plan regression analyzer.
- * Evaluates shape changes, cost surges (>= 30%), index dropoffs, and join degradation.
+ * Whether a plan is worse than the one before: an index that isn't used any more, a join that
+ * doesn't fit, or a clearly higher cost. A different plan that isn't more expensive is no regression.
  */
 export function analyzePlanRegression(
-  oldPlan: {
-    topNodeType?: string | null;
-    planShapeHash?: string | null;
-    estimatedCost?: number | null;
-    planFlags?: Record<string, unknown> | null;
-  },
-  newPlan: {
-    topNodeType?: string | null;
-    planShapeHash?: string | null;
-    estimatedCost?: number | null;
-    planFlags?: Record<string, unknown> | null;
-  }
+  oldPlan: PlanFacts,
+  newPlan: PlanFacts & { table?: string | null }
 ): PlanRegressionAnalysis | null {
   const oldCost = oldPlan.estimatedCost ?? 0;
   const newCost = newPlan.estimatedCost ?? 0;
+  const costDeltaPct = oldCost > 0 ? ((newCost - oldCost) / oldCost) * 100 : 0;
+  if (oldCost > 0 && newCost <= oldCost) return null;
+
   const oldTop = oldPlan.topNodeType ?? "Unknown";
   const newTop = newPlan.topNodeType ?? "Unknown";
-  const shapeChanged = oldPlan.planShapeHash !== newPlan.planShapeHash;
+  const table = (newPlan.planFlags?.seq_scan_table as string | undefined) ?? newPlan.table;
+  const found = (severity: PlanRegressionAnalysis["severity"], summary: string, reason: string): PlanRegressionAnalysis => ({
+    isRegression: true, severity, summary, reason, costDeltaPct, oldCost, newCost,
+    ...(table && { remediationSql: `ANALYZE ${plainName.test(table) ? table : `"${table.replace(/"/g, '""')}"`};` }),
+  });
 
-  const costDeltaPct = oldCost > 0 ? ((newCost - oldCost) / oldCost) * 100 : 0;
-
-  // 1. Critical degradation: Index Scan -> Seq Scan
   if (oldTop.includes("Index") && newTop.includes("Seq Scan")) {
-    const table = (newPlan.planFlags?.seq_scan_table as string) || "the involved table";
-    return {
-      isRegression: true,
-      severity: "critical",
-      summary: `Index scan dropped → ${newTop}`,
-      reason: `Query execution plan degraded from indexed scan (${oldTop}) to sequential scan (${newTop}). This can cause high disk I/O and query latency.`,
-      remediationSql: `ANALYZE ${table};`,
-      costDeltaPct,
-      oldCost,
-      newCost,
-    };
+    return found("critical", `${oldTop} → ${newTop}`, "It used an index before. Now it reads the whole table.");
   }
-
-  // 2. Hash Join -> Nested Loop on high row count
   if (oldTop.includes("Hash Join") && newTop.includes("Nested Loop") && (newPlan.planFlags?.nested_loop_high_rows || costDeltaPct > 20)) {
-    return {
-      isRegression: true,
-      severity: "warning",
-      summary: `Hash Join → Nested Loop (high rows)`,
-      reason: `Query switched from Hash Join to Nested Loop with large estimated rows, risking polynomial execution time.`,
-      remediationSql: `ANALYZE;`,
-      costDeltaPct,
-      oldCost,
-      newCost,
-    };
+    return found("warning", "Hash Join → Nested Loop", "A nested loop repeats its inner step for every row, which is slow for many rows.");
   }
-
-  // 3. Significant cost spike (>= 30% increase)
   if (costDeltaPct >= 30) {
-    const isSevere = costDeltaPct >= 100;
-    return {
-      isRegression: true,
-      severity: isSevere ? "critical" : "warning",
-      summary: `Plan cost increased by +${costDeltaPct.toFixed(0)}%`,
-      reason: `Planner estimated cost surged from ${oldCost.toFixed(1)} to ${newCost.toFixed(1)} (+${costDeltaPct.toFixed(0)}%).`,
-      remediationSql: `ANALYZE;`,
-      costDeltaPct,
-      oldCost,
-      newCost,
-    };
+    return found(costDeltaPct >= 100 ? "critical" : "warning", costDeltaPct >= 900 ? `The cost is ${Math.round(newCost / oldCost)} times as high` : `Cost +${costDeltaPct.toFixed(0)}%`,
+      "PostgreSQL expects more work than before: more data, older statistics, or an index that is gone.");
   }
-
-  // 4. Shape changed
-  if (shapeChanged) {
-    return {
-      isRegression: true,
-      severity: "info",
-      summary: `Plan shape changed (${oldTop} → ${newTop})`,
-      reason: `Plan execution tree structure shifted from ${oldTop} to ${newTop}.`,
-      remediationSql: `ANALYZE;`,
-      costDeltaPct,
-      oldCost,
-      newCost,
-    };
-  }
-
   return null;
 }
 
 /**
  * Generates a root-cause hint for a plan regression.
  */
-function buildRegressionHint(
-  queryid: number,
-  analysis: PlanRegressionAnalysis,
-  oldTopNode: string,
-  newTopNode: string
-): string {
-  return `${analysis.reason} Recommended: ${analysis.remediationSql ?? "Run ANALYZE on involved tables."}`;
+function buildRegressionHint(analysis: PlanRegressionAnalysis): string {
+  return `${analysis.reason}${analysis.remediationSql ? ` Recommended: ${analysis.remediationSql}` : ""}`;
 }
 
 /** A regression that lasts this long is accepted as the query's normal plan. */
@@ -354,16 +321,12 @@ export async function collectPlanSnapshots(
             topNodeType,
             estimatedCost,
             planFlags,
+            table: costliestTable(planArray),
           }
         );
 
         if (analysis?.isRegression) {
-          const hintText = buildRegressionHint(
-            query.queryid,
-            analysis,
-            oldPlan.topNodeType ?? "unknown",
-            topNodeType ?? "unknown"
-          );
+          const hintText = buildRegressionHint(analysis);
 
           hints.push({
             ruleType: "plan_regression",

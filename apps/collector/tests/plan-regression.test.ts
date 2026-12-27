@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   analyzePlanRegression,
+  costliestTable,
   detectPlanFlags,
 } from "../src/collector/plan-regression-collector.js";
 
@@ -28,7 +29,7 @@ describe("Plan Regression Detection Engine", () => {
     expect(result).not.toBeNull();
     expect(result?.isRegression).toBe(true);
     expect(result?.severity).toBe("critical");
-    expect(result?.summary).toContain("Index scan dropped");
+    expect(result?.summary).toBe("Index Scan → Seq Scan");
     expect(result?.remediationSql).toBe("ANALYZE users;");
   });
 
@@ -77,6 +78,25 @@ describe("Plan Regression Detection Engine", () => {
     expect(result?.isRegression).toBe(true);
     expect(result?.severity).toBe("critical");
     expect(result?.summary).toContain("+140%");
+  });
+
+  it("doesn't call a cheaper plan a regression, whatever its shape", () => {
+    const old = { topNodeType: "Index Scan", planShapeHash: "a", estimatedCost: 100 };
+    expect(analyzePlanRegression(old, { topNodeType: "Seq Scan", planShapeHash: "b", estimatedCost: 40 })).toBeNull();
+    expect(analyzePlanRegression(old, { topNodeType: "Bitmap Heap Scan", planShapeHash: "c", estimatedCost: 105 })).toBeNull();
+  });
+
+  it("names one real table to analyze, or gives no SQL", () => {
+    const old = { topNodeType: "Sort", planShapeHash: "a", estimatedCost: 100 };
+    const now = { topNodeType: "Sort", planShapeHash: "a", estimatedCost: 300 };
+    expect(analyzePlanRegression(old, now)).not.toHaveProperty("remediationSql");
+    expect(analyzePlanRegression(old, { ...now, table: "Order Items" })?.remediationSql).toBe('ANALYZE "Order Items";');
+    const plan = [{ Plan: { "Node Type": "Hash Join", "Total Cost": 1000, Plans: [
+      { "Node Type": "Seq Scan", "Relation Name": "small", "Total Cost": 100 },
+      { "Node Type": "Seq Scan", "Relation Name": "big", "Total Cost": 800 },
+    ] } }];
+    expect(costliestTable(plan)).toBe("big");
+    expect(costliestTable(null)).toBeNull();
   });
 
   it("returns null for stable plans", () => {

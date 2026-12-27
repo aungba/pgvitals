@@ -1,80 +1,82 @@
-import { describe, it, expect } from "vitest";
-import {
-  analyzeQueryHeuristically,
-  optimizeQueryWithAi,
-} from "../src/collector/ai-query-optimizer.js";
-import type { PlanNode } from "../src/lib/explain-executor.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { AiError, aiProvider, analyzeQueryWithRules, optimizeQueryWithAi, parseAnswer } from "../src/collector/ai-query-optimizer.js";
 
-describe("AI Query Explainer & Rewriter", () => {
-  it("detects SELECT * wildcard projection", () => {
-    const sql = "SELECT * FROM orders WHERE status = 'pending'";
-    const result = analyzeQueryHeuristically(sql);
+const titles = (queryText: string, planJson?: unknown) => analyzeQueryWithRules({ queryText, planJson }).bottlenecks.map((b) => b.title);
 
-    expect(result.bottlenecks.some((b) => b.title.includes("Wildcard Projection"))).toBe(true);
-    expect(result.provider).toBe("heuristic");
+describe("built-in rules", () => {
+  it("find what keeps an index from being used", () => {
+    expect(titles("SELECT id FROM orders WHERE DATE(created_at) = $1")).toEqual(["DATE() around created_at"]);
+    expect(titles("SELECT id FROM orders WHERE date_trunc($1, created_at) = $2")).toEqual(["DATE_TRUNC() around created_at"]);
+    // Only a condition matters, not what is selected
+    expect(titles("SELECT date_trunc($1, created_at) FROM orders WHERE id = $2")).toEqual([]);
+    expect(titles("SELECT id FROM users WHERE name ILIKE '%bob%'")).toEqual(["LIKE with % at the start"]);
+    expect(titles("SELECT * FROM users WHERE id = $1")).toEqual(["SELECT *"]);
   });
 
-  it("detects non-sargable function wrap on date/timestamp columns", () => {
-    const sql = "SELECT id, total FROM orders WHERE DATE(created_at) = '2026-03-01'";
-    const result = analyzeQueryHeuristically(sql);
-
-    const nonSargable = result.bottlenecks.find((b) => b.title.includes("Non-Sargable Function"));
-    expect(nonSargable).toBeDefined();
-    expect(nonSargable?.severity).toBe("critical");
-    expect(result.estimatedSpeedup).toContain("speedup");
+  it("warn about NOT IN, but don't rewrite it: the result could change", () => {
+    const result = analyzeQueryWithRules({ queryText: "SELECT id FROM users WHERE id NOT IN (SELECT user_id FROM orders WHERE total > 100)" });
+    expect(result.bottlenecks[0].title).toBe("NOT IN with a subquery");
+    expect(result.rewrittenSql).toBeNull();
   });
 
-  it("detects NOT IN subqueries and rewrites them using NOT EXISTS", () => {
-    const sql = "SELECT id FROM users WHERE id NOT IN (SELECT user_id FROM orders WHERE total > 100)";
-    const result = analyzeQueryHeuristically(sql);
-
-    const notInIssue = result.bottlenecks.find((b) => b.title.includes("NOT IN"));
-    expect(notInIssue).toBeDefined();
-    expect(result.rewrittenSql).toContain("NOT EXISTS");
+  it("read the plan as EXPLAIN gives it", () => {
+    const scan = { "Node Type": "Seq Scan", "Relation Name": "audit_logs", "Total Cost": 3200, Filter: "(kind = 'x')" };
+    const sql = "SELECT id FROM audit_logs WHERE kind = $1";
+    expect(titles(sql, [{ Plan: { "Node Type": "Sort", Plans: [scan] } }])).toEqual(["Reads all of audit_logs"]);
+    expect(titles(sql, [scan])).toEqual(["Reads all of audit_logs"]);
+    expect(titles(sql, "nonsense")).toEqual([]);
   });
 
-  it("detects Sequential Scans and External Sort Spills from plan JSON", () => {
-    const planJson: PlanNode[] = [
-      {
-        "Node Type": "Sort",
-        "Total Cost": 4500.5,
-        "Sort Method": "external merge Disk: 15360kB",
-        Plans: [
-          {
-            "Node Type": "Seq Scan",
-            "Relation Name": "audit_logs",
-            "Total Cost": 3200.0,
-            "Plan Rows": 150000,
-          },
-        ],
-      },
-    ];
+  it("suggest an index without promising a number", () => {
+    const [index] = analyzeQueryWithRules({ queryText: "SELECT id FROM transactions WHERE account_id = $1" }).recommendedIndexes;
+    expect(index.indexDdl).toContain("(account_id)");
+    expect(index.reason).not.toMatch(/\d+%|\dx/);
+  });
+});
 
-    const sql = "SELECT * FROM audit_logs ORDER BY event_timestamp DESC";
-    const result = analyzeQueryHeuristically(sql, planJson, 240, 1500);
+describe("AI provider", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+  const answerWith = (body: unknown, status = 200) => {
+    vi.stubEnv("GEMINI_API_KEY", "");
+    vi.stubEnv("OPENAI_API_KEY", "key");
+    const fetch = vi.fn(async () => new Response(JSON.stringify(body), { status }));
+    vi.stubGlobal("fetch", fetch);
+    return fetch;
+  };
+  const query = { queryText: "SELECT 1" };
 
-    expect(result.bottlenecks.some((b) => b.title.includes("Sequential Scan on `audit_logs`"))).toBe(true);
-    expect(result.bottlenecks.some((b) => b.title.includes("External Disk Sort Spill"))).toBe(true);
+  it("is only asked with a key, and only one of them", async () => {
+    vi.stubEnv("GEMINI_API_KEY", "");
+    vi.stubEnv("OPENAI_API_KEY", "");
+    expect(aiProvider()).toBeNull();
+    expect((await optimizeQueryWithAi(query)).provider).toBe("rules");
+
+    const fetch = answerWith({});
+    vi.stubEnv("GEMINI_API_KEY", "key");
+    await expect(optimizeQueryWithAi(query)).rejects.toThrow("Google Gemini gave an answer that can't be read");
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
-  it("generates recommended index DDL for WHERE filter predicates", () => {
-    const sql = "SELECT id, user_id, amount FROM transactions WHERE account_id = $1 AND status = $2";
-    const result = analyzeQueryHeuristically(sql);
-
-    expect(result.recommendedIndexes.length).toBeGreaterThanOrEqual(1);
-    expect(result.recommendedIndexes[0].indexDdl).toContain("CREATE INDEX CONCURRENTLY");
-    expect(result.recommendedIndexes[0].indexDdl).toContain("account_id");
-  });
-
-  it("optimizeQueryWithAi runs successfully in offline / heuristic mode", async () => {
-    const res = await optimizeQueryWithAi({
-      queryText: "SELECT * FROM products WHERE category_id = 5 ORDER BY price ASC",
-      meanLatencyMs: 85,
-      calls: 320,
+  it("gives a usable answer", async () => {
+    answerWith({ choices: [{ message: { content: '{"summary":"Fine","bottlenecks":[{"title":"A","severity":"odd"},7],"rewrittenSql":null}' } }] });
+    expect(await optimizeQueryWithAi(query)).toEqual({
+      summary: "Fine", provider: "openai", rewrittenSql: null, recommendedIndexes: [],
+      bottlenecks: [{ title: "A", severity: "info", explanation: "", suggestion: "" }],
     });
+  });
 
-    expect(res.summary).toBeDefined();
-    expect(res.rewrittenSql).toBeDefined();
-    expect(res.provider).toBe("heuristic");
+  it("says what went wrong instead of quietly using the rules", async () => {
+    answerWith({ error: "SELECT secret" }, 404);
+    const error = await optimizeQueryWithAi(query).catch((e) => e);
+    expect(error).toBeInstanceOf(AiError);
+    expect(error.message).toBe("OpenAI answered with error 404");
+  });
+
+  it("refuses broken answers", () => {
+    for (const raw of [undefined, "", "Sorry", "[]", '{"bottlenecks":[]}']) expect(parseAnswer(raw)).toBeNull();
+    expect(parseAnswer('```json\n{"summary":"x"}\n```')?.summary).toBe("x");
   });
 });

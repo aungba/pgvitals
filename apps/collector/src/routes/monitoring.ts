@@ -3,13 +3,13 @@ import {
   db,
   snapshots,
   sessionsSnapshot,
-  rootCauseHints,
   monitoredDatabases,
   dbHealthSnapshots,
   metricRollups,
 } from "@pgvitals/db";
 import { eq, desc, and, gte, lte, sql } from "drizzle-orm";
 import { trends } from "../collector/trends.js";
+import { incidentsBetween } from "../lib/incidents.js";
 import { parsePeriod, type PeriodQuerystring } from "../lib/period.js";
 import { problemsAt } from "../lib/problems.js";
 import { latestSnapshot, snapshotAt } from "../lib/snapshot-at.js";
@@ -393,69 +393,20 @@ export default async function monitoringRoutes(app: FastifyInstance): Promise<vo
     }
   );
 
-  /**
-   * GET /api/databases/:id/hints — Active or historical root-cause hints.
-   */
-  app.get<{
-    Params: { id: string };
-    Querystring: {
-      hours?: string;
-      severity?: string;
-      ruleType?: string;
-      limit?: string;
-      offset?: string;
-    };
-  }>(
+  /** GET — what the checks noticed in a period, each problem once with its first and last time. */
+  app.get<{ Params: { id: string }; Querystring: PeriodQuerystring }>(
     "/api/databases/:id/hints",
     { preHandler: [authMiddleware] },
     async (request, reply) => {
       try {
         const { id } = request.params;
-        const { hours, severity, ruleType, limit, offset } = request.query;
-
-        // Verify database belongs to this org
-        if (!await verifyDbOwnership(id, request.auth.orgId)) {
+        if (!(await verifyDbOwnership(id, request.auth.orgId))) {
           return reply.status(404).send({ error: "Database not found" });
         }
-
-        const conditions = [eq(rootCauseHints.monitoredDbId, id)];
-
-        const parsedHours = hours !== undefined ? parseFloat(hours) : 24;
-        if (parsedHours > 0) {
-          const fromTime = new Date(Date.now() - parsedHours * 60 * 60 * 1000);
-          conditions.push(gte(rootCauseHints.detectedAt, fromTime));
-        }
-
-        if (severity && severity !== "all") {
-          conditions.push(eq(rootCauseHints.severity, severity));
-        }
-
-        if (ruleType && ruleType !== "all") {
-          conditions.push(eq(rootCauseHints.ruleType, ruleType));
-        }
-
-        const parsedLimit = limit ? Math.min(Math.max(1, parseInt(limit, 10)), 500) : 200;
-        const parsedOffset = offset ? Math.max(0, parseInt(offset, 10)) : 0;
-
-        const hints = await db
-          .select()
-          .from(rootCauseHints)
-          .where(and(...conditions))
-          .orderBy(desc(rootCauseHints.detectedAt))
-          .limit(parsedLimit)
-          .offset(parsedOffset);
-
-        return reply.send({
-          hints: hints.map((h) => ({
-            id: h.id,
-            ruleType: h.ruleType,
-            severity: h.severity,
-            title: h.title,
-            description: h.description,
-            metadata: h.metadata,
-            detectedAt: h.detectedAt,
-          })),
-        });
+        const { planTier, isTrialActive } = request.auth;
+        const period = parsePeriod(request.query, getLimits(planTier, isTrialActive).retentionDays);
+        if ("error" in period) return reply.status(400).send(period);
+        return reply.send(await incidentsBetween(id, period));
       } catch (err) {
         request.log.error({ err }, "Failed to get hints");
         return reply.status(500).send({ error: "Failed to get hints" });
