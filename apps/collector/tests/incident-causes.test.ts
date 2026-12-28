@@ -172,7 +172,7 @@ describe("sessions and connections", () => {
 });
 
 describe("a worse plan", () => {
-  const table = { name: "orders", liveBefore: 1000, live: 1000, deadPct: 1, deadPctBefore: 1, analyzedAt: START };
+  const table = { name: "orders", liveBefore: 1000, live: 1000, deadPct: 1, deadPctBefore: 1, analyzedAt: START, changedRows: 10 as number | null, planChanged: true as boolean | null, partitionOf: null as string | null };
   const plan = { text: "", oldIndexes: ["orders_a"], newIndexes: [], tables: [table] };
   const drop = { type: "drop_index", object: "orders_a", table: "orders", at: START, since: null, definition: "CREATE INDEX orders_a ON orders (a)" };
   const about = (rest: Partial<Facts>) => facts(["plan_regression"], { kind: "plan", subject: "1", plan, ...rest });
@@ -185,6 +185,34 @@ describe("a worse plan", () => {
   });
   it("with many dead rows", () => {
     expect(verdicts(about({ plan: { ...plan, oldIndexes: [], tables: [{ ...table, deadPct: 45 }] } }))).toEqual({ index: "ruled_out", "statistics orders": "possible" });
+  });
+  const causesOf = (...tables: Partial<typeof table>[]) =>
+    judge(about({ plan: { ...plan, oldIndexes: [], tables: tables.map((t) => ({ ...table, ...t })) } })).causes.filter((c) => c.id.startsWith("statistics"));
+  const LONG_AGO = new Date(START.getTime() - 60 * 24 * 3600_000);
+
+  it("calls statistics old by the changes since, not by their age", () => {
+    expect(causesOf({ live: 200_000, liveBefore: 200_000, changedRows: 0, analyzedAt: LONG_AGO })).toMatchObject([{ id: "statistics", verdict: "ruled_out" }]);
+    expect(causesOf({ live: 200_000, liveBefore: 200_000, changedRows: 90_000 })).toMatchObject([{ title: "The statistics of orders are old", now: { sql: "ANALYZE orders;" } }]);
+    // Saved before this was measured
+    expect(causesOf({ changedRows: null, analyzedAt: LONG_AGO })).toMatchObject([{ verdict: "ruled_out" }]);
+    expect(causesOf({ changedRows: null, analyzedAt: null })[0].evidence[0].text).toBe("orders: 1% dead rows, never analyzed.");
+  });
+  it("doesn't blame small tables, or those whose part of the plan is the same", () => {
+    expect(causesOf({ live: 178, liveBefore: 100, deadPct: 40, changedRows: 900 })).toMatchObject([{ verdict: "ruled_out" }]);
+    expect(causesOf({ deadPct: 45, planChanged: false })).toMatchObject([{ verdict: "ruled_out", evidence: [{ text: "orders: its part of the plan is the same as before." }] }]);
+  });
+  it("gives no SQL for a table that only grew", () => {
+    const [cause] = causesOf({ live: 2000 });
+    expect(cause).toMatchObject({ title: "orders grew", verdict: "possible" });
+    expect(cause.now).toBeUndefined();
+  });
+  it("shows partitions of one table as one cause", () => {
+    const months = ["01", "02", "03", "04", "05"].map((m) => ({ name: `gps_p${m}`, partitionOf: "gps", live: 50_000, liveBefore: 50_000, changedRows: 30_000 }));
+    const causes = causesOf(...months);
+    expect(causes).toHaveLength(1);
+    expect(causes[0].title).toBe("The statistics of gps_p01 and 4 more partitions are old");
+    expect(causes[0].now!.sql.split("\n")).toEqual(months.map((m) => `ANALYZE ${m.name};`));
+    expect(causes[0].evidence.at(-1)!.text).toBe("2 more partitions look the same.");
   });
   it("has no clear cause when table and indexes are fine", () => {
     expect(judge(about({ plan: { ...plan, oldIndexes: [] } })).cause).toBeNull();

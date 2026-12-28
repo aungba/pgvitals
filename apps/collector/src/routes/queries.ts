@@ -9,7 +9,7 @@ import { captureExplain } from "../collector/explain-capture.js";
 import { estimatePercentiles } from "../collector/percentile-calculator.js";
 import { authMiddleware, requireRole } from "../middleware/auth.js";
 import { getLimits, requireFeature } from "../middleware/plan-limits.js";
-import { analyzePlanRegression, costliestTable } from "../collector/plan-regression-collector.js";
+import { analyzePlanRegression, costliestTable, stepsOf } from "../collector/plan-regression-collector.js";
 import { AiError, aiProvider, analyzeQueryWithRules, optimizeQueryWithAi } from "../collector/ai-query-optimizer.js";
 import { parsePeriod, type PeriodQuerystring } from "../lib/period.js";
 import { compareWindows, meanTimeTrends, querySeries, queryWindow, type WindowQuery, type WindowSort } from "../collector/query-windows.js";
@@ -591,13 +591,15 @@ export default async function queryRoutes(app: FastifyInstance): Promise<void> {
                 planShapeHash: next.planShapeHash,
                 estimatedCost: next.estimatedCost,
                 planFlags: next.planFlags as Record<string, unknown> | null,
+                steps: stepsOf(next.planJson),
               },
               {
                 topNodeType: plan.topNodeType,
                 planShapeHash: plan.planShapeHash,
                 estimatedCost: plan.estimatedCost,
                 planFlags: plan.planFlags as Record<string, unknown> | null,
-                table: costliestTable(plan.planJson),
+                steps: stepsOf(plan.planJson),
+                table: costliestTable(plan.planJson, next.planJson),
               }
             );
             if (regressionAnalysis?.isRegression) {

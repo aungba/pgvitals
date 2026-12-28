@@ -44,6 +44,7 @@ interface TableRow {
   idxScan: number;
   updates: number;
   hotUpdates: number;
+  changedSinceAnalyze: number;
   cacheHit: number | null;
   idxCacheHit: number | null;
   /** Average size of a row's data. Null before the table's first ANALYZE. */
@@ -73,6 +74,7 @@ SELECT
   t.vacuum_count::float8 AS "vacuumCount", t.autovacuum_count::float8 AS "autovacuumCount",
   t.seq_scan::float8 AS "seqScan", COALESCE(t.idx_scan, 0)::float8 AS "idxScan",
   t.n_tup_upd::float8 AS updates, t.n_tup_hot_upd::float8 AS "hotUpdates",
+  t.n_mod_since_analyze::float8 AS "changedSinceAnalyze",
   round(io.heap_blks_hit * 100.0 / NULLIF(io.heap_blks_hit + io.heap_blks_read, 0), 2)::float8 AS "cacheHit",
   round(io.idx_blks_hit * 100.0 / NULLIF(io.idx_blks_hit + io.idx_blks_read, 0), 2)::float8 AS "idxCacheHit",
   (SELECT sum(avg_width) FROM pg_stats w WHERE w.schemaname = t.schemaname AND w.tablename = t.relname AND NOT w.inherited)::float8 AS "rowWidth",
@@ -109,7 +111,7 @@ function saveTables(monitoredDbId: string, now: Date, tables: TableRow[]) {
         seqScan: t.seqScan, idxScan: t.idxScan,
         cacheHitRatio: t.cacheHit, idxCacheHitRatio: t.idxCacheHit,
         estimatedBloatBytes: bloat.bytes, estimatedBloatPct: bloat.percent,
-        nHotUpd: t.hotUpdates, nUpd: t.updates, hotUpdateRatio: percentOf(t.hotUpdates, t.updates),
+        nHotUpd: t.hotUpdates, nUpd: t.updates, nModSinceAnalyze: t.changedSinceAnalyze, hotUpdateRatio: percentOf(t.hotUpdates, t.updates),
       };
     })
   );

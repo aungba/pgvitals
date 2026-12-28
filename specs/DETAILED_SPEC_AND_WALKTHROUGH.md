@@ -500,6 +500,7 @@ erDiagram
 | `0020_pooler_and_checks.sql` | Pool user and longest wait in `pooler_snapshots`, `check_status` in `monitored_databases` |
 | `0021_hint_indexes.sql` | Two indexes on `root_cause_hints`: by database and time, and by snapshot |
 | `0022_incidents.sql` | `incidents`, `incident_notes`, and `alerts.incident_id`. Only adds |
+| `0023_changes_since_analyze.sql` | `table_bloat_stats.n_mod_since_analyze`: rows changed since the last `ANALYZE`. Only adds |
 
 The `migrate.ts` script runs Drizzle migrations **then** creates six TimescaleDB hypertables idempotently via raw SQL. The other five are created inside migrations `0008`, `0009` and `0011`.
 
@@ -934,8 +935,10 @@ Detects structural execution plan changes, cost spikes, and degraded access path
    - **Cost Surge**: Flags planner cost spikes $\ge 30\%$ as `warning` and $\ge 100\%$ as `critical`.
    - **Index Degradation**: Flags transitions from `Index Scan` / `Index Only Scan` to `Seq Scan`, surfacing the unindexed table name and row estimate.
    - **Join Degradation**: Flags transitions from `Hash Join` or `Merge Join` to `Nested Loop` with high row counts.
+   - **Same plan**: Compares the steps with their tables and indexes (`stepsOf`). The same plan with a higher estimate is only a regression if the query itself got slower: the last 15 minutes against the hour before, or for an open one against the hour before it began. The estimate of a small, busy table jumps with each `ANALYZE`.
    - **Structural Shifts**: Hashes tree node paths (DFS order) to detect altered plan shapes.
-3. **Actionable Remediation**: Generates plain-English root causes and one-click copyable SQL fix commands (e.g. `ANALYZE <table_name>;` to refresh stale planner statistics).
+3. **Actionable Remediation**: Generates plain-English root causes and one-click copyable SQL fix commands (e.g. `ANALYZE <table_name>;` for the table whose part of the plan got the most expensive).
+   - The incident only blames tables with at least 1,000 rows whose part of the plan changed (other steps or index, or cost or rows by over 20%). Causes: 20% dead rows; statistics are old when 20% of the rows and at least 1,000 changed since the last `ANALYZE`, whatever its age; grown by 20%, which gives no SQL. Partitions of one table are one cause.
 4. **Plan Flag Detection**: Captures `seq_scan_large_table` (>10,000 rows), `unindexed_filter`, and `nested_loop_high_rows`.
 5. **Comparing**: The Plans page compares any two saved plans and names what changed (§7.8).
 6. **Alert Lifetime**: Warning and critical regressions raise an alert. It is compared with the plan from before the regression and stays open until the plan recovers, the query stops running, or 24 hours pass and the new plan is accepted as normal.

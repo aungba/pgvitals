@@ -278,7 +278,7 @@ Each channel has its own test and can be switched off without losing its setting
 | Blocking Chain | A query waits for another transaction for too long |
 | Lock Queue | One session blocks several others |
 | Monitoring Failure | PG Vitals can't read the database several times in a row |
-| Plan Regression | A query switches to a plan that costs over 30% more, or loses an index |
+| Plan Regression | A query switches to a plan that costs over 30% more, or loses an index. With the same plan, only if the query also got slower |
 | Replication Lag | A replica is too far behind, or stops copying |
 | WAL Retention | A replication slot keeps too much WAL |
 | Stalled Replication Slot (off by default) | A replication slot has no reader |

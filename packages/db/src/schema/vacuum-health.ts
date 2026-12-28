@@ -53,6 +53,8 @@ export const tableBloatStats = pgTable(
     estimatedBloatPct: doublePrecision("estimated_bloat_pct"),
     nHotUpd: bigint("n_hot_upd", { mode: "number" }),
     nUpd: bigint("n_upd", { mode: "number" }),
+    /** Rows inserted, updated and deleted since the last ANALYZE. */
+    nModSinceAnalyze: bigint("n_mod_since_analyze", { mode: "number" }),
     hotUpdateRatio: doublePrecision("hot_update_ratio"),
   },
   (table) => [primaryKey({ columns: [table.id, table.capturedAt] })]

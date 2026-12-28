@@ -80,6 +80,12 @@ export interface TableFact {
   deadPct: number;
   deadPctBefore: number | null;
   analyzedAt: Date | null;
+  /** Rows inserted, updated and deleted since then. Null if it wasn't measured. */
+  changedRows: number | null;
+  /** Whether its part of the plan changed. Null if one of the plans isn't known. */
+  planChanged: boolean | null;
+  /** The name that partitions of one table share in the plan. Null for other tables. */
+  partitionOf: string | null;
 }
 
 export interface Facts {

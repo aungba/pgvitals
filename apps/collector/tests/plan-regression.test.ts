@@ -3,6 +3,8 @@ import {
   analyzePlanRegression,
   costliestTable,
   detectPlanFlags,
+  stepsOf,
+  tableWork,
 } from "../src/collector/plan-regression-collector.js";
 
 describe("Plan Regression Detection Engine", () => {
@@ -88,7 +90,7 @@ describe("Plan Regression Detection Engine", () => {
 
   it("names one real table to analyze, or gives no SQL", () => {
     const old = { topNodeType: "Sort", planShapeHash: "a", estimatedCost: 100 };
-    const now = { topNodeType: "Sort", planShapeHash: "a", estimatedCost: 300 };
+    const now = { topNodeType: "Sort", planShapeHash: "b", estimatedCost: 300 };
     expect(analyzePlanRegression(old, now)).not.toHaveProperty("remediationSql");
     expect(analyzePlanRegression(old, { ...now, table: "Order Items" })?.remediationSql).toBe('ANALYZE "Order Items";');
     const plan = [{ Plan: { "Node Type": "Hash Join", "Total Cost": 1000, Plans: [
@@ -97,6 +99,32 @@ describe("Plan Regression Detection Engine", () => {
     ] } }];
     expect(costliestTable(plan)).toBe("big");
     expect(costliestTable(null)).toBeNull();
+  });
+
+  // Measured on a real server: 178 rows, updated all the time
+  const scan = (cost: number, rows: number, index = "events_t1") => [{ Plan: { "Node Type": "Seq Scan", "Relation Name": "devices", "Total Cost": cost, "Plan Rows": rows, Plans: [
+    { "Node Type": "Index Only Scan", "Relation Name": "events", "Index Name": index, "Total Cost": 15.43, "Plan Rows": 100 },
+  ] } }];
+  const facts = (json: ReturnType<typeof scan>) => ({ topNodeType: "Seq Scan", planShapeHash: "same", estimatedCost: json[0].Plan["Total Cost"], steps: stepsOf(json) });
+
+  it("the same plan with a higher estimate is only worse if the query got slower", () => {
+    const [before, after] = [facts(scan(2731.7, 69)), facts(scan(3753.37, 135))];
+    expect(analyzePlanRegression(before, after)).toBeNull();
+    expect(analyzePlanRegression(before, after, true)).toMatchObject({ severity: "warning", summary: "Cost +37%", reason: expect.stringContaining("the query got slower") });
+    // Saved before the steps were compared
+    expect(analyzePlanRegression({ ...before, steps: null }, after)).toBeNull();
+  });
+
+  it("another index is another plan, even with the same kinds of steps", () => {
+    expect(analyzePlanRegression(facts(scan(2731.7, 69)), facts(scan(3753.37, 135, "events_t2")))).toMatchObject({ summary: "Cost +37%" });
+  });
+
+  it("names the table whose part got more expensive", () => {
+    const plan = (big: number, small: number) => [{ Plan: { "Node Type": "Hash Join", "Total Cost": 2000, Plans: [
+      { "Node Type": "Seq Scan", "Relation Name": "big", "Total Cost": big }, { "Node Type": "Seq Scan", "Relation Name": "small", "Total Cost": small },
+    ] } }];
+    expect(costliestTable(plan(900, 500), plan(900, 10))).toBe("small");
+    expect(tableWork(scan(3753.37, 135)).get("devices")).toMatchObject({ rows: 135, cost: 3753.37 - 15.43 });
   });
 
   it("returns null for stable plans", () => {

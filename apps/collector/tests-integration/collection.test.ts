@@ -220,6 +220,27 @@ describe("plan captures", () => {
     expect(await openAlerts()).toHaveLength(0);
   });
 
+  it("the same plan with a higher estimate is no problem, unless the query got slower", async () => {
+    await saveStats(20, [{ queryid: 1 }]);
+    await saveStats(0, [{ queryid: 1, mean: 5 }]);
+    await collectPlanSnapshots(dbId, log);
+    const [{ planJson, planShapeHash, topNodeType, estimatedCost }] = await captured(1);
+    await db.delete(queryPlanSnapshots).where(eq(queryPlanSnapshots.monitoredDbId, dbId));
+    // The same steps, once with half the cost
+    await savePlan(1, 5, { planJson, planShapeHash, topNodeType, estimatedCost: estimatedCost! / 2 });
+    await runCheck();
+    expect(await openAlerts()).toHaveLength(1);
+
+    // As fast as before again: over, although the estimate stays high
+    await saveStats(-20, [{ queryid: 1 }]);
+    await runCheck();
+    expect(await openAlerts()).toHaveLength(0);
+    await db.delete(queryPlanSnapshots).where(eq(queryPlanSnapshots.monitoredDbId, dbId));
+    await savePlan(1, 5, { planJson, planShapeHash, topNodeType, estimatedCost: estimatedCost! / 2 });
+    await saveStats(-21, [{ queryid: 1 }]);
+    expect((await collectPlanSnapshots(dbId, log))?.hints).toEqual([]);
+  });
+
   it("capture a query run by two database users only once", async () => {
     await saveStats(20, [{ queryid: 1 }]);
     await saveStats(0, [{ queryid: 1, mean: 5 }, { queryid: 1, mean: 6 }]);

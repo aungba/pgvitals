@@ -169,6 +169,13 @@
       "when": 1785427200017,
       "tag": "0022_incidents",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1785427200018,
+      "tag": "0023_changes_since_analyze",
+      "breakpoints": true
     }
   ]
 }

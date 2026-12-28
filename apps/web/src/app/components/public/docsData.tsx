@@ -209,7 +209,7 @@ REINDEX INDEX CONCURRENTLY "public"."idx_orders_created_at";`} /></div>
 
         <h3>When a plan gets worse</h3>
         <ul>
-          <li><strong>Cost</strong>: the estimated cost rises by 30% (warning) or 100% (critical).</li>
+          <li><strong>Cost</strong>: the estimated cost rises by 30% (warning) or 100% (critical). If the plan itself is the same, only when the query also got slower.</li>
           <li><strong>Index no longer used</strong>: a table that was read through an index is now read in full.</li>
           <li><strong>Joins</strong>: a hash or merge join becomes a nested loop over many rows.</li>
         </ul>

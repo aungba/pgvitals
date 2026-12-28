@@ -5,6 +5,7 @@ import {
 } from "@pgvitals/db";
 import { compareWindows, queryWindow, type WindowQuery } from "../collector/query-windows.js";
 import { rootOf } from "../collector/ai-query-optimizer.js";
+import { tableWork, type TableWork } from "../collector/plan-regression-collector.js";
 import type { PlanNode } from "../lib/explain-executor.js";
 import type { Facts, OpenTransactions, Series, Slots, TableFact, Unit } from "./facts.js";
 import { kindOf, subjectOf } from "./groups.js";
@@ -288,12 +289,32 @@ const namesIn = (planJson: unknown, key: "Index Name" | "Relation Name") => {
   return [...names];
 };
 
+/** Partitions, by the name of their table in the plan: PostgreSQL lists them under one step as gps_1, gps_2 and so on. */
+function partitionsIn(planJson: unknown) {
+  const groups = new Map<string, Set<string>>();
+  walk(rootOf(planJson) as PlanNode | null, (append) => {
+    if (!["Append", "Merge Append"].includes(append["Node Type"])) return;
+    walk(append, (n) => {
+      const parent = n.Alias?.match(/^(.+)_\d+$/)?.[1];
+      if (parent && n["Relation Name"]) groups.set(parent, (groups.get(parent) ?? new Set()).add(n["Relation Name"]));
+    });
+  });
+  return new Map([...groups].flatMap(([parent, names]) => (names.size > 1 ? [...names].map((n) => [n, parent] as const) : [])));
+}
+
+/** Whether a plan reads a table in another way, or expects clearly more or less work with it. */
+function workChanged(before: TableWork | undefined, after: TableWork | undefined) {
+  if (!before || !after) return true;
+  const differs = (a: number, b: number) => Math.abs(a - b) > 0.2 * Math.max(a, b);
+  return before.steps !== after.steps || differs(before.cost, after.cost) || differs(before.rows, after.rows);
+}
+
 /** The plans before and after, and the state of the tables that the query reads. */
-async function measurePlan(id: string, slots: Slots, startedAt: Date, queryid: number, oldShape?: string): Promise<Pick<Facts, "plan" | "series">> {
+async function measurePlan(id: string, slots: Slots, startedAt: Date, endedAt: Date | null, queryid: number, oldShape?: string): Promise<Pick<Facts, "plan" | "series">> {
   const p = queryPlanSnapshots;
   const mine = and(eq(p.monitoredDbId, id), eq(p.queryid, queryid));
   const [[after], [query]] = await Promise.all([
-    db.select().from(p).where(and(mine, lte(p.capturedAt, slots.to))).orderBy(desc(p.capturedAt)).limit(1),
+    db.select().from(p).where(and(mine, lte(p.capturedAt, endedAt ?? slots.to))).orderBy(desc(p.capturedAt)).limit(1),
     db.select({ text: queryStats.queryText }).from(queryStats).where(and(eq(queryStats.monitoredDbId, id), eq(queryStats.queryid, queryid))).orderBy(desc(queryStats.capturedAt)).limit(1),
   ]);
   // The plan it is compared with, which the alert remembers by its shape. A plan that only costs more has the same one
@@ -303,6 +324,8 @@ async function measurePlan(id: string, slots: Slots, startedAt: Date, queryid: n
     lte(p.capturedAt, new Date(startedAt.getTime() - (oldShape && oldShape !== after?.planShapeHash ? 0 : CHECK_MS / 2)))
   )).orderBy(desc(p.capturedAt)).limit(1);
   const names = [...new Set([...namesIn(after?.planJson, "Relation Name"), ...namesIn(before?.planJson, "Relation Name")])];
+  const [workBefore, workAfter] = [tableWork(before?.planJson), tableWork(after?.planJson)];
+  const partitions = new Map([...partitionsIn(before?.planJson), ...partitionsIn(after?.planJson)]);
   const lines: Series[] = [];
   const tables: TableFact[] = [];
   if (names.length) {
@@ -316,11 +339,13 @@ async function measurePlan(id: string, slots: Slots, startedAt: Date, queryid: n
       if (!last) continue;
       const early = own.filter((r) => r.capturedAt < startedAt)[0];
       const pct = (r: typeof last) => (r.nLiveTup + r.nDeadTup > 0 ? (r.nDeadTup / (r.nLiveTup + r.nDeadTup)) * 100 : 0);
+      const planChanged = workBefore.size && workAfter.size ? workChanged(workBefore.get(name), workAfter.get(name)) : null;
       tables.push({
         name, live: last.nLiveTup, liveBefore: early?.nLiveTup ?? null, deadPct: pct(last), deadPctBefore: early ? pct(early) : null,
         analyzedAt: [last.lastAnalyze, last.lastAutoanalyze].flatMap((d) => (d ? [d] : [])).sort((x, y) => y.getTime() - x.getTime())[0] ?? null,
+        changedRows: last.nModSinceAnalyze, planChanged, partitionOf: partitions.get(name) ?? null,
       });
-      lines.push(series(slots, `dead ${name}`, "Dead rows", name, "%", hold(slots, own.map((r) => ({ at: r.capturedAt, value: pct(r) }))), 5));
+      if (planChanged !== false) lines.push(series(slots, `dead ${name}`, "Dead rows", name, "%", hold(slots, own.map((r) => ({ at: r.capturedAt, value: pct(r) }))), 5));
     }
   }
   const costs = await db.select({ at: p.capturedAt, value: p.estimatedCost }).from(p)
@@ -399,7 +424,7 @@ export async function measure(incident: IncidentRow, { oldest, queries }: Measur
   else if (kind === "replica") add(await measureReplica(id, slots, subject));
   else if (kind === "plan") {
     const [plan, own, schema] = await Promise.all([
-      measurePlan(id, slots, startedAt, Number(subject), facts.problems.plan_regression?.details.old_plan_shape as string | undefined),
+      measurePlan(id, slots, startedAt, endedAt, Number(subject), facts.problems.plan_regression?.details.old_plan_shape as string | undefined),
       queries ? measureQueries(id, slots, startedAt, Number(subject)) : null,
       measureSchema(id, slots, startedAt),
     ]);
