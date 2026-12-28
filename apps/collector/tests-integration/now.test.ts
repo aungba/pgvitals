@@ -93,6 +93,29 @@ describe("a past moment", () => {
   });
 });
 
+describe("a high share of rollbacks", () => {
+  /** A check every 5 minutes, from `start` minutes ago. */
+  const checks = (start: number, count: number, commits: number, rollbacks: number) =>
+    db.insert(dbHealthSnapshots).values(Array.from({ length: count }, (_, i) => ({
+      monitoredDbId: dbId, capturedAt: ago((start - i * 5) * MINUTE), xactCommit: 1000 + i * commits, xactRollback: 1000 + i * rollbacks,
+    })));
+
+  it("is noted for the hour before the moment", async () => {
+    await checks(299, 12, 850, 150);
+    expect((await get("overview")).rollbacks).toBeNull();
+    expect((await get("overview", { at: ago(240 * MINUTE) })).rollbacks).toEqual({ percent: 15, count: 11 * 150 });
+    expect((await get("overview", { at: ago(400 * MINUTE) })).rollbacks).toBeNull();
+  });
+
+  it("isn't noted when it is small, or only a few in total", async () => {
+    await checks(55, 11, 950, 50);
+    expect((await get("overview")).rollbacks).toBeNull();
+    await signUp();
+    await checks(55, 11, 10, 40);
+    expect((await get("overview")).rollbacks).toBeNull();
+  });
+});
+
 describe("problems", () => {
   const alert = (values: object) =>
     db.insert(alerts).values({

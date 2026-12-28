@@ -19,6 +19,7 @@ export default function WideChart<T extends { at: number }>({
   layers,
   limit,
   showLimit = true,
+  top,
   period,
   marks = [],
   moment,
@@ -35,6 +36,8 @@ export default function WideChart<T extends { at: number }>({
   limit: number;
   /** False when `limit` is only the height of the chart. */
   showLimit?: boolean;
+  /** The highest value, as a thin line with its number. For charts without a limit in view. */
+  top?: number;
   period: { from: number; to: number };
   /** Things that happened, as lines across the chart. */
   marks?: { at: number; label: string }[];
@@ -81,6 +84,14 @@ export default function WideChart<T extends { at: number }>({
             <YAxis hide domain={[0, limit]} />
             <Tooltip {...chartTooltip} labelFormatter={(at) => label(Number(at))} />
             {showLimit && <ReferenceLine y={limit} stroke="var(--c-wide-hot)" strokeDasharray="3 6" />}
+            {top !== undefined && (
+              <ReferenceLine
+                y={top}
+                stroke="var(--c-wide-muted)"
+                strokeDasharray="2 5"
+                label={{ value: top.toLocaleString(), position: "insideBottomRight", fill: "var(--c-wide-text)", fontSize: 12 }}
+              />
+            )}
             {layers.map(({ key, label: name, color }) => (
               <Area
                 key={key}

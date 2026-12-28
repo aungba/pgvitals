@@ -203,6 +203,41 @@ test.describe("Indexes", () => {
     await expect(button(page, "Run the test")).toHaveCount(0);
   });
 
+  test("shows the most useful of many first, and filters by the tiles", async ({ page }) => {
+    const { recommendations: [example], ...rest } = indexAdvice();
+    const make = (id: string, values: object, metadata: object = {}) => ({ ...example, id, indexName: id, ...values, metadata: { ...example.metadata, ...metadata } });
+    const MB = 1024 ** 2;
+    await answer(page, "/index-recommendations", {
+      ...rest,
+      recommendations: [
+        ...Array.from({ length: 140 }, (_, i) => make(`small_${i}`, { impact: "low" }, { index_size_bytes: MB })),
+        ...Array.from({ length: 60 }, (_, i) => make(`big_${i}`, { impact: "high" }, { index_size_bytes: (i + 1) * 10 * MB })),
+        make("bloat_59", { impact: "high", indexName: "big_59", recommendationType: "bloat" }, { bloat_bytes: 30 * MB }),
+        make("other", { impact: "medium", recommendationType: "bloat" }, { bloat_bytes: 20 * MB }),
+      ],
+    });
+    await page.goto(`${home}/indexes`);
+    const rows = table(page, "Index advice").getByRole("rowheader");
+    await expect(rows).toHaveCount(20);
+    await expect(rows.first()).toHaveText("big_59");
+    await rows.first().getByRole("button").click();
+    await expect(page.getByText("It is also bloated: about 30.0 MB of it is empty.")).toBeVisible();
+    await button(page, "Show all 61").click();
+    await expect(rows).toHaveCount(61);
+    await button(page, "Show 140 with low impact, 140 MB together").click();
+    await expect(rows).toHaveCount(201);
+    await button(page, "Hide 140 with low impact, 140 MB together").click();
+
+    // The bloated one that is also unused counts once
+    await page.getByRole("link", { name: "Bloated: 1" }).click();
+    await expect(rows).toHaveText(["other"]);
+    await page.getByRole("link", { name: "Bloated: 1" }).click();
+    await expect(rows).toHaveCount(61);
+    // Whoever searches finds the small ones too
+    await page.getByRole("searchbox", { name: "Search indexes" }).fill("small_13");
+    await expect(rows).toHaveCount(11);
+  });
+
   test("tests a missing index with the query that needs it", async ({ page }) => {
     let sent: unknown;
     await page.route("**/indexes/simulate", (route) => {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { AlertSettings, LogInsight, SchemaEvent } from "../src/app/lib/api";
-import { ALERT_TYPES, alertName, measurements, ruleError, savedValues } from "../src/app/lib/alerts";
-import { toEvents } from "../src/app/lib/events";
+import type { Alert, AlertSettings, LogInsight, SchemaEvent } from "../src/app/lib/api";
+import { ALERT_TYPES, alertName, lasted, measurements, seenOnce, ruleError, savedValues } from "../src/app/lib/alerts";
+import { eventTitle, toEvents } from "../src/app/lib/events";
 import { formatDay } from "../src/app/lib/format";
 import { parsePagePeriod, periodDates, periodParams, withParams } from "../src/app/lib/pagePeriod";
 import { byDay, changeOf, describeChange } from "../src/app/lib/schemaChanges";
@@ -70,9 +70,17 @@ describe("alert rules", () => {
   });
 });
 
+it("an alert lasted until the last check that saw it", () => {
+  const alert = (values: Partial<Alert>) => ({ firedAt: iso(60), resolvedAt: null, lastSeenAt: null, ...values }) as Alert;
+  expect(lasted(alert({ lastSeenAt: iso(50), resolvedAt: iso(20) }))).toBe(10 * 60_000);
+  expect(lasted(alert({ resolvedAt: iso(20) }))).toBe(40 * 60_000);
+  expect(lasted(alert({ lastSeenAt: iso(50) }), NOW)).toBe(60 * 60_000);
+  expect([{ lastSeenAt: iso(60) }, { lastSeenAt: iso(60), resolvedAt: iso(59) }, { resolvedAt: iso(59) }].map((v) => seenOnce(alert(v)))).toEqual([false, true, false]);
+});
+
 describe("server events", () => {
   const seen = (minutesAgo: number, errorType: string, errorCount: number, severity: LogInsight["severity"] = "warning"): LogInsight =>
-    ({ id: `${errorType}-${minutesAgo}`, capturedAt: iso(minutesAgo), errorType, errorCount, severity, errorMessage: "", sampleQuery: null, databaseName: null, userName: null });
+    ({ id: `${errorType}-${minutesAgo}`, capturedAt: iso(minutesAgo), errorType, errorCount, severity, share: null, errorMessage: "", sampleQuery: null, databaseName: null, userName: null });
 
   it("make one event of checks in a row", () => {
     const events = toEvents([seen(0, "deadlock", 1), seen(5, "deadlock", 2, "error"), seen(10, "deadlock", 1), seen(60, "deadlock", 7)]);
@@ -84,6 +92,19 @@ describe("server events", () => {
 
   it("don't count a session that is still waiting again at every check", () => {
     expect(toEvents([seen(0, "lock_contention", 2), seen(5, "lock_contention", 4)])).toMatchObject([{ count: 4, checks: 2 }]);
+  });
+
+  it("judge rollbacks by their share of all transactions", () => {
+    const rolled = (minutesAgo: number, count: number, share: number | null, severity: LogInsight["severity"] = "warning") =>
+      ({ ...seen(minutesAgo, "high_rollback_rate", count, severity), share });
+    // 100 of 1,000 and 300 of 1,000
+    const [both] = toEvents([rolled(0, 300, 30), rolled(5, 100, 10)]);
+    expect(both.share).toBeCloseTo(20);
+    expect(eventTitle(both)).toBe("20% of transactions rolled back");
+    // Saved before the share was: its severity only came from the number
+    const [old] = toEvents([rolled(0, 2000, null, "error")]);
+    expect([old.severity, eventTitle(old)]).toEqual(["warning", "2,000 transactions rolled back"]);
+    expect(toEvents([rolled(0, 300, 30, "error")])[0].severity).toBe("critical");
   });
 
   it("keep different kinds apart", () => {

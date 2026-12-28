@@ -5,6 +5,7 @@ import { decrypt } from "../lib/encryption.js";
 import { safeQuery } from "../lib/safe-query.js";
 import { redactQueryLiterals } from "../lib/redact-query.js";
 import { added } from "../lib/counters.js";
+import { judgeRollbacks, rollbackPercent, usualRollbacks } from "../lib/rollbacks.js";
 import { readCheckpoints } from "./checkpoints.js";
 import { config } from "../config.js";
 
@@ -23,6 +24,7 @@ interface DbStatsRow {
   deadlocks: string;
   conflicts: string;
   xact_rollback: string;
+  xact_commit: string;
   temp_files: string;
   temp_bytes: string;
 }
@@ -42,6 +44,7 @@ SELECT
   COALESCE(deadlocks, 0)::text AS deadlocks,
   COALESCE(conflicts, 0)::text AS conflicts,
   COALESCE(xact_rollback, 0)::text AS xact_rollback,
+  COALESCE(xact_commit, 0)::text AS xact_commit,
   COALESCE(temp_files, 0)::text AS temp_files,
   COALESCE(temp_bytes, 0)::text AS temp_bytes
 FROM pg_stat_database
@@ -108,6 +111,7 @@ export async function collectLogInsights(
       const currentDeadlocks = parseInt(stats.deadlocks, 10) || 0;
       const currentConflicts = parseInt(stats.conflicts, 10) || 0;
       const currentRollbacks = parseInt(stats.xact_rollback, 10) || 0;
+      const currentCommits = parseInt(stats.xact_commit, 10) || 0;
       const currentTempFiles = parseInt(stats.temp_files, 10) || 0;
       const currentTempBytes = parseFloat(stats.temp_bytes) || 0;
 
@@ -125,6 +129,7 @@ export async function collectLogInsights(
         deadlocksCount: currentDeadlocks,
         conflictsCount: currentConflicts,
         rollbacksCount: currentRollbacks,
+        commitsCount: currentCommits,
         tempFilesCount: currentTempFiles,
         tempFilesBytes: currentTempBytes,
         // Counts since the last reset, like the others
@@ -139,6 +144,7 @@ export async function collectLogInsights(
         errorType: string;
         errorMessage: string;
         errorCount: number;
+        share?: number;
         sampleQuery: string | null;
         databaseName: string | null;
         userName: string | null;
@@ -172,14 +178,21 @@ export async function collectLogInsights(
         });
       }
 
-      if (deltaRollbacks > 10) {
+      // The version before didn't save commits
+      const transactions = prev && prev.commitsCount !== null
+        ? { commits: added(currentCommits, prev.commitsCount), rollbacks: deltaRollbacks }
+        : null;
+      const rollbacks = transactions && judgeRollbacks(transactions, await usualRollbacks(monitoredDbId, prev.capturedAt));
+      if (transactions && rollbacks) {
+        const share = rollbackPercent(transactions);
         insights.push({
           monitoredDbId,
           capturedAt: now,
-          severity: deltaRollbacks > 100 ? "error" : "warning",
+          severity: rollbacks,
           errorType: "high_rollback_rate",
-          errorMessage: `${deltaRollbacks} transaction rollback(s) since last check`,
+          errorMessage: `${Math.round(share)}% of transactions rolled back since last check (${deltaRollbacks})`,
           errorCount: deltaRollbacks,
+          share,
           sampleQuery: null,
           databaseName: null,
           userName: null,

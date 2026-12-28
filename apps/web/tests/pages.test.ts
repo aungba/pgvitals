@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { toStats, valueAt } from "../src/app/components/now/stats";
 import type { Alert, DatabaseSummary, Session, Snapshot, Trends } from "../src/app/lib/api";
-import { busiest, toConnectionPoints, toTimePoints } from "../src/app/lib/connectionHistory";
+import { busiest, isFarBelow, toConnectionPoints, toTimePoints } from "../src/app/lib/connectionHistory";
 import { sortRows, statusOf, toRows } from "../src/app/lib/fleet";
 import { formatAge, formatBytes, formatDuration, formatMs, formatNumber } from "../src/app/lib/format";
 import { toMarks } from "../src/app/lib/timeMarks";
@@ -129,4 +129,8 @@ describe("tiles", () => {
     expect(stats()["Cache hit"].value).toBe("–");
     expect(stats()["Longest idle transaction"].value).toBe("None");
   });
+});
+
+it("a chart keeps its limit from a quarter of it on", () => {
+  expect([isFarBelow(24, 100), isFarBelow(25, 100), isFarBelow(21, 3421), isFarBelow(0, 100)]).toEqual([true, false, true, false]);
 });

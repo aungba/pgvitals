@@ -39,7 +39,7 @@ export function overviewAt(dbId: string, at: string | null) {
   const minutesAgo = (Date.now() - moment) / MINUTE;
   const database = { id: dbId, name: "production-primary" };
   if (minutesAgo < GAP_MINUTES.from && minutesAgo > GAP_MINUTES.to) {
-    return { database, snapshot: null, utilization: null, health: null, stale: false, problems: [] };
+    return { database, snapshot: null, utilization: null, health: null, rollbacks: null, stale: false, problems: [] };
   }
   return {
     database,
@@ -49,6 +49,7 @@ export function overviewAt(dbId: string, at: string | null) {
       cacheHitRatio: 99.4, dbSizeBytes: 10 * 1024 ** 3, tempFileBytes: 0, numBackends: 42, xactCommit: 154200, xactRollback: 12,
       deadlocksCount: 900, capturedAt: new Date(moment).toISOString(),
     },
+    rollbacks: null,
     stale: false,
     problems: minutesAgo < PROBLEM_MINUTES ? problems() : [],
   };
@@ -87,14 +88,14 @@ export function alertsBetween(params: URLSearchParams) {
   const { from, to } = between(params);
   const more = { monitoredDbId: "db", fingerprint: "f", lastNotifiedAt: null, feedback: null, feedbackAt: null };
   const open = problems().map((p) => ({
-    ...more, id: p.id, alertType: p.type, severity: p.severity, rootCauseHint: null as string | null, details: p.details, incidentId: p.incidentId, firedAt: p.since, resolvedAt: null as string | null,
+    ...more, id: p.id, alertType: p.type, severity: p.severity, rootCauseHint: null as string | null, details: p.details, incidentId: p.incidentId, firedAt: p.since, lastSeenAt: new Date().toISOString() as string | null, resolvedAt: null as string | null,
   }));
   const over = Array.from({ length: 60 }, (_, i) => {
     const firedAt = Date.now() - (i + 1) * 120 * MINUTE;
     return {
       ...more, id: `over-${i}`, alertType: "connection_spike", severity: "warning", rootCauseHint: "Connection count jumped by 88%.",
       details: { previous_count: 8, current_count: 15, increase_percent: 88 },
-      firedAt: new Date(firedAt).toISOString(), resolvedAt: new Date(firedAt + 6 * MINUTE).toISOString(),
+      firedAt: new Date(firedAt).toISOString(), lastSeenAt: new Date(firedAt + (i ? 4 : 0) * MINUTE).toISOString(), resolvedAt: new Date(firedAt + 6 * MINUTE).toISOString(),
     };
   });
   const status = params.get("status");
@@ -124,9 +125,10 @@ const minutesAgo = (n: number) => new Date(Date.now() - n * MINUTE).toISOString(
 /** One deadlock, and a session waiting for a lock over three checks. */
 export function insightsBetween(params: URLSearchParams) {
   const { from, to } = between(params);
-  const row = { sampleQuery: null, databaseName: "app", userName: null, errorCount: 1 };
+  const row = { sampleQuery: null, databaseName: "app", userName: null, errorCount: 1, share: null as number | null };
   const insights = [
     { ...row, id: "e1", capturedAt: minutesAgo(120), severity: "error", errorType: "deadlock", errorMessage: "1 deadlock" },
+    { ...row, id: "r1", capturedAt: minutesAgo(200), severity: "warning", errorType: "high_rollback_rate", errorMessage: "x", errorCount: 1800, share: 15.2 },
     ...[40, 35, 30].map((n) => ({
       ...row, id: `w${n}`, capturedAt: minutesAgo(n), severity: "warning", errorType: "lock_contention", errorMessage: "Waits for locks",
       errorCount: n === 35 ? 4 : 2, sampleQuery: "UPDATE orders SET status = $1", userName: "app",

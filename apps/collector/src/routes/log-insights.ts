@@ -36,7 +36,7 @@ export default async function logInsightRoutes(app: FastifyInstance): Promise<vo
         const insights = await db
           .select({
             id: l.id, capturedAt: l.capturedAt, severity: l.severity, errorType: l.errorType, errorMessage: l.errorMessage,
-            errorCount: l.errorCount, sampleQuery: l.sampleQuery, databaseName: l.databaseName, userName: l.userName,
+            errorCount: l.errorCount, share: l.share, sampleQuery: l.sampleQuery, databaseName: l.databaseName, userName: l.userName,
           })
           .from(l)
           .where(and(eq(l.monitoredDbId, id), gt(l.capturedAt, period.from), lte(l.capturedAt, period.to)))

@@ -96,6 +96,7 @@ it("hints, alerts and log insights never contain query values", async () => {
     );
     const fired = await db.select().from(alerts).where(eq(alerts.monitoredDbId, dbId));
     expect(fired).not.toHaveLength(0);
+    expect(hints.find((h) => h.ruleType === "micro_query_lock_storm")).toMatchObject({ severity: "warning", metadata: { lock_waiting_sessions: 4 } });
     const insights = await db.select().from(logInsights).where(eq(logInsights.monitoredDbId, dbId));
     expect(insights.map((i) => i.sampleQuery).join()).toContain("UPDATE mask_test SET email = $1");
     const sessions = await db.select().from(sessionsSnapshot).where(eq(sessionsSnapshot.monitoredDbId, dbId));

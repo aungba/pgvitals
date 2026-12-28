@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
+import { isFarBelow } from "../../lib/connectionHistory";
 import { RANGES } from "../../lib/queryPeriod";
 import {
   isLive,
@@ -53,6 +54,8 @@ export default function TimeBar({
   const live = isLive(view);
   const slots = toSlots(points, window);
   const last = slots.length - 1;
+  const peak = Math.max(0, ...slots.map((s) => s ?? 0));
+  const top = isFarBelow(peak, 100) ? peak : 100;
   const chosen = view.at ? timeToSlot(Date.parse(view.at), window) : last;
 
   // While dragging, only this bar moves. The page follows after a short pause.
@@ -109,10 +112,11 @@ export default function TimeBar({
                   data-gap={percent === null || undefined}
                   data-hot={(percent !== null && percent >= HOT_PERCENT) || undefined}
                   data-after={i > slot || undefined}
-                  style={{ height: percent === null ? undefined : `${Math.max(3, Math.min(100, percent))}%` }}
+                  style={{ height: percent === null ? undefined : `${Math.max(3, Math.min(100, (percent / top) * 100))}%` }}
                 />
               ))}
             </div>
+            {top < 100 && <span className={styles.top}>Highest {top < 1 ? "under 1" : Math.round(top)}% of the limit</span>}
             <i aria-hidden="true" className={styles.cursor} style={{ left: `${((slot + 1) / slots.length) * 100}%` }} />
             <input
               type="range"

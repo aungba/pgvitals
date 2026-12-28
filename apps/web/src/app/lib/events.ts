@@ -19,6 +19,8 @@ export interface ServerEvent {
   severity: "critical" | "warning" | "neutral";
   /** How often it happened. For states, the most seen at once. */
   count: number;
+  /** For rollbacks: percent of all transactions. */
+  share: number | null;
   from: string;
   to: string;
   checks: number;
@@ -34,16 +36,27 @@ const STATES = new Set(["lock_contention", "aborted_transaction"]);
 const SEVERITY = { error: "critical", warning: "warning", info: "neutral" } as const;
 const RANK = { critical: 2, warning: 1, neutral: 0 };
 
+/** Rollbacks were once judged by their number alone, which says little about a busy service. */
+const severityOf = (i: LogInsight): ServerEvent["severity"] =>
+  i.errorType === "high_rollback_rate" && i.share === null ? "warning" : (SEVERITY[i.severity] ?? "neutral");
+
+/** The share of both together: each one's own share tells how many transactions there were. */
+function shareOf(a: { count: number; share: number | null }, b: { count: number; share: number | null }): number | null {
+  if (!a.share || !b.share) return null;
+  return (a.count + b.count) / (a.count / a.share + b.count / b.share);
+}
+
 /** Newest first. */
 export function toEvents(insights: LogInsight[]): ServerEvent[] {
   const latest = new Map<string, ServerEvent>();
   const events: ServerEvent[] = [];
   for (const i of [...insights].sort((a, b) => Date.parse(a.capturedAt) - Date.parse(b.capturedAt))) {
-    const severity = SEVERITY[i.severity] ?? "neutral";
+    const severity = severityOf(i);
     const last = latest.get(i.errorType);
     if (last && Date.parse(i.capturedAt) - Date.parse(last.to) <= MAX_GAP_MS) {
       last.to = i.capturedAt;
       last.checks++;
+      last.share = shareOf(last, { count: i.errorCount, share: i.share });
       last.count = STATES.has(i.errorType) ? Math.max(last.count, i.errorCount) : last.count + i.errorCount;
       if (RANK[severity] > RANK[last.severity]) last.severity = severity;
       last.message = i.errorMessage;
@@ -52,7 +65,7 @@ export function toEvents(insights: LogInsight[]): ServerEvent[] {
       continue;
     }
     const event: ServerEvent = {
-      id: i.id, type: i.errorType, severity, count: i.errorCount, from: i.capturedAt, to: i.capturedAt, checks: 1,
+      id: i.id, type: i.errorType, severity, count: i.errorCount, share: i.share, from: i.capturedAt, to: i.capturedAt, checks: 1,
       message: i.errorMessage, sampleQuery: i.sampleQuery, userName: i.userName,
     };
     latest.set(i.errorType, event);
@@ -63,7 +76,7 @@ export function toEvents(insights: LogInsight[]): ServerEvent[] {
 
 interface EventText {
   name: string;
-  title: (count: number) => string;
+  title: (count: number, share: number | null) => string;
   why: string;
   todo: string[];
   /** Settings or SQL that help. */
@@ -93,8 +106,8 @@ export const EVENT_TEXTS: Record<EventType, EventText> = {
   },
   high_rollback_rate: {
     name: "Rollbacks",
-    title: (n) => `${plural(n, "transaction")} rolled back`,
-    why: "A transaction is undone when a statement in it fails or the service cancels it. Common causes are values that break a rule such as UNIQUE, timeouts and deadlocks.",
+    title: (n, share) => (share === null ? `${plural(n, "transaction")} rolled back` : `${Math.round(share)}% of transactions rolled back`),
+    why: "A transaction is undone when a statement in it fails or the service cancels it. Common causes are values that break a rule such as UNIQUE, timeouts and deadlocks. Some services roll back on purpose, for example after reading. A share that stays the same for days is often normal.",
     todo: ["Look for database errors in the log of your service from this time.", "Use INSERT … ON CONFLICT where duplicates are normal."],
     links: [{ label: "Queries", path: "/queries" }],
   },
@@ -130,4 +143,4 @@ export const EVENT_TEXTS: Record<EventType, EventText> = {
 
 export const isEventType = (type: string | null): type is EventType => EVENT_TYPES.includes(type as EventType);
 export const eventName = (type: string) => (isEventType(type) ? EVENT_TEXTS[type].name : type.replace(/_/g, " "));
-export const eventTitle = (e: ServerEvent) => (isEventType(e.type) ? EVENT_TEXTS[e.type].title(e.count) : e.message);
+export const eventTitle = (e: ServerEvent) => (isEventType(e.type) ? EVENT_TEXTS[e.type].title(e.count, e.share) : e.message);

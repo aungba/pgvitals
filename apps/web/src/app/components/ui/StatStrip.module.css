@@ -51,6 +51,27 @@
   text-underline-offset: 3px;
 }
 
+/* The whole tile is the link */
+.strip a::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.strip > div:has(a:hover) {
+  background: var(--c-hover);
+}
+
+.strip > div:has(a:focus-visible) {
+  outline: 2px solid var(--c-focus);
+}
+
+.strip > div[data-active] {
+  background: var(--c-selected);
+  border-color: var(--c-link);
+}
+
 /* In the corner, where it costs no height */
 .trend {
   position: absolute;

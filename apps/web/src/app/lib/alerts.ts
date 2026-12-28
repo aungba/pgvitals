@@ -39,7 +39,7 @@ export const ALERT_TYPES: Record<string, AlertTypeInfo> = {
     name: "Stalled Replication Slot",
     description: "A replication slot has no reader. Also fires while a reader restarts, so WAL Retention is usually better.",
   },
-  connection_spike: { name: "Connection Spike", unit: "% more", description: "Connections grow by this much between two checks." },
+  connection_spike: { name: "Connection Spike", unit: "% more", description: "Connections grow by this much between two checks, and by at least 10 and 2% of the limit." },
   cpu_pressure: {
     name: "CPU Pressure", unit: "% of the cores",
     description: "Queries need this share of the CPU cores over 6 checks. An estimate: PostgreSQL doesn't report CPU use.",
@@ -49,6 +49,11 @@ export const ALERT_TYPES: Record<string, AlertTypeInfo> = {
 
 export const alertName = (type: string) =>
   ALERT_TYPES[type]?.name ?? type.charAt(0).toUpperCase() + type.slice(1).replace(/_/g, " ");
+
+/** From the first check that saw it to the last one. Older alerts only know when they were resolved. */
+export const lasted = (a: Alert, now = Date.now()) =>
+  (a.resolvedAt ? Date.parse(a.lastSeenAt ?? a.resolvedAt) : now) - Date.parse(a.firedAt);
+export const seenOnce = (a: Alert) => a.resolvedAt !== null && a.lastSeenAt === a.firedAt;
 
 /** One alert in words: what was seen, where, why, and what to do. */
 export function describeAlert(a: Alert): ProblemView {

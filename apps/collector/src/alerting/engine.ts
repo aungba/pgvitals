@@ -110,7 +110,7 @@ export async function evaluateHintsForDb(
     if (!existing) {
       const [created] = await db.insert(alerts).values({
         monitoredDbId, alertType: type, severity, fingerprint, incidentId,
-        details: hint.metadata, rootCauseHint: hint.description, firedAt: now,
+        details: hint.metadata, rootCauseHint: hint.description, firedAt: now, lastSeenAt: now,
       }).returning({ id: alerts.id });
       ids.set(fingerprint, created.id);
       log.info({ monitoredDbId, alertType: type, fingerprint }, "New alert fired");
@@ -123,6 +123,9 @@ export async function evaluateHintsForDb(
       .set({ incidentId, ...(gotWorse ? { severity, details: hint.metadata, rootCauseHint: hint.description } : {}) })
       .where(eq(alerts.id, existing.id));
   }
+
+  const seen = openAlerts.filter((a) => activeFingerprints.has(a.fingerprint)).map((a) => a.id);
+  if (seen.length > 0) await db.update(alerts).set({ lastSeenAt: now }).where(inArray(alerts.id, seen));
 
   const causes = new Map<string, Promise<SavedCause | null>>();
   for (const incident of [...tracked.open.values(), ...tracked.ended]) {

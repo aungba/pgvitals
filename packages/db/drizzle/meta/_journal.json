@@ -176,6 +176,13 @@
       "when": 1785427200018,
       "tag": "0023_changes_since_analyze",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1785427200019,
+      "tag": "0024_shares_and_last_seen",
+      "breakpoints": true
     }
   ]
 }

@@ -20,3 +20,9 @@
 .test {
   margin-top: 8px;
 }
+
+.rest {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}

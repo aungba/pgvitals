@@ -4,7 +4,8 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { checkIndexes, getIndexAdvice, setAdviceDismissed, type IndexAdvice, type IndexRecommendation } from "../../lib/api";
 import { NONE, formatAge, formatBytes, plural } from "../../lib/format";
-import { ADVICE, ADVICE_TYPES, freedBytes, impactOf, isAdviceType, matches, tableName, totalFreed } from "../../lib/indexAdvice";
+import { ADVICE, ADVICE_TYPES, bloatOf, freedBytes, impactOf, isAdviceType, matches, openAdvice, tableName, totalFreed } from "../../lib/indexAdvice";
+import { withParams } from "../../lib/pagePeriod";
 import { useApiToken } from "../../lib/useApiToken";
 import { usePageParams } from "../../lib/usePageParams";
 import { Button } from "../ui/Button";
@@ -18,8 +19,10 @@ import layout from "../ui/layout.module.css";
 import { Empty, ErrorNote, Loading } from "../ui/states";
 import { useSort } from "../ui/useSort";
 import AdviceDetails from "./AdviceDetails";
+import styles from "./Indexes.module.css";
 
 const SHOW = [{ key: "open", label: "To do" }, { key: "dismissed", label: "Dismissed" }] as const;
+const FEW = 20;
 const IMPACT = { high: "High", medium: "Medium", low: "Low" };
 
 /** Indexes that cost more than they help, and tables that miss one. */
@@ -32,6 +35,8 @@ export default function Indexes({ dbId }: { dbId: string }) {
   const show = params.get("show") === "dismissed" ? "dismissed" : "open";
   const chosen = params.get("advice");
   const [search, setSearch] = useState(params.get("search") ?? "");
+  const [all, setAll] = useState(false);
+  const [low, setLow] = useState(false);
   const [concurrently, setConcurrently] = useState(true);
   const { sorted, header } = useSort<IndexRecommendation, "impact" | "name" | "table" | "type" | "freed">(
     { impact: impactOf, name: (r) => r.indexName ?? tableName(r), table: tableName, type: (r) => ADVICE[r.recommendationType].label, freed: freedBytes },
@@ -54,10 +59,16 @@ export default function Indexes({ dbId }: { dbId: string }) {
     return <Screen title="Indexes"><PlanNeeded page="Indexes" what="It finds indexes that nothing uses, duplicates, broken and bloated ones, and tables that are read in full." /></Screen>;
   }
 
-  const open = advice.filter((r) => !r.dismissed);
+  const open = openAdvice(advice);
   const inView = show === "open" ? open : advice.filter((r) => r.dismissed);
   const rows = sorted(inView.filter((r) => (!isAdviceType(type) || r.recommendationType === type) && (impact === "all" || r.impact === impact) && matches(r, search)));
   const selected = advice.find((r) => r.id === chosen);
+  // Low impact stays out of the way, unless someone looks for it or there is nothing else
+  const small = show === "open" && impact === "all" && !search.trim() ? rows.filter((r) => r.impact === "low") : [];
+  const folds = small.length > 0 && small.length < rows.length;
+  const main = folds ? rows.filter((r) => r.impact !== "low") : rows;
+  const isShown = (r: IndexRecommendation, i: number) => all || i < FEW || r.id === chosen;
+  const visible = [...main.filter(isShown), ...(folds ? small.filter((r) => low || r.id === chosen) : [])];
   const { checkedAt, error, access } = list.data ?? {};
 
   return (
@@ -86,10 +97,10 @@ export default function Indexes({ dbId }: { dbId: string }) {
       {list.data && checkedAt && (
         <StatStrip
           stats={[
-            { label: "Space to win back", value: formatBytes(totalFreed(open)), note: "indexes only" },
+            { label: "Space to win back", value: formatBytes(totalFreed(advice.filter((r) => !r.dismissed))), note: "indexes only" },
             ...ADVICE_TYPES.map((t) => {
               const n = open.filter((r) => r.recommendationType === t).length;
-              return { label: ADVICE[t].plural, value: n.toLocaleString(), tone: n && (t === "invalid" || t === "missing") ? ("warning" as const) : undefined, note: t === "missing" ? plural(n, "table").replace(/^\S+ /, "") : plural(n, "index", "indexes").replace(/^\S+ /, "") };
+              return { active: type === t, href: n || type === t ? `/databases/${dbId}/indexes?${withParams(params, { type: type === t ? null : t, show: null, advice: null })}` : undefined, label: ADVICE[t].plural, value: n.toLocaleString(), tone: n && (t === "invalid" || t === "missing") ? ("warning" as const) : undefined, note: t === "missing" ? plural(n, "table").replace(/^\S+ /, "") : plural(n, "index", "indexes").replace(/^\S+ /, "") };
             }),
           ]}
         />
@@ -125,7 +136,7 @@ export default function Indexes({ dbId }: { dbId: string }) {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r) => {
+                {visible.map((r) => {
                   const freed = freedBytes(r);
                   return (
                     <tr key={r.id} className={layout.pick} data-open={r.id === chosen || undefined} onClick={() => change({ advice: r.id === chosen ? null : r.id })}>
@@ -140,12 +151,23 @@ export default function Indexes({ dbId }: { dbId: string }) {
               </tbody>
             </Table>
           )}
+          {(folds || (!all && main.length > FEW)) && (
+            <div className={`${layout.rest} ${styles.rest}`}>
+              {!all && main.length > FEW && <Button onClick={() => setAll(true)}>Show all {main.length}</Button>}
+              {folds && (
+                <Button aria-expanded={low} onClick={() => setLow(!low)}>
+                  {low ? "Hide" : "Show"} {small.length} with low impact{totalFreed(small) > 0 && `, ${formatBytes(totalFreed(small))} together`}
+                </Button>
+              )}
+            </div>
+          )}
         </Panel>
         {selected && (
           <AdviceDetails
             key={selected.id}
             dbId={dbId}
             advice={selected}
+            bloat={bloatOf(selected, advice.filter((r) => !r.dismissed))}
             concurrently={concurrently}
             onConcurrently={setConcurrently}
             onDismiss={access === "edit" ? () => dismiss.mutate(selected) : undefined}

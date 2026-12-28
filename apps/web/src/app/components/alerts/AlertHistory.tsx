@@ -2,8 +2,8 @@
 
 import { useMemo, useState } from "react";
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { getAlert, getAlerts, type Alert } from "../../lib/api";
-import { alertName, describeAlert } from "../../lib/alerts";
+import { getAlert, getAlerts } from "../../lib/api";
+import { alertName, describeAlert, lasted, seenOnce } from "../../lib/alerts";
 import { formatAge, formatDay, formatTime, plural } from "../../lib/format";
 import { parsePagePeriod, periodDates, periodParams } from "../../lib/pagePeriod";
 import { useApiToken } from "../../lib/useApiToken";
@@ -28,8 +28,6 @@ const STATUS = [
 ] as const;
 type Status = (typeof STATUS)[number]["key"];
 type SortKey = "severity" | "title" | "type" | "fired" | "lasted";
-
-const lasted = (a: Alert) => (a.resolvedAt ? Date.parse(a.resolvedAt) : Date.now()) - Date.parse(a.firedAt);
 
 /** Open alerts, whenever they fired, then those of the chosen period that are over. */
 export default function AlertHistory({ dbId }: { dbId: string }) {
@@ -142,7 +140,7 @@ export default function AlertHistory({ dbId }: { dbId: string }) {
                     <td><Tag tone={a.severity}>{a.severity === "critical" ? "Critical" : "Warning"}</Tag></td>
                     {!chosen && <td>{alertName(a.alertType)}</td>}
                     <td className={layout.time}>{formatDay(a.firedAt)}, {formatTime(a.firedAt)}</td>
-                    <td data-num>{a.resolvedAt ? formatAge(lasted(a)) : <Tag tone={a.severity}>Open {formatAge(lasted(a))}</Tag>}</td>
+                    <td data-num>{a.resolvedAt ? (seenOnce(a) ? "One check" : formatAge(lasted(a))) : <Tag tone={a.severity}>Open {formatAge(lasted(a))}</Tag>}</td>
                   </tr>
                 ))}
               </tbody>

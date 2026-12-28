@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Hint, IndexRecommendation, SettingAdvice } from "../src/app/lib/api";
 import { chosenOf, toAlterSystem, toConfFile, toParameterList, toProfile } from "../src/app/lib/config";
 import { addressOf, findHint, toCsv } from "../src/app/lib/hints";
-import { toSql, totalFreed } from "../src/app/lib/indexAdvice";
+import { bloatOf, impactOf, openAdvice, toSql, totalFreed } from "../src/app/lib/indexAdvice";
 import { comparePlans, flatten, parametersOf, parsePlan, toParameters } from "../src/app/lib/plans";
 
 const node = (type: string, cost: number, rest: object = {}, ...Plans: object[]) => ({ "Node Type": type, "Total Cost": cost, "Plan Rows": 10, ...rest, ...(Plans.length && { Plans }) });
@@ -88,8 +88,29 @@ describe("index advice", () => {
     }
   });
 
+  const r = (type: string, metadata: object, indexName: string | null = "i", values: object = {}) =>
+    ({ recommendationType: type, indexName, impact: "medium", dismissed: false, metadata: { schemaname: "public", ...metadata }, ...values }) as unknown as IndexRecommendation;
+
+  it("has one row per index, and bloat again once the other advice is dismissed", () => {
+    const [unused, bloat, other, missing] = [r("unused", {}), r("bloat", { bloat_bytes: 5 }), r("bloat", { schemaname: "audit" }), r("missing", {}, null)];
+    expect(openAdvice([bloat, unused, other, missing])).toEqual([unused, other, missing]);
+    expect(bloatOf(unused, [bloat, other])).toBe(bloat);
+    expect(bloatOf(missing, [bloat])).toBeUndefined();
+    expect(openAdvice([{ ...unused, dismissed: true }, bloat])).toEqual([bloat]);
+    expect(openAdvice([unused, { ...bloat, dismissed: true }])).toEqual([unused]);
+  });
+
+  it("puts what helps most first", () => {
+    const MB = 1024 ** 2;
+    const list = [
+      r("unused", { index_size_bytes: 9e12 }, "low", { impact: "low" }), r("unused", { index_size_bytes: 10 * MB }, "small"),
+      r("bloat", { bloat_bytes: 90 * MB }, "large"), r("missing", { seq_tup_read: 5e10 }, "often"), r("missing", {}, "unknown"),
+      r("invalid", {}, "broken"), r("unused", {}, "high", { impact: "high" }),
+    ];
+    expect(list.sort((a, b) => impactOf(b) - impactOf(a)).map((x) => x.indexName)).toEqual(["high", "broken", "often", "large", "small", "unknown", "low"]);
+  });
+
   it("counts the space of an index once", () => {
-    const r = (type: string, metadata: object, indexName = "i") => ({ recommendationType: type, indexName, metadata: { schemaname: "public", ...metadata } }) as unknown as IndexRecommendation;
     expect(totalFreed([r("unused", { index_size_bytes: 100 }), r("bloat", { bloat_bytes: 60 }), r("redundant", { index_size_bytes: 7 }, "j"), r("missing", { table_size_bytes: 999 }, "k")])).toBe(107);
   });
 });

@@ -38,6 +38,9 @@ export function toConnectionPoints(snapshots: Snapshot[]): ConnectionPoint[] {
   );
 }
 
+/** Below a quarter of the limit, the distance to it says nothing, and a chart up to it would look empty. */
+export const isFarBelow = (peak: number, limit: number) => peak > 0 && peak < limit / 4;
+
 /** The snapshot with the most connections, or null without any. */
 export function busiest(snapshots: Snapshot[]): Snapshot | null {
   return snapshots.reduce<Snapshot | null>(

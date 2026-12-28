@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { db, dbErrorStats, logInsights, queryStats, schemaEvents } from "@pgvitals/db";
+import { db, dbErrorStats, dbHealthSnapshots, logInsights, queryStats, schemaEvents } from "@pgvitals/db";
 import { TARGET_DB_URL } from "../../web/e2e-fullstack/env.mjs";
 import { readCheckpoints } from "../src/collector/checkpoints.js";
 import { collectLogInsights } from "../src/collector/log-insights-collector.js";
@@ -87,6 +87,47 @@ describe("a check", () => {
     const rows = await checks();
     expect(rows).toHaveLength(1);
     expect(rows[0].checkpointWarnings).toBe((await readCheckpoints(TARGET_DB_URL)).requested);
+  });
+
+  describe("rollbacks", () => {
+    const rolled = async () => (await events()).filter((e) => e.errorType === "high_rollback_rate");
+    /** As if so many were added since the check before. */
+    async function since(commits: number, rollbacks: number) {
+      const [now] = await target`SELECT xact_commit::int AS c, xact_rollback::int AS r FROM pg_stat_database WHERE datname = current_database()`;
+      await db.insert(dbErrorStats).values({ monitoredDbId: dbId, capturedAt: ago(5), commitsCount: now.c - commits, rollbacksCount: now.r - rollbacks });
+      await collectLogInsights(dbId, log);
+    }
+    const usually = (percent: number) =>
+      db.insert(dbHealthSnapshots).values(Array.from({ length: 14 }, (_, i) => ({
+        monitoredDbId: dbId, capturedAt: ago(80 - i * 5), xactCommit: 1e6 + i * (100 - percent) * 100, xactRollback: 1e6 + i * percent * 100,
+      })));
+    // Enough history for the counters above not to become negative
+    beforeAll(() => target.unsafe("DO $$ BEGIN FOR i IN 1..3000 LOOP COMMIT; END LOOP; FOR i IN 1..1000 LOOP ROLLBACK; END LOOP; END $$").then(() => target`SELECT pg_stat_force_next_flush()`));
+
+    it("that stay the same are a warning, with their share", async () => {
+      await usually(15);
+      await since(2000, 400);
+      const [event] = await rolled();
+      expect(event.severity).toBe("warning");
+      expect(event.share).toBeGreaterThan(12);
+      expect(event.share).toBeLessThan(18);
+      const { insights } = (await get("log-insights", { from: ago(60).toISOString() })).json();
+      expect(insights.find((i: any) => i.errorType === "high_rollback_rate").share).toBe(event.share);
+    });
+
+    it("that suddenly rise are an error", async () => {
+      await usually(2);
+      await since(2000, 400);
+      expect(await rolled()).toMatchObject([{ severity: "error" }]);
+    });
+
+    it("that are few among many are no event, and neither is a first check after the update", async () => {
+      await since(2000, 60);
+      expect(await rolled()).toEqual([]);
+      await db.update(dbErrorStats).set({ commitsCount: null, rollbacksCount: 0 }).where(eq(dbErrorStats.monitoredDbId, dbId));
+      await collectLogInsights(dbId, log);
+      expect(await rolled()).toEqual([]);
+    });
   });
 
   it("reports only the checkpoints since the one before", async () => {

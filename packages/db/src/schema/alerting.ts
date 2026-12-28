@@ -54,6 +54,8 @@ export const alerts = pgTable("alerts", {
   firedAt: timestamp("fired_at", { withTimezone: true })
     .defaultNow()
     .notNull(),
+  /** The last check that saw the problem. `resolvedAt` is the first one that didn't. */
+  lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
   resolvedAt: timestamp("resolved_at", { withTimezone: true }),
   lastNotifiedAt: timestamp("last_notified_at", { withTimezone: true }),
   /** The incident it belongs to. Set by the alerting engine; the reference is in the migration, because incidents.ts needs this file. */

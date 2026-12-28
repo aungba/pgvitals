@@ -159,6 +159,23 @@ describe("alert thresholds", () => {
     await client.unsafe("ROLLBACK");
   });
 
+  it("need enough new connections, not only a high percentage", async () => {
+    await addRule("connection_spike", 50);
+    const spikes = async (before: number) => {
+      await db.delete(snapshots).where(eq(snapshots.monitoredDbId, dbId));
+      await db.insert(snapshots).values({
+        monitoredDbId: dbId, timestamp: new Date(Date.now() - 10_000), connectionCount: before, activeCount: 1, idleCount: 0, idleInTxnCount: 0, maxConnections: 50,
+      });
+      const { result, types } = await check();
+      return { more: result.aggregates.connectionCount - before, found: types.includes("connection_spike") };
+    };
+    await hold(12);
+    expect(await spikes(1)).toMatchObject({ found: true });
+    const few = await spikes(5);
+    expect(few.more).toBeLessThan(10);
+    expect(few.found).toBe(false);
+  });
+
   it("decide how many failed checks make a monitoring failure", async () => {
     await addRule("monitoring_failure", 3);
     const fail = (count: number) =>

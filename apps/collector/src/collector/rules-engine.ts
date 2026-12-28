@@ -40,7 +40,11 @@ const CONNECTION_EXHAUSTION_CRITICAL_PERCENT = 80;
 const CPU_PRESSURE_CRITICAL_PERCENT = 200;
 /** One snapshot is too short a moment to judge CPU by, so average several. */
 const CPU_PRESSURE_SNAPSHOTS = 6;
-const CONNECTION_SPIKE_MIN_CONNS = 10; // ignore spikes when count is very low
+/** A jump also needs this many more connections, and this share of the limit. From 10 to 17 is no news. */
+const CONNECTION_SPIKE_MIN_MORE = 10;
+const CONNECTION_SPIKE_MIN_LIMIT_PERCENT = 2;
+const LOCK_STORM_WAITING = 3;
+const LOCK_STORM_WAITING_CRITICAL = 10;
 
 /**
  * Evaluates heuristic rules against a snapshot and writes any generated hints
@@ -71,6 +75,7 @@ export async function evaluateRules(
   const spikeHints = await checkConnectionSpike(
     result.monitoredDbId,
     result.aggregates.connectionCount,
+    result.aggregates.maxConnections,
     thresholds.connection_spike
   );
   hints.push(...spikeHints);
@@ -297,16 +302,15 @@ function checkConnectionExhaustion(
 /**
  * Rule 5: connection_spike
  * Sudden spike in connection count — at least the threshold (50%) more than the previous snapshot,
- * with a minimum of 10 connections to avoid noise at low counts.
+ * and enough of them to matter for this server.
  */
 async function checkConnectionSpike(
   monitoredDbId: string,
   currentCount: number,
+  maxConnections: number,
   threshold: number
 ): Promise<GeneratedHint[]> {
   const hints: GeneratedHint[] = [];
-
-  if (currentCount < CONNECTION_SPIKE_MIN_CONNS) return hints;
 
   // We need at least 2 snapshots to compare. The query returns newest first.
   // Since the current snapshot was just inserted, let's get the one before it.
@@ -326,7 +330,7 @@ async function checkConnectionSpike(
 
   const increasePercent = ((currentCount - previousCount) / previousCount) * 100;
 
-  if (increasePercent >= threshold) {
+  if (increasePercent >= threshold && isManyMore(currentCount - previousCount, maxConnections)) {
     const pctDisplay = Math.round(increasePercent);
     hints.push({
       ruleType: "connection_spike",
@@ -345,11 +349,14 @@ async function checkConnectionSpike(
   return hints;
 }
 
+export const isManyMore = (more: number, maxConnections: number) =>
+  more >= Math.max(CONNECTION_SPIKE_MIN_MORE, (maxConnections * CONNECTION_SPIKE_MIN_LIMIT_PERCENT) / 100);
+
 /**
  * Rule 6: micro_query_lock_storm
- * Detects multiple concurrent active sessions executing write/locking operations or contending on locks.
+ * Several sessions run the same write and wait for a lock. Running it at the same time is normal.
  */
-function checkMicroQueryLockStorm(sessions: SessionRow[]): GeneratedHint[] {
+export function checkMicroQueryLockStorm(sessions: SessionRow[]): GeneratedHint[] {
   const hints: GeneratedHint[] = [];
   const writeLockSessions = sessions.filter(
     (s) =>
@@ -371,21 +378,17 @@ function checkMicroQueryLockStorm(sessions: SessionRow[]): GeneratedHint[] {
   }
 
   for (const [querySnippet, sessList] of queryGroups) {
-    if (sessList.length >= 3) {
-      const lockWaiting = sessList.filter(
-        (s) => s.wait_event_type === "Lock" || s.wait_event_type === "LWLock"
-      ).length;
+    const lockWaiting = sessList.filter((s) => s.wait_event_type === "Lock").length;
+    if (lockWaiting >= LOCK_STORM_WAITING) {
       const apps = Array.from(
-        new Set(sessList.map((s) => s.application_name || "unknown app"))
+        new Set(sessList.map((s) => s.application_name || "a service without a name"))
       ).join(", ");
 
       hints.push({
         ruleType: "micro_query_lock_storm",
-        severity: lockWaiting > 0 || sessList.length >= 5 ? "critical" : "warning",
-        title: `Concurrent lock contention storm (${sessList.length} active sessions)`,
-        description: `${sessList.length} concurrent sessions from [${apps}] are executing "${querySnippet}…"${
-          lockWaiting > 0 ? ` with ${lockWaiting} sessions stalled on lock wait events` : ""
-        }. High concurrency on hot rows causes CPU spinlocks, lock queuing, and high CPU spikes. Consider batching writes or throttling worker concurrency.`,
+        severity: lockWaiting >= LOCK_STORM_WAITING_CRITICAL ? "critical" : "warning",
+        title: `${lockWaiting} sessions wait to write to the same rows`,
+        description: `${sessList.length} sessions of ${apps} run "${querySnippet}…" at the same time, and ${lockWaiting} of them wait for a lock. They change the same rows, so each has to wait for the one before it. Write in batches, or let fewer workers run this statement at once.`,
         metadata: {
           concurrent_sessions: sessList.length,
           lock_waiting_sessions: lockWaiting,
@@ -489,7 +492,7 @@ async function checkCpuPressure(
   for (const s of result.sessions) {
     if (s.state !== "active" || s.wait_event_type || !s.query_text) continue;
     const key = s.query_text.slice(0, 200).trim();
-    const entry = queries.get(key) ?? { count: 0, app: s.application_name || "unknown app" };
+    const entry = queries.get(key) ?? { count: 0, app: s.application_name || "a service without a name" };
     entry.count++;
     queries.set(key, entry);
   }

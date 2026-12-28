@@ -170,8 +170,9 @@ export const docSections: DocSection[] = [
           <li><strong>Unused</strong>: nothing read the index since the statistics were reset. If you have replicas, check them too: their reads aren&apos;t counted here.</li>
           <li><strong>Redundant</strong>: another index does everything this one does. Indexes with another order, condition or type are left alone.</li>
           <li><strong>Invalid</strong>: a <code>CREATE INDEX CONCURRENTLY</code> failed and left it behind.</li>
-          <li><strong>Bloated</strong>: over 30% and over 10 MB of the index is probably empty.</li>
+          <li><strong>Bloated</strong>: over 30% and over 10 MB of the index is probably empty. Not shown while other advice for the same index is open, because following that solves both.</li>
         </ul>
+        <p>The largest gain is first. Advice with a low impact is folded behind one line, and the numbers above the table show only one kind.</p>
 
         <h3>Following the advice</h3>
         <ol>
@@ -403,7 +404,7 @@ ANALYZE "public"."orders";`} /></div>
         <h3>Events it notices</h3>
         <ul>
           <li><strong>Deadlocks</strong>: any since the last check.</li>
-          <li><strong>Rollbacks</strong>: unusually many since the last check.</li>
+          <li><strong>Rollbacks</strong>: from 10% of all transactions. Critical only when the share is three times the usual one. Now also shows a high share as &quot;Worth a look&quot;. It sends no message.</li>
           <li><strong>Waits for locks</strong> and <strong>failed transactions left open</strong>: seen at the moment of a check.</li>
           <li><strong>Early checkpoints</strong>: the WAL reached <code>max_wal_size</code> before the next planned checkpoint.</li>
           <li><strong>Canceled on a replica</strong>: queries stopped so that the replica could keep up.</li>
@@ -559,7 +560,7 @@ ANALYZE "public"."orders";`} /></div>
               </tr>
               <tr>
                 <td><code>connection_spike</code></td>
-                <td>&gt; 50% surge between cycles</td>
+                <td>≥ 50% more than at the check before, and at least 10 and 2% of the limit</td>
                 <td>Sudden traffic, or application servers that restarted and opened their pools at once.</td>
               </tr>
               <tr>
@@ -569,7 +570,7 @@ ANALYZE "public"."orders";`} /></div>
               </tr>
               <tr>
                 <td><code>micro_query_lock_storm</code></td>
-                <td>High concurrency on hot rows</td>
+                <td>≥ 3 sessions with the same write wait for a lock</td>
                 <td>Many transactions update the same row at once.</td>
               </tr>
               <tr>
@@ -620,7 +621,7 @@ ANALYZE "public"."orders";`} /></div>
 
         <h3>Looking into an alert</h3>
         <ol>
-          <li>Open alerts are at the top, then those of the chosen period that are over, with how long they lasted.</li>
+          <li>Open alerts are at the top, then those of the chosen period that are over, with how long they lasted: from the first check that saw the problem to the last one.</li>
           <li>Open one for its cause, what was measured and what to do. <strong>Open this moment</strong> shows the sessions from when it started, and <strong>Queries at this time</strong> what ran around it.</li>
         </ol>
 

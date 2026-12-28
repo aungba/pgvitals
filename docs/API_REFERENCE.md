@@ -41,7 +41,7 @@ PG Vitals exposes a fully documented REST and Server-Sent Events (SSE) API built
 
 | Method | Route | Description |
 | :--- | :--- | :--- |
-| `GET` | `/api/databases/:id/overview` | Fetch latest connection metrics, active session counts, and health score |
+| `GET` | `/api/databases/:id/overview` | Connections, health and problems, now or at a moment (`at`). `rollbacks` is `{ percent, count }` for the hour before when many transactions were rolled back, else null |
 | `GET` | `/api/databases/:id/live-sessions` | **SSE Stream**: Server-Sent Events real-time stream of active queries and lock waits |
 | `GET` | `/api/databases/:id/rollups` | **Not available yet**: answers with an error. Use `/snapshots` for past numbers |
 | `GET` | `/api/databases/:id/snapshots` | Retrieve historical connection snapshots (`?from=&to=&limit=&timeframe=`) with automatic `date_bin` bucketing for multi-hour ranges (`6h`, `24h`, `7d`, `all`) |
@@ -92,7 +92,7 @@ PG Vitals exposes a fully documented REST and Server-Sent Events (SSE) API built
 | Method | Route | Description |
 | :--- | :--- | :--- |
 | `GET` | `/api/databases/:id/hints` | What the checks noticed from `from` to `to` (both required), one row per problem |
-| `GET` | `/api/databases/:id/alerts` | List alerts (`status=active\|resolved`, `from`, `to`, `limit`, `offset`). Answers `{ alerts, total }` |
+| `GET` | `/api/databases/:id/alerts` | List alerts (`status=active\|resolved`, `from`, `to`, `limit`, `offset`). Answers `{ alerts, total }`. `lastSeenAt` is the last check that saw the problem, `resolvedAt` the first that didn't |
 | `GET` | `/api/databases/:id/alerts/:alertId` | One alert. `incidentId` names its incident |
 | `GET` | `/api/databases/:id/incidents` | Incidents that were open in a period (`from`, `to`, `status=open\|ended`), open ones first. Answers `{ incidents, complete }` |
 | `GET` | `/api/databases/:id/incidents/:incidentId` | One incident: `incident`, `alerts`, `notes`, and `analysis` with the causes, the steps and the numbers over time. Times in texts are `{{ISO 8601}}` |
@@ -103,7 +103,7 @@ PG Vitals exposes a fully documented REST and Server-Sent Events (SSE) API built
 | `POST` | `/api/databases/:id/alert-rules` | Create or change a rule (`alertType`, `thresholdValue`, `cooldownMinutes`, `enabled`) |
 | `PUT` | `/api/databases/:id/alert-channels` | Set the channels. A secret that is missing or empty stays as saved, and `null` removes it |
 | `POST` | `/api/databases/:id/alert-rules/test` | Send a test to one channel (`channel`, `config`) |
-| `GET` | `/api/databases/:id/log-insights` | Server events of a period (`from`, `to`). Answers `{ insights, complete }` |
+| `GET` | `/api/databases/:id/log-insights` | Server events of a period (`from`, `to`). Answers `{ insights, complete }`. `share` is the percent of transactions that were rolled back, null for other events |
 | `GET` | `/api/databases/:id/error-stats` | Counts of a period (`from`, `to`). Answers `{ points, totals, checkedAt }` |
 | `GET` | `/api/databases/:id/schema-events` | Schema changes of a period (`from`, `to`, `limit` up to 1,000). Answers `{ events, total, checkedAt }` |
 | `POST` | `/api/databases/:id/sessions/:pid/terminate` | Terminate a blocking backend process (`pg_terminate_backend`) |

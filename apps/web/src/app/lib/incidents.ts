@@ -31,7 +31,9 @@ export function clock(startedAt: Moment) {
 export const fillTimes = (text: string, time: (at: string) => string) => text.replace(/\{\{([^}]+)\}\}/g, (_, at: string) => time(at));
 
 export const howLong = ({ startedAt, endedAt }: Pick<IncidentSummary, "startedAt" | "endedAt">, now: number) =>
-  endedAt ? `Lasted ${formatAge(Date.parse(endedAt) - Date.parse(startedAt))}` : `Open for ${formatAge(now - Date.parse(startedAt))}`;
+  endedAt === startedAt ? "Seen in one check"
+  : endedAt ? `Lasted ${formatAge(Date.parse(endedAt) - Date.parse(startedAt))}`
+  : `Open for ${formatAge(now - Date.parse(startedAt))}`;
 
 export function formatValue(value: number | null | undefined, unit: IncidentLane["unit"]): string {
   if (value === null || value === undefined) return NONE;

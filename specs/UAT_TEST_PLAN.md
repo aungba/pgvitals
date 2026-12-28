@@ -102,6 +102,7 @@ pnpm db:seed
 | TC-024 | Moment without data | 1. Stop the collector for 40 minutes<br>2. Choose a moment in the gap | "No data at this moment", and no numbers of today | ⬜ | Automated: `now.spec.ts` |
 | TC-025 | Collection stopped | 1. Stop the collector for a few minutes<br>2. Open `/` | The database says "No data for … min" | ⬜ | Automated: `now.spec.ts` |
 | TC-025 | Hints page | 1. Leave a session blocked for several checks<br>2. Open `/databases/[id]/hints`<br>3. Open the row<br>4. Save as CSV | One row for the problem with how long it lasted, the SQL that helps, and a link to that moment. The file has all rows | ⬜ | Automated: `e2e-fullstack/advice.spec.ts`, `advice-pages.spec.ts` |
+| TC-026 | Many rollbacks | 1. Roll back over 10% of transactions (at least 50) for 10 minutes<br>2. Open Now<br>3. Follow the link | "Worth a look: …% of transactions were rolled back", which leads to a warning in Server events. No incident and no message | ⬜ | Automated: `monitoring.spec.ts`, `events.test.ts` |
 
 ---
 

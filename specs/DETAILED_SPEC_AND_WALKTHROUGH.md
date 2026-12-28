@@ -501,6 +501,7 @@ erDiagram
 | `0021_hint_indexes.sql` | Two indexes on `root_cause_hints`: by database and time, and by snapshot |
 | `0022_incidents.sql` | `incidents`, `incident_notes`, and `alerts.incident_id`. Only adds |
 | `0023_changes_since_analyze.sql` | `table_bloat_stats.n_mod_since_analyze`: rows changed since the last `ANALYZE`. Only adds |
+| `0024_shares_and_last_seen.sql` | `alerts.last_seen_at`, `db_error_stats.commits_count`, `log_insights.share`. Only adds |
 
 The `migrate.ts` script runs Drizzle migrations **then** creates six TimescaleDB hypertables idempotently via raw SQL. The other five are created inside migrations `0008`, `0009` and `0011`.
 
@@ -612,8 +613,8 @@ Each failed connection poll goes to the alerting engine as `monitoring_failure`,
 | 2 | `connection_hog` | warning | ≥70% of max_connections from one app, server-wide | Single application consuming too many connections |
 | 3 | `blocking_chain_long` | critical | ≥30s | Lock chains where the blocked session waits ≥30s |
 | 4 | `connection_exhaustion` | critical from 80%, else warning | ≥80% of max_connections, server-wide | Approaching connection limit; lists the busiest databases and checks for a pooler |
-| 5 | `connection_spike` | warning | ≥50% increase from previous snapshot (min 10 conns) | Sudden jump in connection count |
-| 6 | `micro_query_lock_storm` | warning / critical | ≥3 active sessions on the same write/lock statement; critical if any waits on a lock or ≥5 sessions | Concurrent statements contending on hot rows |
+| 5 | `connection_spike` | warning | ≥50% increase from previous snapshot, and at least 10 and 2% of max_connections more | Sudden jump in connection count |
+| 6 | `micro_query_lock_storm` | warning / critical | ≥3 active sessions with the same write/lock statement wait for a lock; critical from 10. Sessions that only run it at once don't count | Concurrent statements contending on hot rows |
 | 7 | `lock_queue_storm` | critical | One session blocking ≥2 others (its default alert needs 5) | Root blocker of a lock cascade; flags DDL and suggests a terminate statement |
 | 8 | `cpu_pressure` | warning; critical from 200% | On-CPU sessions ≥100% of `cpu_cores`, averaged over 6 snapshots | More queries want CPU than there are cores. An estimate: PostgreSQL does not report CPU usage |
 
@@ -923,6 +924,7 @@ Every 5 minutes, reads counters and sessions of the monitored database. It does 
 
 - `db_error_stats` keeps the counters as PostgreSQL reports them, one row per check. `event-counts.ts` turns them into counts of a period: a counter that went down was reset and counts from zero, and the first check only sets the start.
 - `log_insights` gets a row for each thing noticed since the check before. The page joins checks in a row into one event (`lib/events.ts`).
+- **Rollbacks** (`src/lib/rollbacks.ts`) are judged by their share of all transactions: a warning from 10% and 50 rollbacks per check, an error when the share is also three times the median of the last 24 hours (from `db_health_snapshots`, at least 12 checks). `GET /overview` returns a high share of the hour before a moment as `rollbacks`; Now shows it as "Worth a look". It is no problem, alert or incident. Rows from before `share` existed show as warnings.
 
 ### 6.14 Multi-Factor Plan Regression Engine
 
@@ -1084,9 +1086,9 @@ Replication and log insights are meant to be Pro+, but their routes do not enfor
 | `/databases/[id]` | `databases/[id]/page.tsx`, `components/now/` | Now: the state of one database, live or at a moment chosen on the time bar. See §7.7 |
 | `/databases/[id]/incidents` | `databases/[id]/incidents/page.tsx`, `components/incidents/` | Problems that belong together: a list for a period, and beside it the chosen one with its likely cause, SQL for now and later, a chart to compare any moment with the time before, the causes that were checked, activity and notes, and a report as Markdown (`lib/incidents.ts`). The chosen one (`?incident=`) is kept in the address, and opens also outside the period. An open one refreshes every 15 seconds |
 | `/databases/[id]/hints` | `databases/[id]/hints/page.tsx`, `components/hints/` | What the checks noticed in a period: one row per problem with when it was first and last seen, search, a severity filter, details with the SQL that helps, and CSV and JSON files. The open one (`?hint=`) is kept in the address |
-| `/databases/[id]/alerts` | `databases/[id]/alerts/page.tsx`, `components/alerts/` | Alert history of a period, open ones first, with details beside it; all rules in one table with one "Save changes"; one set of channels for the database. The filters and the open alert (`?alert=`) are kept in the address |
+| `/databases/[id]/alerts` | `databases/[id]/alerts/page.tsx`, `components/alerts/` | Alert history of a period, open ones first, with details beside it; how long one lasted counts to `last_seen_at`; all rules in one table with one "Save changes"; one set of channels for the database. The filters and the open alert (`?alert=`) are kept in the address |
 | `/databases/[id]/queries` | `databases/[id]/queries/page.tsx`, `components/queries/` | Queries of a period (1h to 30d, custom, or since reset), compared with another one: "What got slower", suggestions, a table with search, filters and sorting, and the details of a query beside it. The period and the open query (`?query=`) are kept in the address. See §7.5 |
-| `/databases/[id]/indexes` | `databases/[id]/indexes/page.tsx`, `components/indexes/` | Index advice in one table with size, reason and SQL; search (`?search=`), kind and impact filters, dismissed advice, "Check now", and a HypoPG test for missing indexes |
+| `/databases/[id]/indexes` | `databases/[id]/indexes/page.tsx`, `components/indexes/` | Index advice in one table, one row per index (bloat is hidden while other advice for the index is open), by impact and gain, 20 rows first, low impact folded; tiles filter by kind; search (`?search=`), kind and impact filters, dismissed advice, "Check now", and a HypoPG test for missing indexes |
 | `/databases/[id]/health` | `databases/[id]/health/page.tsx`, `components/health/` | What needs attention, most serious first; 10 numbers of the last 24 hours; and the tabs Vacuum, Storage and Replication (`?tab=`), with the open table (`?table=`) or slot (`?slot=`) in the address. The rules are in `lib/health.ts`. A failed part is named, never counted as good |
 | `/databases/[id]/logs` | `databases/[id]/logs/page.tsx`, `components/events/` | Server events: deadlocks, rollbacks, conflicts and temp files of a period, a chart, and a list of events with causes and advice |
 | `/databases/[id]/config` | `databases/[id]/config/page.tsx`, `components/config/` | The current settings; after the server is described, advice for each and the changes in the form its host needs. The description is remembered in the browser |

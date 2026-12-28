@@ -129,4 +129,20 @@ test.describe("Monitoring a real database", () => {
       await stack.targetDb`DROP TABLE e2e_lock`;
     }
   });
+
+  test("many rollbacks show on Now, and lead to Server events", async ({ page, stack }) => {
+    const id = await stack.addDatabase("rollbacks-db");
+    await expect(async () => {
+      // Again on each try: only what happens between two checks counts
+      await stack.targetDb.unsafe("DO $$ BEGIN FOR i IN 1..400 LOOP PERFORM 1; ROLLBACK; END LOOP; END $$");
+      await page.goto(`/databases/${id}`);
+      await expect(page.getByText(/Worth a look: \d+% of transactions were rolled back/)).toBeVisible({ timeout: 3_000 });
+    }).toPass({ timeout: 45_000 });
+    await page.getByRole("link", { name: /of transactions were rolled back/ }).click();
+    const row = page.getByRole("region", { name: "Events", exact: true }).getByRole("row", { name: /% of transactions rolled back/ }).first();
+    await expect(row).toContainText("Warning", { timeout: 30_000 });
+    // Not a problem, so no incident
+    await page.goto(`/databases/${id}/incidents`);
+    await expect(page.getByText(/rolled back/)).toHaveCount(0);
+  });
 });

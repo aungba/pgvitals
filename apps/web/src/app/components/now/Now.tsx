@@ -4,7 +4,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { getAlertsBetween, getOverview, getSchemaEvents, getSessions, getSnapshots, getTrends, type Session } from "../../lib/api";
-import { busiest, toConnectionPoints, toTimePoints } from "../../lib/connectionHistory";
+import { busiest, isFarBelow, toConnectionPoints, toTimePoints } from "../../lib/connectionHistory";
 import { formatAge, formatDay, formatTime } from "../../lib/format";
 import { describeProblems } from "../../lib/problems";
 import { queriesAround } from "../../lib/queryPeriod";
@@ -164,6 +164,7 @@ export default function Now({ dbId }: { dbId: string }) {
   if (utilization) parts[4] = Math.max(0, utilization.connectionCount - parts[0] - parts[1] - parts[2] - parts[3]);
   const peak = busiest(history.data ?? []);
   const limit = Math.max(utilization?.maxConnections ?? 0, peak?.maxConnections ?? 0, 1);
+  const far = !!peak && isFarBelow(peak.peakConnectionCount, limit);
   const blockedCount = trees.reduce((sum, t) => sum + t.total, 0);
 
   return (
@@ -203,7 +204,7 @@ export default function Now({ dbId }: { dbId: string }) {
             />
           ) : null}
           {snapshot || problems.length > 0 ? (
-            <Problems dbId={dbId} problems={problems} chosen={problem} onChoose={setProblem} moment={moment} now={now} isPast={!live} waiting={blockedCount} />
+            <Problems dbId={dbId} problems={problems} chosen={problem} onChoose={setProblem} moment={moment} now={now} isPast={!live} waiting={blockedCount} rollbacks={overview.data.rollbacks} />
           ) : (
             <Panel title={live ? "Waiting for the first check" : "No data at this moment"} flush>
               <Empty>
@@ -265,12 +266,15 @@ export default function Now({ dbId }: { dbId: string }) {
       {layers.length > 1 && peak && (
         <WideChart
           title="Connections over time"
-          text={`Highest at ${window.to - window.from > 24 * HOUR ? `${formatDay(peak.timestamp)}, ` : ""}${formatTime(peak.timestamp)}. The dotted line is the limit for every database on this server.`}
+          text={`Highest at ${window.to - window.from > 24 * HOUR ? `${formatDay(peak.timestamp)}, ` : ""}${formatTime(peak.timestamp)}. ${far ? `Far below the limit of ${limit.toLocaleString()}` : "The dotted line is the limit"} for every database on this server.`}
           figure={{ value: peak.peakConnectionCount.toLocaleString(), label: `of ${peak.maxConnections.toLocaleString()} at most` }}
           actions={<LinkButton href={queriesAround(dbId, new Date(moment).toISOString())}>Queries at this time</LinkButton>}
           data={layers}
           layers={[...LAYERS]}
-          limit={limit}
+          // Half the height, so the words above stay readable
+          limit={far ? peak.peakConnectionCount * 2 : limit}
+          showLimit={!far}
+          top={far ? peak.peakConnectionCount : undefined}
           period={window}
           marks={(schema.data?.events ?? []).map((e) => ({
             at: Date.parse(e.detectedAt),

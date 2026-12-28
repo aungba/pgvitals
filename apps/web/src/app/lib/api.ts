@@ -57,6 +57,8 @@ export interface OverviewResponse {
   snapshot: Snapshot | null;
   utilization: UtilizationData | null;
   health: HealthOverview | null;
+  /** A high share of rolled back transactions in the hour before. Null when it is normal. */
+  rollbacks: { percent: number; count: number } | null;
   /** Collection has stopped, so these are the last known numbers. */
   stale: boolean;
   problems: Problem[];
@@ -502,6 +504,8 @@ export interface Alert {
   details: Record<string, unknown>;
   rootCauseHint: string | null;
   firedAt: string;
+  /** The last check that saw it. Null for alerts from before this was saved. */
+  lastSeenAt: string | null;
   resolvedAt: string | null;
   lastNotifiedAt: string | null;
   feedback: "useful" | "not_useful" | null;
@@ -1023,6 +1027,8 @@ export interface LogInsight {
   errorType: string;
   errorMessage: string;
   errorCount: number;
+  /** For rollbacks: percent of all transactions. Null for older ones. */
+  share: number | null;
   sampleQuery: string | null;
   databaseName: string | null;
   userName: string | null;

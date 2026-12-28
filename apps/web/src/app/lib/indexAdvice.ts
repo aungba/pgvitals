@@ -15,17 +15,42 @@ export const ADVICE_TYPES = Object.keys(ADVICE) as AdviceType[];
 export const isAdviceType = (value: string | null): value is AdviceType => value !== null && value in ADVICE;
 
 const IMPACT = { high: 3, medium: 2, low: 1 };
-export const impactOf = (r: IndexRecommendation) => IMPACT[r.impact];
+/** What counts as a lot: rows read in full, or bytes to win back. */
+const MUCH = { rows: 1e9, bytes: 50 * 1024 ** 2 };
+
+/** Orders by impact, then by how much there is to win. */
+export function impactOf(r: IndexRecommendation): number {
+  // A broken index only costs, so it comes first
+  if (r.recommendationType === "invalid") return IMPACT[r.impact] + 0.999;
+  const part = (value: number, much: number) => (value / (value + much)) * 0.99;
+  const share = r.recommendationType === "missing" ? part(r.metadata.seq_tup_read ?? 0, MUCH.rows) : part(freedBytes(r) ?? 0, MUCH.bytes);
+  return IMPACT[r.impact] + share;
+}
 
 /** Bytes that following the advice frees. Null for one that needs space. */
 export const freedBytes = ({ recommendationType: type, metadata: m }: IndexRecommendation): number | null =>
   type === "bloat" ? (m.bloat_bytes ?? null) : type === "unused" || type === "redundant" ? (m.index_size_bytes ?? null) : null;
 
+const indexKey = (r: IndexRecommendation) => `${r.metadata.schemaname}.${r.indexName}`;
+
+/** The advice that an index is bloated, when another one says to drop it or build it again anyway. */
+export const bloatOf = (r: IndexRecommendation, advice: IndexRecommendation[]) =>
+  r.recommendationType === "bloat" || r.indexName === null
+    ? undefined
+    : advice.find((b) => b.recommendationType === "bloat" && indexKey(b) === indexKey(r));
+
+/** Open advice, one per index. Bloat comes back when the other advice is dismissed. */
+export function openAdvice(advice: IndexRecommendation[]): IndexRecommendation[] {
+  const open = advice.filter((r) => !r.dismissed);
+  const covered = new Set(open.map((r) => bloatOf(r, open)));
+  return open.filter((r) => !covered.has(r));
+}
+
 /** The bytes of several, each index once: one can be unused and bloated. */
 export function totalFreed(advice: IndexRecommendation[]): number {
   const largest = new Map<string, number>();
   for (const r of advice) {
-    const key = `${r.metadata.schemaname}.${r.indexName}`;
+    const key = indexKey(r);
     largest.set(key, Math.max(largest.get(key) ?? 0, freedBytes(r) ?? 0));
   }
   return [...largest.values()].reduce((sum, bytes) => sum + bytes, 0);

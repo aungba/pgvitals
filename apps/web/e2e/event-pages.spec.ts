@@ -32,6 +32,9 @@ test.describe("Alerts", () => {
 
   test("opens an alert, and the address opens it again", async ({ page }) => {
     await page.goto(`${home}/alerts?status=resolved`);
+    // Closed 6 minutes after it fired, but only one check saw it
+    await expect(table(page, "Alerts").getByRole("row").nth(1)).toContainText("One check");
+    await expect(table(page, "Alerts").getByRole("row").nth(2)).toContainText("4 min");
     await rows(page).first().getByRole("button").click();
     const cause = page.getByText("Connection count jumped by 88%.");
     await expect(cause).toBeVisible();
@@ -121,7 +124,7 @@ test.describe("Server events", () => {
   test("shows counts, and joins checks in a row into one event", async ({ page }) => {
     await page.goto(`${home}/logs`);
     const rows = table(page, "Events").getByRole("rowheader");
-    await expect(rows).toHaveText(["4 sessions waited for locks", "1 deadlock"]);
+    await expect(rows).toHaveText(["4 sessions waited for locks", "1 deadlock", "15% of transactions rolled back"]);
     await rows.first().getByRole("button").click();
     await expect(page.getByText("UPDATE orders SET status = $1")).toBeVisible();
     await expect(page.getByText(/noticed in 3 checks/)).toBeVisible();

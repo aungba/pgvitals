@@ -18,9 +18,11 @@ const count = (n: number | undefined) => (n === undefined ? null : n.toLocaleStr
 const bytes = (n: number | undefined) => (n === undefined ? null : formatBytes(n));
 
 /** One piece of advice: why, what to run, and what to check before. */
-export default function AdviceDetails({ dbId, advice, concurrently, onConcurrently, onDismiss, busy, onClose }: {
+export default function AdviceDetails({ dbId, advice, bloat, concurrently, onConcurrently, onDismiss, busy, onClose }: {
   dbId: string;
   advice: IndexRecommendation;
+  /** The same index is also bloated. */
+  bloat?: IndexRecommendation;
   concurrently: boolean;
   onConcurrently: (on: boolean) => void;
   /** Not given to members, who can't. */
@@ -40,11 +42,17 @@ export default function AdviceDetails({ dbId, advice, concurrently, onConcurrent
     <DetailsPanel title={ADVICE[type].label} onClose={onClose}>
       <h3 className={layout.headline}>{advice.indexName ?? tableName(advice)}</h3>
       <p>{advice.reason} {ADVICE[type].why}</p>
+      {bloat && (
+        <p>
+          It is also bloated: about {formatBytes(bloat.metadata.bloat_bytes ?? 0)} of it is empty. {type === "invalid" ? "Building it again" : "Dropping it"} solves that too.
+          {type !== "invalid" && " If you keep it, dismiss this, and the advice to build it again appears."}
+        </p>
+      )}
       <Numbers
         items={[
           ["Table", advice.indexName ? tableName(advice) : null],
           ["Index size", bytes(m.index_size_bytes)],
-          ["Empty space", bytes(m.bloat_bytes)],
+          ["Empty space", bytes(m.bloat_bytes ?? bloat?.metadata.bloat_bytes)],
           ["Table size", bytes(m.table_size_bytes)],
           ["Rows", count(m.n_live_tup)],
           ["Read in full", m.seq_scan === undefined ? null : `${m.seq_scan.toLocaleString()} times`],

@@ -61,6 +61,23 @@ afterEach(() => {
 });
 afterAll(() => removeCreatedOrgs(before));
 
+it("an alert keeps the time of the last check that saw it", async () => {
+  await check("slots", [slot]);
+  const [first] = await all();
+  expect(first.lastSeenAt).toEqual(first.firedAt);
+  minutesPass(5);
+  await check("slots", [slot]);
+  const seen = Date.now();
+  minutesPass(5);
+  // Another kind of check says nothing about it
+  await connectionCycle();
+  expect((await all())[0].lastSeenAt).toEqual(new Date(seen));
+  await check("slots");
+  const [over] = await all();
+  expect(over.lastSeenAt).toEqual(new Date(seen));
+  expect(over.resolvedAt).toEqual(new Date(seen + 5 * 60_000));
+});
+
 describe("resolving alerts", () => {
   it("a connection cycle leaves alerts from the 5-minute checks open", async () => {
     await check("slots", [slot]);

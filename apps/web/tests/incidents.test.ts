@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ENDED, OPEN, UNCLEAR, incidentDetail } from "../e2e/helpers/incident-data";
-import { clock, describeActivity, differs, fillTimes, formatValue, pointAt, timeAt, toReport } from "../src/app/lib/incidents";
+import { clock, describeActivity, differs, fillTimes, formatValue, howLong, pointAt, timeAt, toReport } from "../src/app/lib/incidents";
 
 const span = { from: "2026-01-01T10:00:00.000Z", to: "2026-01-01T11:20:00.000Z" };
 
@@ -26,6 +26,12 @@ describe("texts", () => {
     const time = clock(new Date(2026, 0, 5, 23, 50).getTime());
     expect(time(new Date(2026, 0, 5, 23, 55).getTime())).toBe("23:55");
     expect(time(new Date(2026, 0, 6, 0, 5).getTime())).toMatch(/6.*, 00:05/);
+  });
+  it("says how long it was seen, and when that was only once", () => {
+    const [startedAt, later] = ["2026-01-01T10:00:00.000Z", "2026-01-01T10:12:00.000Z"];
+    expect(howLong({ startedAt, endedAt: startedAt }, 0)).toBe("Seen in one check");
+    expect(howLong({ startedAt, endedAt: later }, 0)).toBe("Lasted 12 min");
+    expect(howLong({ startedAt, endedAt: null }, Date.parse(later))).toBe("Open for 12 min");
   });
   it("fills in every time", () => {
     expect(fillTimes("From {{a}} to {{b}}.", (t) => t.toUpperCase())).toBe("From A to B.");

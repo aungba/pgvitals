@@ -11,6 +11,8 @@ export interface Stat {
   trend?: (number | null)[];
   /** Where to read more. */
   href?: string;
+  /** The page shows only what this tile counts. */
+  active?: boolean;
 }
 
 const LINE = { warning: "var(--c-warning)", critical: "var(--c-critical)", normal: "var(--c-series-1)" };
@@ -19,11 +21,11 @@ const LINE = { warning: "var(--c-warning)", critical: "var(--c-critical)", norma
 export default function StatStrip({ stats }: { stats: Stat[] }) {
   return (
     <dl className={styles.strip}>
-      {stats.map(({ label, value, note, tone, trend, href }) => (
-        <div key={label}>
+      {stats.map(({ label, value, note, tone, trend, href, active }) => (
+        <div key={label} data-active={active || undefined}>
           <dt>{label}</dt>
           <dd>
-            <strong className={tone && styles[tone]}>{href ? <Link href={href}>{value}</Link> : value}</strong>
+            <strong className={tone && styles[tone]}>{href ? <Link href={href} scroll={active === undefined} aria-label={`${label}: ${value}`} aria-current={active || undefined}>{value}</Link> : value}</strong>
             {note && <span>{note}</span>}
             {trend && <Sparkline values={trend} color={LINE[tone ?? "normal"]} className={styles.trend} />}
           </dd>

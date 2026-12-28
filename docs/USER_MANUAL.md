@@ -70,7 +70,8 @@ Located at: `/databases/[id]`
 
 ### 2.1 What the page shows
 - **What is wrong**, the most serious first: what PG Vitals saw, where, why, and the SQL that helps.
-- **Connections** to the whole server, compared with `max_connections`. PG Vitals warns from 80%.
+- **Connections** to the whole server, compared with `max_connections`. PG Vitals warns from 80%. While you use less than a quarter of the limit, the chart is drawn up to your highest value instead, and says so.
+- **Worth a look**: a high share of rolled back transactions in the last hour. It is no problem by itself, so it sends no message.
 - **Sessions that wait**: a tree with the session that blocks the others on top.
 - **Who holds the connections**: by service, user or client, with how many are active, idle or have an open transaction.
 - **Sessions**: first those worth a look. Open one for its full statement and the SQL to end it.
@@ -122,7 +123,8 @@ CREATE INDEX CONCURRENTLY ON public.orders (customer_id, status);
 Located at: `/databases/[id]/indexes`
 
 ### 4.1 The table
-- All advice is in one table, with the size of the index, the reason and the SQL. The largest gain is first.
+- All advice is in one table, with the size of the index, the reason and the SQL. The largest gain is first, and advice with a low impact is folded behind one line. Click a number above the table to see only that kind.
+- Each index has one row. If one is unused and also bloated, only "Not used" shows, because dropping it solves both. Dismiss it to see "Bloated" instead.
 - Search by table or index, or filter by kind and impact. **Check now** looks again at once; otherwise it happens every 5 minutes.
 - Advice disappears when you have followed it. Dismissed advice stays dismissed until you bring it back.
 
@@ -204,6 +206,7 @@ Located at: `/databases/[id]/logs` and `/databases/[id]/health` (Replication tab
 - Shows deadlocks, rollbacks, queries canceled on a replica and temp files of the chosen period, as totals, a chart and a list of events.
 - Read from PostgreSQL's counters every 5 minutes. PG Vitals doesn't read the server's log files. The first numbers need two checks.
 - Checks in a row that saw the same become one event. Its details say why it happens, what to do, and link to that moment and the queries around it.
+- **Rollbacks** are judged by their share of all transactions. From 10% (and 50 rollbacks in 5 minutes) they are a warning. They are critical only when the share is at least three times what it usually was in the last 24 hours. Some services roll back on purpose, so a share that stays the same for days is often normal.
 - The statements of a deadlock are only in PostgreSQL's own log.
 
 ### 7.2 Replicas
@@ -282,7 +285,7 @@ Each channel has its own test and can be switched off without losing its setting
 | Replication Lag | A replica is too far behind, or stops copying |
 | WAL Retention | A replication slot keeps too much WAL |
 | Stalled Replication Slot (off by default) | A replication slot has no reader |
-| Connection Spike (off by default) | Connections grow quickly between two checks |
+| Connection Spike (off by default) | Connections grow quickly between two checks, by at least 10 and 2% of the limit |
 | CPU Pressure (off by default) | Queries need more CPU cores than there are |
 | Pool Exhaustion (off by default) | Clients wait for a connection from PgBouncer |
 
@@ -295,7 +298,7 @@ Problems that affect each other are one **incident**: open transactions, blockin
 - Problems whose alert is off never send a message.
 
 ### 10.4 History
-- Open alerts are listed first, then those of the chosen period that are over, with how long they lasted.
+- Open alerts are listed first, then those of the chosen period that are over, with how long they lasted: from the first check that saw the problem to the last one. "One check" means that the next one no longer saw it.
 - An alert's details show the cause, what was measured, the fix, and links to that moment and the queries around it.
 
 ---
@@ -379,8 +382,8 @@ PG Vitals continuously evaluates 8 heuristic diagnostic rules during every colle
 - **Connection Hog (`connection_hog`)**: Detects a single client application consuming $> 70\%$ of available connections.
 - **Blocking Lock Chain (`blocking_chain_long`)**: Pinpoints active transactions waiting on locks $> 30\text{s}$ with blocker PID and query.
 - **Connection Exhaustion (`connection_exhaustion`)**: Flags when total connections surpass $80\%$ of `max_connections`.
-- **Connection Spike (`connection_spike`)**: Alerts on sudden surges ($> 50\%$ spike from prior snapshot).
-- **Lock Contention Storm (`micro_query_lock_storm`)**: Identifies high-frequency concurrency storms on hot table rows.
+- **Connection Spike (`connection_spike`)**: At least 50% more connections than at the check before, and at least 10 and 2% of `max_connections` more.
+- **Lock Contention Storm (`micro_query_lock_storm`)**: At least 3 sessions run the same write and wait for a lock. Critical from 10. Sessions that only run it at the same time are normal.
 - **Lock Queue Storm (`lock_queue_storm`)**: Alerts on cascading lock queues ($\ge 2$ sessions queued behind a root blocker).
 - **CPU Pressure (`cpu_pressure`)**: More queries run than the server has CPU cores, over 6 checks. Enter the cores on the Alerts page to turn it on.
 

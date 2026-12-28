@@ -172,3 +172,20 @@
     display: none;
   }
 }
+
+/* The bars are scaled to their highest one */
+.top {
+  position: absolute;
+  top: -7px;
+  left: 0;
+  padding-right: 6px;
+  background: var(--c-panel);
+  color: var(--c-muted);
+  font-size: 10px;
+  line-height: 13px;
+}
+
+.past .top {
+  background: var(--c-warning-bg);
+  color: var(--c-warning-text);
+}

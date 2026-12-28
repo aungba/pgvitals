@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { submitAlertFeedback, type Alert } from "../../lib/api";
-import { alertName, describeAlert, measurements } from "../../lib/alerts";
+import { alertName, describeAlert, lasted, measurements, seenOnce } from "../../lib/alerts";
 import { formatAge, formatDay, formatTime } from "../../lib/format";
 import { queriesAround } from "../../lib/queryPeriod";
 import { Button, LinkButton } from "../ui/Button";
@@ -65,9 +65,9 @@ export default function AlertDetails({
           <p>
             <Tag tone={alert.severity}>{alert.severity === "critical" ? "Critical" : "Warning"}</Tag>{" "}
             {formatDay(alert.firedAt)}, {formatTime(alert.firedAt)}
-            {alert.resolvedAt
-              ? `, over after ${formatAge(Date.parse(alert.resolvedAt) - Date.parse(alert.firedAt))}`
-              : `, open for ${formatAge(Date.now() - Date.parse(alert.firedAt))}`}
+            {!alert.resolvedAt
+              ? `, open for ${formatAge(lasted(alert))}`
+              : seenOnce(alert) ? ", seen in one check" : `, over after ${formatAge(lasted(alert))}`}
           </p>
           {alert.rootCauseHint && <p className={styles.cause}>{alert.rootCauseHint}</p>}
 

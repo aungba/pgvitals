@@ -66,3 +66,17 @@
   outline: 2px solid var(--c-focus);
   outline-offset: 1px;
 }
+
+.look {
+  padding: 6px 10px;
+  background: var(--c-warning-bg);
+  border-radius: var(--c-radius-small);
+  color: var(--c-warning-text);
+  font-size: 12px;
+}
+
+.look a {
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
