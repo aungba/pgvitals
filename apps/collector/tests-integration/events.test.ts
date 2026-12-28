@@ -55,7 +55,22 @@ describe("counts in a period", () => {
     const res = (await get("error-stats", { from: ago(60).toISOString() })).json();
     expect(res.totals).toEqual({ deadlocks: 3, rollbacks: 34, conflicts: 0, tempFiles: 0, tempBytes: 500 });
     expect(res.points).toHaveLength(12);
-    expect(res.points.filter((p: any) => p.counts).map((p: any) => p.counts.deadlocks)).toEqual([2, 1]);
+    // A check is missing between the first two, so theirs are shared by two points
+    expect(res.points.filter((p: any) => p.counts?.deadlocks).map((p: any) => p.counts.deadlocks)).toEqual([1, 1, 1]);
+  });
+
+  it("after a pause are spread over it, instead of looking like a sudden rise", async () => {
+    await save(58, { rollbacksCount: 0 });
+    await save(53, { rollbacksCount: 100 });
+    await save(23, { rollbacksCount: 701, deadlocksCount: 1 });
+    await save(18, { rollbacksCount: 800, deadlocksCount: 1 });
+    const { points, totals } = (await get("error-stats", { from: ago(60).toISOString() })).json();
+    const measured = points.filter((p: any) => p.counts);
+    expect(measured.map((p: any) => p.averaged)).toEqual([false, true, true, true, true, true, true, false]);
+    for (const p of measured) expect(p.counts.rollbacks).toBeCloseTo(100, -1);
+    expect(measured.reduce((sum: number, p: any) => sum + p.counts.rollbacks, 0)).toBe(800);
+    expect(measured.reduce((sum: number, p: any) => sum + p.counts.deadlocks, 0)).toBe(1);
+    expect(totals).toMatchObject({ rollbacks: 800, deadlocks: 1 });
   });
 
   it("start at the first check of a young database", async () => {

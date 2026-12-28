@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, type ReactNode } from "react";
 import { MAIN_PAGES, NAV_GROUPS, locate, pageHref } from "../../lib/navigation";
+import { useDatabaseMissing } from "../../lib/useDatabaseMissing";
 import { setSidebarSmall, useSidebarSmall } from "../../lib/sidebar";
 import Logo from "../Logo";
 import AccountMenu from "./AccountMenu";
@@ -45,7 +46,9 @@ function Flyout({ label, children }: { label: string; children?: ReactNode }) {
  * Its pages are loaded ahead, so they open without waiting for the server.
  */
 export default function Header({ pathname, onOpen }: { pathname: string; onOpen: (href: string) => void }) {
-  const location = locate(pathname);
+  const asked = locate(pathname);
+  // The pages of a database that doesn't exist lead nowhere
+  const location = useDatabaseMissing(asked?.dbId) ? null : asked;
   const small = useSidebarSmall();
   const menu = useRef<HTMLElement>(null);
 

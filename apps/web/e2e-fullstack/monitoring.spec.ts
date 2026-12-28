@@ -134,7 +134,8 @@ test.describe("Monitoring a real database", () => {
     const id = await stack.addDatabase("rollbacks-db");
     await expect(async () => {
       // Again on each try: only what happens between two checks counts
-      await stack.targetDb.unsafe("DO $$ BEGIN FOR i IN 1..400 LOOP PERFORM 1; ROLLBACK; END LOOP; END $$");
+      // They read a table, because PostgreSQL doesn't report the rollbacks of a session that never did
+      await stack.targetDb.unsafe("DO $$ BEGIN FOR i IN 1..400 LOOP PERFORM 1 FROM pg_database; ROLLBACK; END LOOP; END $$");
       await page.goto(`/databases/${id}`);
       await expect(page.getByText(/Worth a look: \d+% of transactions were rolled back/)).toBeVisible({ timeout: 3_000 });
     }).toPass({ timeout: 45_000 });

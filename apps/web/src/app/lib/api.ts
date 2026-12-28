@@ -1047,8 +1047,8 @@ export interface EventCounts {
 }
 
 export interface EventHistory {
-  /** `counts` is null where nothing was measured. */
-  points: { at: string; counts: EventCounts | null }[];
+  /** `counts` is null where nothing was measured. `averaged` when no check ran then, so the counts are spread evenly. */
+  points: { at: string; counts: EventCounts | null; averaged?: boolean }[];
   totals: EventCounts | null;
   checkedAt: string | null;
   /** The first check, when it is in the period. `points` start there. */

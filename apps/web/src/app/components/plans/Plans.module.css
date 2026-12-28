@@ -58,12 +58,18 @@
   white-space: nowrap;
 }
 
-.queries span {
+.queries .numbers {
   display: flex;
   justify-content: space-between;
   gap: 8px;
   color: var(--c-muted);
   font-size: 12px;
+}
+
+.numbers > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .queries b {

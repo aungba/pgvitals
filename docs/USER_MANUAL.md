@@ -208,6 +208,7 @@ Located at: `/databases/[id]/logs` and `/databases/[id]/health` (Replication tab
 ### 7.1 Server Events
 - Shows deadlocks, rollbacks, queries canceled on a replica and temp files of the chosen period, as totals, a chart and a list of events.
 - Read from PostgreSQL's counters every 5 minutes. PG Vitals doesn't read the server's log files. The first numbers need two checks.
+- Pale bars mean that PG Vitals didn't check at that time, for example because it was stopped. The next check shows how many there were, but not when, so they are spread evenly.
 - Checks in a row that saw the same become one event. Its details say why it happens, what to do, and link to that moment and the queries around it.
 - **Rollbacks** are judged by their share of all transactions. From 10% (and 50 rollbacks in 5 minutes) they are a warning. They are critical only when the share is at least three times what it usually was in the last 24 hours. Some services roll back on purpose, so a share that stays the same for days is often normal.
 - The statements of a deadlock are only in PostgreSQL's own log.

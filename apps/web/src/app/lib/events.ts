@@ -19,7 +19,7 @@ export interface ServerEvent {
   severity: "critical" | "warning" | "neutral";
   /** How often it happened. For states, the most seen at once. */
   count: number;
-  /** For rollbacks: percent of all transactions. */
+  /** For rollbacks: percent of all transactions, in the checks that know it. */
   share: number | null;
   from: string;
   to: string;
@@ -40,23 +40,26 @@ const RANK = { critical: 2, warning: 1, neutral: 0 };
 const severityOf = (i: LogInsight): ServerEvent["severity"] =>
   i.errorType === "high_rollback_rate" && i.share === null ? "warning" : (SEVERITY[i.severity] ?? "neutral");
 
-/** The share of both together: each one's own share tells how many transactions there were. */
-function shareOf(a: { count: number; share: number | null }, b: { count: number; share: number | null }): number | null {
-  if (!a.share || !b.share) return null;
-  return (a.count + b.count) / (a.count / a.share + b.count / b.share);
-}
-
 /** Newest first. */
 export function toEvents(insights: LogInsight[]): ServerEvent[] {
   const latest = new Map<string, ServerEvent>();
   const events: ServerEvent[] = [];
+  // Rollbacks and transactions of the checks with a share. Older ones have none, and don't hide it for the rest.
+  const known = new Map<ServerEvent, { count: number; transactions: number }>();
+  const measure = (event: ServerEvent, { errorCount, share }: LogInsight) => {
+    if (!share) return;
+    const { count, transactions } = known.get(event) ?? { count: 0, transactions: 0 };
+    const sum = { count: count + errorCount, transactions: transactions + errorCount / share };
+    known.set(event, sum);
+    event.share = sum.count / sum.transactions;
+  };
   for (const i of [...insights].sort((a, b) => Date.parse(a.capturedAt) - Date.parse(b.capturedAt))) {
     const severity = severityOf(i);
     const last = latest.get(i.errorType);
     if (last && Date.parse(i.capturedAt) - Date.parse(last.to) <= MAX_GAP_MS) {
       last.to = i.capturedAt;
       last.checks++;
-      last.share = shareOf(last, { count: i.errorCount, share: i.share });
+      measure(last, i);
       last.count = STATES.has(i.errorType) ? Math.max(last.count, i.errorCount) : last.count + i.errorCount;
       if (RANK[severity] > RANK[last.severity]) last.severity = severity;
       last.message = i.errorMessage;
@@ -68,6 +71,7 @@ export function toEvents(insights: LogInsight[]): ServerEvent[] {
       id: i.id, type: i.errorType, severity, count: i.errorCount, share: i.share, from: i.capturedAt, to: i.capturedAt, checks: 1,
       message: i.errorMessage, sampleQuery: i.sampleQuery, userName: i.userName,
     };
+    measure(event, i);
     latest.set(i.errorType, event);
     events.push(event);
   }

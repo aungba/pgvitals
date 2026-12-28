@@ -101,6 +101,9 @@ describe("server events", () => {
     const [both] = toEvents([rolled(0, 300, 30), rolled(5, 100, 10)]);
     expect(both.share).toBeCloseTo(20);
     expect(eventTitle(both)).toBe("20% of transactions rolled back");
+    // An event that began before the share was saved still shows it
+    const [mixed] = toEvents([rolled(0, 300, 30), rolled(5, 100, 10), rolled(10, 9000, null)]);
+    expect([mixed.count, eventTitle(mixed)]).toEqual([9400, "20% of transactions rolled back"]);
     // Saved before the share was: its severity only came from the number
     const [old] = toEvents([rolled(0, 2000, null, "error")]);
     expect([old.severity, eventTitle(old)]).toEqual(["warning", "2,000 transactions rolled back"]);

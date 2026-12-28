@@ -144,6 +144,7 @@ export function eventHistory(params: URLSearchParams) {
   return {
     points: Array.from({ length: 24 }, (_, i) => ({
       at: new Date(from + ((i + 1) / 24) * (to - from)).toISOString(), counts: i === 5 ? null : { ...none, deadlocks: Number(i === 21), rollbacks: 3 },
+      averaged: i === 8,
     })),
     totals: { ...none, deadlocks: 1, rollbacks: 69, tempFiles: 2, tempBytes: 3 * 1024 ** 2 },
     checkedAt: new Date().toISOString(),

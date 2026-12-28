@@ -4,8 +4,10 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getQueries, getQueryDetail, getTrackedPlanQueryIds } from "../../lib/api";
 import { formatMs, plural } from "../../lib/format";
+import { distinctions } from "../../lib/queries";
 import { useApiToken } from "../../lib/useApiToken";
 import { usePageParams } from "../../lib/usePageParams";
+import Statement from "../queries/Statement";
 import { Button } from "../ui/Button";
 import { Panel, Screen } from "../ui/Panel";
 import PlanNeeded, { isLocked, retryUnlessLocked } from "../ui/PlanNeeded";
@@ -19,6 +21,8 @@ import styles from "./Plans.module.css";
 /** EXPLAIN can't show a plan for the others, such as CREATE INDEX. */
 const HAS_PLAN = /^[\s(]*(?:(?:--[^\n]*\n|\/\*[\s\S]*?\*\/)\s*)*(SELECT|WITH|INSERT|UPDATE|DELETE|MERGE|VALUES|TABLE)\b/i;
 const SHOW = [{ key: "all", label: "All" }, { key: "plans", label: "With plans" }] as const;
+
+const short = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
 
 /** How PostgreSQL runs a query, and whether that got worse. */
 export default function Plans({ dbId }: { dbId: string }) {
@@ -44,6 +48,7 @@ export default function Plans({ dbId }: { dbId: string }) {
       ...others.map((queryid) => ({ queryid, queryText: null, calls: null, totalTimeMs: null, meanTimeMs: null, pctOfTotalTime: null })),
     ];
   }, [list.data, withPlans]);
+  const notes = useMemo(() => distinctions(list.data ?? []), [list.data]);
   const selected = asked ?? (queries.find((q) => withPlans.has(q.queryid)) ?? queries[0])?.queryid ?? null;
   const listed = list.data?.find((q) => q.queryid === selected);
 
@@ -61,7 +66,7 @@ export default function Plans({ dbId }: { dbId: string }) {
 
   const text = search.trim().toLowerCase();
   const rows = queries.filter(
-    (q) => (show === "all" || withPlans.has(q.queryid)) && (!text || q.queryText?.toLowerCase().includes(text) || String(q.queryid).includes(text))
+    (q) => (show === "all" || withPlans.has(q.queryid)) && (!text || q.queryText?.toLowerCase().includes(text) || String(q.queryid).includes(text.replace(/^#/, "")))
   );
 
   return (
@@ -74,12 +79,12 @@ export default function Plans({ dbId }: { dbId: string }) {
           <Button aria-expanded={pasting} onClick={() => setPasting(!pasting)}>Paste a plan</Button>
         </div>
       </section>
-      <div className={layout.notes}><p>PG Vitals saves a plan of the heaviest queries regularly, and compares it with the one before.</p></div>
+      <div className={layout.notes}><p>PG Vitals saves a plan of the heaviest queries regularly, and compares it with the one before.</p><p>The numbers in the list count since the last reset. Queries shows them for a period.</p></div>
 
       {pasting && <PastedPlan onClose={() => setPasting(false)} />}
 
       <div className={styles.page}>
-        <Panel title={plural(rows.length, "query", "queries")} aside="By database time" flush>
+        <Panel title={plural(rows.length, "query", "queries")} aside="Since the last reset" flush>
           {tracked.error && <ErrorNote onRetry={() => tracked.refetch()}>Couldn&apos;t load which queries have plans. {tracked.error.message}</ErrorNote>}
           {list.error ? (
             <ErrorNote onRetry={() => list.refetch()}>Couldn&apos;t load the queries. {list.error.message}</ErrorNote>
@@ -94,9 +99,9 @@ export default function Plans({ dbId }: { dbId: string }) {
               {rows.map((q) => (
                 <li key={q.queryid}>
                   <button type="button" aria-current={q.queryid === selected || undefined} onClick={() => change({ query: String(q.queryid), queryid: null, plan: null, view: null })}>
-                    <code>{q.queryText?.replace(/\s+/g, " ").trim() ?? `Query ${q.queryid}`}</code>
-                    <span>
-                      {q.pctOfTotalTime !== null ? `${q.pctOfTotalTime.toFixed(1)}% of the time, ${plural(q.calls!, "call")}, ${formatMs(q.meanTimeMs!)}` : "Not among the heaviest now"}
+                    <code title={q.queryText?.slice(0, 400)}>{q.queryText ? <Statement sql={q.queryText} note={notes.get(q.queryid)} /> : `Query ${q.queryid}`}</code>
+                    <span className={styles.numbers}>
+                      <span>{q.pctOfTotalTime !== null ? `${q.pctOfTotalTime.toFixed(1)}% of time, ${short.format(q.calls!)} calls, ${formatMs(q.meanTimeMs!)}` : "Not among the heaviest now"}</span>
                       {withPlans.has(q.queryid) && <b>Has plans</b>}
                     </span>
                   </button>

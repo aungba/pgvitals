@@ -30,6 +30,17 @@ test.describe("Header and menu", () => {
     await expect.poll(() => pathOf(page)).toBe("/settings/billing");
   });
 
+  test("a wrong address or database says so, and leads back", async ({ page }) => {
+    for (const [path, title] of [["/nope", "This page doesn't exist"], ["/databases/gone/queries", "This database isn't here"]]) {
+      await page.goto(path);
+      await expect(page.getByRole("heading", { level: 2, name: title })).toBeVisible();
+      await expect(page.getByRole("navigation", { name: "Database", exact: true })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
+      await page.getByRole("main").getByRole("link", { name: "All databases" }).click();
+      await expect.poll(() => pathOf(page)).toBe("/");
+    }
+  });
+
   test("every database page is reachable from the menu", async ({ page }) => {
     await page.goto(home);
     const menu = page.getByRole("navigation", { name: "Database", exact: true });

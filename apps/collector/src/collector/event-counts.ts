@@ -10,13 +10,16 @@ import { added } from "../lib/counters.js";
 const POINTS = 60;
 /** These numbers are collected every 5 minutes. */
 const MIN_STEP_MS = 5 * 60_000;
+/** One missing check is no pause. */
+const PAUSE_MS = 11 * 60_000;
 
 const NONE = { deadlocks: 0, rollbacks: 0, conflicts: 0, tempFiles: 0, tempBytes: 0 };
 export type EventCounts = typeof NONE;
+const KEYS = Object.keys(NONE) as (keyof EventCounts)[];
 
 export interface EventHistory {
-  /** `counts` is null where nothing was measured. */
-  points: { at: string; counts: EventCounts | null }[];
+  /** `counts` is null where nothing was measured. `averaged` when no check ran then: the next one tells how many there were, but not when. */
+  points: { at: string; counts: EventCounts | null; averaged: boolean }[];
   /** Null when there is nothing to compare. */
   totals: EventCounts | null;
   /** The newest check, also when it is older than the period. */
@@ -47,24 +50,30 @@ export async function eventCounts(monitoredDbId: string, start: Date, to: Date):
   const length = to.getTime() - from.getTime();
   const count = Math.max(1, Math.min(POINTS, Math.floor(length / MIN_STEP_MS)));
   const steps: (EventCounts | null)[] = Array.from({ length: count }, () => null);
+  const averaged = new Set<number>();
   let totals: EventCounts | null = null;
   rows.forEach((row, i) => {
     const before = rows[i - 1];
     if (!before) return;
-    // Halfway since the check before: checks are as far apart as steps, so at the edge one step would get two and the next none
-    const middle = row.at.getTime() - Math.min(row.at.getTime() - before.at.getTime(), MIN_STEP_MS) / 2;
-    const step = Math.min(count - 1, Math.floor(((middle - from.getTime()) / length) * count));
-    const counts = (steps[step] ??= { ...NONE });
+    const gap = row.at.getTime() - before.at.getTime();
+    // After a pause, everything since would look like a sudden rise. So it is spread over the checks that are missing.
+    const parts = Math.max(1, Math.round(gap / MIN_STEP_MS));
+    const news = KEYS.map((key) => added(row[key], before[key]));
     totals ??= { ...NONE };
-    for (const key of Object.keys(NONE) as (keyof EventCounts)[]) {
-      const n = added(row[key], before[key]);
-      counts[key] += n;
-      totals[key] += n;
+    KEYS.forEach((key, k) => (totals![key] += news[k]));
+    for (let part = 0; part < parts; part++) {
+      // The middle of a part: checks are as far apart as steps, so at the edge one step would get two and the next none
+      const middle = before.at.getTime() + ((part + 0.5) / parts) * gap;
+      const step = Math.min(count - 1, Math.floor(((middle - from.getTime()) / length) * count));
+      const counts = (steps[step] ??= { ...NONE });
+      // Whole numbers that add up to the total
+      KEYS.forEach((key, k) => (counts[key] += Math.round((news[k] * (part + 1)) / parts) - Math.round((news[k] * part) / parts)));
+      if (gap > Math.max(PAUSE_MS, length / count)) averaged.add(step);
     }
   });
 
   return {
-    points: steps.map((counts, i) => ({ at: new Date(from.getTime() + ((i + 1) / count) * length).toISOString(), counts })),
+    points: steps.map((counts, i) => ({ at: new Date(from.getTime() + ((i + 1) / count) * length).toISOString(), counts, averaged: averaged.has(i) })),
     totals,
     checkedAt: newest?.at.toISOString() ?? null,
     since: since?.toISOString() ?? null,

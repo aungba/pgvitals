@@ -121,6 +121,13 @@ test.describe("Alerts", () => {
 });
 
 test.describe("Server events", () => {
+  test("says which bars are spread over a pause of the checks", async ({ page }) => {
+    await page.goto(`${home}/logs`);
+    await expect(page.getByText(/^Pale bars: PG Vitals didn't check then/)).toBeVisible();
+    await page.getByRole("button", { name: "Rollbacks", exact: true }).click();
+    await expect(page.locator('.recharts-bar-rectangle [fill-opacity="0.4"]')).toHaveCount(1);
+  });
+
   test("shows counts, and joins checks in a row into one event", async ({ page }) => {
     await page.goto(`${home}/logs`);
     const rows = table(page, "Events").getByRole("rowheader");

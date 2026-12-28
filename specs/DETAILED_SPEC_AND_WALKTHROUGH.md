@@ -1322,7 +1322,7 @@ Rules:
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `GET` | `/api/databases/:id/log-insights` | Events of a period (`?from=&to=`): `{insights, complete}` |
-| `GET` | `/api/databases/:id/error-stats` | Counts of a period (`?from=&to=`): `{points, totals, checkedAt}` |
+| `GET` | `/api/databases/:id/error-stats` | Counts of a period (`?from=&to=`): `{points, totals, checkedAt, since}`. Counts of a pause are spread over points marked `averaged` |
 
 ### Schema Events
 

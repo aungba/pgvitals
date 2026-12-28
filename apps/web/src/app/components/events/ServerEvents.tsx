@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { getEventHistory, getLogInsights, type EventCounts } from "../../lib/api";
 import { EVENT_TYPES, eventName, eventTitle, isEventType, toEvents, type ServerEvent } from "../../lib/events";
 import { NONE, formatBytes, formatDay, formatTime, plural } from "../../lib/format";
@@ -65,6 +65,7 @@ export default function ServerEvents({ dbId }: { dbId: string }) {
   const points = history.data?.points ?? [];
   const long = points.length > 1 && Date.parse(points[points.length - 1].at) - Date.parse(points[0].at) > DAY;
   const timeLabel = (at: string) => (long ? `${formatDay(at)}, ${formatTime(at)}` : formatTime(at));
+  const averaged = points.some((p) => p.averaged);
   // The first number that isn't zero says more than an empty chart
   const shown = METRICS.find((m) => m.key === metric) ?? METRICS.find((m) => totals?.[m.key]) ?? METRICS[0];
 
@@ -96,6 +97,7 @@ export default function ServerEvents({ dbId }: { dbId: string }) {
       <div className={layout.notes}>
         <p>From PostgreSQL&apos;s counters, every 5 minutes. PG Vitals doesn&apos;t read its log files.</p>
         {history.data?.since && <p role="status">The counts start with the first check, {formatDay(history.data.since)}, {formatTime(history.data.since)}.</p>}
+        {averaged && <p role="status">Pale bars: PG Vitals didn&apos;t check then. The next check showed how many there were, spread evenly here.</p>}
       </div>
 
       {history.error ? (
@@ -123,12 +125,14 @@ export default function ServerEvents({ dbId }: { dbId: string }) {
               <p className={layout.hint}>Nothing to compare in this period yet. The first numbers need two checks.</p>
             ) : (
               <ResponsiveContainer width="100%" height={130}>
-                <BarChart data={points.map((p) => ({ at: p.at, value: p.counts?.[shown.key] ?? null }))} margin={{ top: 6, right: 8, bottom: 0, left: 0 }}>
+                <BarChart data={points.map((p) => ({ at: p.at, value: p.counts?.[shown.key] ?? null, averaged: p.averaged }))} margin={{ top: 6, right: 8, bottom: 0, left: 0 }}>
                   <CartesianGrid {...chartGrid} />
                   <XAxis dataKey="at" tickFormatter={timeLabel} minTickGap={40} {...chartAxis} />
                   <YAxis width={56} tickCount={3} allowDecimals={false} tickFormatter={(v) => shown.format(v).replace(" ", "\u00a0")} {...chartAxis} />
-                  <Tooltip {...chartTooltip} cursor={{ fill: "var(--c-hover)" }} labelFormatter={(at) => `Until ${timeLabel(String(at))}`} formatter={(v) => [shown.format(Number(v)), shown.label]} />
-                  <Bar dataKey="value" fill="var(--c-series-1)" radius={[2, 2, 0, 0]} maxBarSize={14} isAnimationActive={false} />
+                  <Tooltip {...chartTooltip} cursor={{ fill: "var(--c-hover)" }} labelFormatter={(at) => `Until ${timeLabel(String(at))}`} formatter={(v, _, item) => [`${item.payload.averaged ? "about " : ""}${shown.format(Number(v))}`, shown.label]} />
+                  <Bar dataKey="value" fill="var(--c-series-1)" radius={[2, 2, 0, 0]} maxBarSize={14} isAnimationActive={false}>
+                    {points.map((p) => <Cell key={p.at} fillOpacity={p.averaged ? 0.4 : 1} />)}
+                  </Bar>
                 </BarChart>
               </ResponsiveContainer>
             )}

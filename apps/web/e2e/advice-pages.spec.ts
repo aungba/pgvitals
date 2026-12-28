@@ -13,6 +13,17 @@ const button = (page: Page, name: string | RegExp) => page.getByRole("button", {
 test.beforeEach(({ page }) => setupApiMocks(page));
 
 test.describe("Plans", () => {
+  test("tells similar queries apart, and says since when it counts", async ({ page }) => {
+    const insert = { queryText: "INSERT INTO logs (a, b) VALUES ($1, $2), ($3, $4)", calls: 6_254_032, totalTimeMs: 100, meanTimeMs: 4.4, pctOfTotalTime: 3.9 };
+    await answer(page, "/queries", { queries: [{ ...insert, queryid: 11, rowsReturned: 6_254_032 * 128 }, { ...insert, queryid: 12, rowsReturned: 6_254_032 * 96 }], latestCapturedAt: null });
+    await page.goto(`${home}/plans`);
+    const list = page.getByRole("list", { name: "Queries", exact: true }).getByRole("listitem");
+    await expect(list.nth(0)).toContainText("INSERT INTO logs (…) VALUES (…) 128 rows per call");
+    await expect(list.nth(1)).toContainText("96 rows per call");
+    await expect(list.nth(0)).toContainText("3.9% of time, 6.3M calls, 4.4 ms");
+    await expect(page.getByText("Since the last reset", { exact: true })).toBeVisible();
+  });
+
   test("compares a plan that got worse with the last good one", async ({ page }) => {
     await page.goto(`${home}/plans?query=1001`);
     await expect(page.getByRole("heading", { name: "The cost is 234 times as high" })).toBeVisible();
