@@ -53,6 +53,35 @@ test.describe("Header and menu", () => {
     }
   });
 
+  test("a page of the menu opens without waiting for the server", async ({ page }) => {
+    await page.goto(home);
+    await page.waitForLoadState("networkidle");
+    // From here on the server doesn't answer for pages any more
+    await page.route(/[?&]_rsc=/, () => {});
+    const menu = page.getByRole("navigation", { name: "Database", exact: true });
+    await menu.getByRole("link", { name: "Tune", exact: true }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Indexes" })).toBeAttached({ timeout: 2000 });
+    expect(pathOf(page)).toBe(`${home}/indexes`);
+  });
+
+  test("the menu shows the clicked page at once when the server is slow", async ({ page }) => {
+    let answer = () => {};
+    const slow = new Promise<void>((resolve) => (answer = resolve));
+    await page.route(/[?&]_rsc=/, async (route) => {
+      await slow;
+      await route.continue();
+    });
+    await page.goto(home);
+    const menu = page.getByRole("navigation", { name: "Database", exact: true });
+    await menu.getByRole("link", { name: "Tune", exact: true }).click();
+    await expect(menu.locator("> div > [aria-current]")).toHaveText("Tune", { timeout: 1000 });
+    await expect(page.getByRole("main")).toHaveAttribute("aria-busy", "true");
+    expect(pathOf(page)).toBe(home);
+    answer();
+    await expect.poll(() => pathOf(page)).toBe(`${home}/indexes`);
+    await expect(page.getByRole("main")).not.toHaveAttribute("aria-busy");
+  });
+
   test("the menu can be minimized, and stays so", async ({ page }) => {
     await page.goto(`${home}/indexes`);
     const menu = page.getByRole("navigation", { name: "Database", exact: true });

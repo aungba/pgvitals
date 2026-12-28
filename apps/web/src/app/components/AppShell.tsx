@@ -1,7 +1,7 @@
 "use client";
 
-import React from "react";
-import { usePathname } from "next/navigation";
+import React, { useOptimistic, useTransition } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import { useAuth } from "@clerk/nextjs";
 import Header from "./shell/Header";
 import ScrollToTop from "./ScrollToTop";
@@ -15,7 +15,16 @@ interface AppShellProps {
 
 export default function AppShell({ children }: AppShellProps) {
   const pathname = usePathname();
+  const router = useRouter();
   const { isLoaded, isSignedIn } = useAuth();
+  // The menu shows the page that was clicked at once, also while that page still loads
+  const [shownPath, setShownPath] = useOptimistic(pathname);
+  const [opening, startOpening] = useTransition();
+  const open = (href: string) =>
+    startOpening(() => {
+      setShownPath(href);
+      router.push(href);
+    });
 
   // Public/marketing or standalone routes that have their own header
   const isStandaloneRoute =
@@ -38,8 +47,8 @@ export default function AppShell({ children }: AppShellProps) {
 
   return (
     <div className="app-shell">
-      <Header />
-      <main className="main-content">
+      <Header pathname={shownPath} onOpen={open} />
+      <main className="main-content" aria-busy={opening || undefined}>
         <InvitationBanner />
         {children}
         <ScrollToTop />

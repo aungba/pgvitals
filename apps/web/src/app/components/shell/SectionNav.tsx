@@ -6,10 +6,12 @@ export default function SectionNav({
   location,
   group,
   className,
+  onOpen,
 }: {
   location: NavLocation;
   group: NavGroup;
   className: string;
+  onOpen: (href: string) => void;
 }) {
   if (group.pages.length < 2) return null;
 
@@ -19,6 +21,11 @@ export default function SectionNav({
         <Link
           key={page.segment}
           href={pageHref(location.dbId, page)}
+          prefetch
+          onNavigate={(e) => {
+            e.preventDefault();
+            onOpen(pageHref(location.dbId, page));
+          }}
           aria-current={page === location.page ? "page" : undefined}
         >
           {page.label}

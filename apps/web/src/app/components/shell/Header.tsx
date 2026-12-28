@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
 import { useEffect, useRef, type ReactNode } from "react";
 import { MAIN_PAGES, NAV_GROUPS, locate, pageHref } from "../../lib/navigation";
 import { setSidebarSmall, useSidebarSmall } from "../../lib/sidebar";
@@ -41,9 +40,11 @@ function Flyout({ label, children }: { label: string; children?: ReactNode }) {
   );
 }
 
-/** The menu: a bar at the left that can be minimized to icons, or rows at the top of a narrow window. */
-export default function Header() {
-  const pathname = usePathname();
+/**
+ * The menu: a bar at the left that can be minimized to icons, or rows at the top of a narrow window.
+ * Its pages are loaded ahead, so they open without waiting for the server.
+ */
+export default function Header({ pathname, onOpen }: { pathname: string; onOpen: (href: string) => void }) {
   const location = locate(pathname);
   const small = useSidebarSmall();
   const menu = useRef<HTMLElement>(null);
@@ -84,6 +85,11 @@ export default function Header() {
                 <div key={group.label} className={styles.group}>
                   <Link
                     href={pageHref(location.dbId, group.pages[0])}
+                    prefetch
+                    onNavigate={(e) => {
+                      e.preventDefault();
+                      onOpen(pageHref(location.dbId, group.pages[0]));
+                    }}
                     // "true": the page itself is marked in the list of the group
                     aria-current={isCurrent ? (group.pages.length > 1 ? "true" : "page") : undefined}
                   >
@@ -92,23 +98,31 @@ export default function Header() {
                   </Link>
                   {small ? (
                     <Flyout label={group.label}>
-                      <SectionNav location={location} group={group} className={styles.flyoutPages} />
+                      <SectionNav location={location} group={group} className={styles.flyoutPages} onOpen={onOpen} />
                     </Flyout>
                   ) : (
-                    isCurrent && <SectionNav location={location} group={group} className={styles.pages} />
+                    isCurrent && <SectionNav location={location} group={group} className={styles.pages} onOpen={onOpen} />
                   )}
                 </div>
               );
             })}
           </nav>
           {/* On a phone the pages get their own row. Only one of the lists shows. */}
-          <SectionNav location={location} group={location.group} className={styles.pagesRow} />
+          <SectionNav location={location} group={location.group} className={styles.pagesRow} onOpen={onOpen} />
         </>
       ) : (
         <nav aria-label="Main" className={styles.nav}>
           {MAIN_PAGES.map(({ label, href, icon }) => (
             <div key={href} className={styles.group}>
-              <Link href={href} aria-current={pathname === href ? "page" : undefined}>
+              <Link
+                href={href}
+                prefetch
+                onNavigate={(e) => {
+                  e.preventDefault();
+                  onOpen(href);
+                }}
+                aria-current={pathname === href ? "page" : undefined}
+              >
                 <Icon path={icon} />
                 <span>{label}</span>
               </Link>
