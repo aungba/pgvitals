@@ -95,6 +95,45 @@
   font-variant-numeric: tabular-nums;
 }
 
+.share {
+  font-size: 14px;
+}
+
+/* The numbers keep one width, so the lines beside them start at the same place */
+.mean > span {
+  min-width: 62px;
+}
+
+.mean [data-slow] {
+  font-weight: 600;
+}
+
+/* What tells a statement apart stays in view when its text is cut */
+.statement {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.statement > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.statement i {
+  color: var(--c-muted);
+  font-style: normal;
+}
+
+.statement small {
+  flex: none;
+  color: var(--c-muted);
+  font-family: var(--font-ui);
+  font-size: 12px;
+}
+
 .mean {
   justify-content: flex-end;
 }
@@ -103,15 +142,14 @@
   flex: none;
   width: 48px;
   height: 6px;
-  overflow: hidden;
-  background: var(--c-track);
-  border-radius: 3px;
 }
 
 .share b {
   display: block;
+  min-width: 2px;
   height: 100%;
   background: var(--c-series-1);
+  border-radius: 3px;
 }
 
 .trend {

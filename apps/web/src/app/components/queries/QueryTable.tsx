@@ -1,6 +1,7 @@
 import type { QueryStat } from "../../lib/api";
 import { NONE, formatMs, formatNumber } from "../../lib/format";
-import { isSlower, type QuerySort } from "../../lib/queries";
+import { hasTrend, isSlower, type QuerySort } from "../../lib/queries";
+import Statement from "./Statement";
 import Sparkline from "../ui/Sparkline";
 import Table, { SortHeader } from "../ui/Table";
 import Tag from "../ui/Tag";
@@ -20,6 +21,8 @@ const signed = (ms: number) => (Math.abs(ms) < 0.05 ? "0" : `${ms < 0 ? "−" : 
 /** Every query with its share of the database time. A click opens its details. */
 export default function QueryTable({
   queries,
+  notes,
+  largestShare,
   minutes,
   comparing,
   sort,
@@ -29,6 +32,10 @@ export default function QueryTable({
   onSelect,
 }: {
   queries: QueryStat[];
+  /** What tells similar statements apart, by query. */
+  notes: Map<number, string>;
+  /** The bars compare with it. */
+  largestShare: number;
   /** How long the period was measured. Null for totals since the last reset. */
   minutes: number | null;
   comparing: boolean;
@@ -42,6 +49,7 @@ export default function QueryTable({
   // The details beside the table leave less room, and have these numbers too
   const narrow = selected !== null;
   const added = comparing && (!narrow || sort === "added");
+  const sorted = (key: QuerySort) => (sort === key ? true : undefined);
   const header = (key: QuerySort, label: string, num = true) => (
     <SortHeader num={num} sorted={sort === key ? (descending ? "descending" : "ascending") : null} onSort={() => onSort(key)}>
       {label}
@@ -66,25 +74,25 @@ export default function QueryTable({
           <tr key={q.queryid} className={layout.pick} data-open={q.queryid === selected || undefined} onClick={() => onSelect(q.queryid)}>
             <th scope="row" data-code>
               <button type="button" aria-expanded={q.queryid === selected} title={q.queryText.slice(0, 400)}>
-                {q.queryText}
+                <Statement sql={q.queryText} note={notes.get(q.queryid)} />
               </button>
             </th>
-            <td>
+            <td data-sorted={sorted("share")}>
               <span className={styles.share}>
-                {!narrow && <i aria-hidden="true"><b style={{ width: `${Math.min(100, q.pctOfTotalTime)}%` }} /></i>}
+                {!narrow && <i aria-hidden="true"><b style={{ width: `${largestShare > 0 ? (q.pctOfTotalTime / largestShare) * 100 : 0}%` }} /></i>}
                 {q.pctOfTotalTime.toFixed(1)}%
               </span>
             </td>
-            <td data-num>{formatNumber(minutes === null ? q.calls : q.calls / Math.max(minutes, 1))}</td>
-            <td data-num>
+            <td data-num data-sorted={sorted("calls")}>{formatNumber(minutes === null ? q.calls : q.calls / Math.max(minutes, 1))}</td>
+            <td data-num data-sorted={sorted("mean")}>
               <span className={styles.mean}>
-                {q.trend && <Sparkline values={q.trend} color={isSlower(q) ? "var(--c-warning)" : "var(--c-series-1)"} className={styles.trend} fromZero />}
-                {formatMs(q.meanTimeMs)}
+                {hasTrend(q) && <Sparkline values={q.trend!} color={isSlower(q) ? "var(--c-warning)" : "var(--c-series-1)"} className={styles.trend} fromZero joinGaps />}
+                <span data-slow={q.meanTimeMs >= 1000 || undefined}>{formatMs(q.meanTimeMs)}</span>
               </span>
             </td>
-            {comparing ? <td><Change query={q} /></td> : minutes === null && <td><Trend query={q} /></td>}
-            {added && <td data-num title="Database time per minute, compared with the other period">{q.change ? signed(q.change.extraMsPerMin) : NONE}</td>}
-            {extra && <td data-num>{extra.value(q)}</td>}
+            {comparing ? <td data-sorted={sorted("change")}><Change query={q} /></td> : minutes === null && <td><Trend query={q} /></td>}
+            {added && <td data-num data-sorted={sorted("added")} title="Database time per minute, compared with the other period">{q.change ? signed(q.change.extraMsPerMin) : NONE}</td>}
+            {extra && <td data-num data-sorted>{extra.value(q)}</td>}
           </tr>
         ))}
       </tbody>

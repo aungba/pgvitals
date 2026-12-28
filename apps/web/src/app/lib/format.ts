@@ -35,9 +35,10 @@ export function formatBytes(bytes: number): string {
   return `${bytes < 0 ? "−" : ""}${value.toFixed(digits)} ${units[i]}`;
 }
 
-/** 0.45 → "450 µs", 12.3 → "12.3 ms", 2500 → "2.50 s", 9000000 → "2.5 h" */
+/** Never smaller than ms, so numbers in a column compare: 0.45 → "0.45 ms", 12.3 → "12.3 ms", 2500 → "2.50 s", 9000000 → "2.5 h" */
 export function formatMs(ms: number): string {
-  if (ms > 0 && ms < 1) return `${(ms * 1000).toFixed(0)} µs`;
+  if (ms > 0 && ms < 0.01) return "<0.01 ms";
+  if (ms > 0 && ms < 0.995) return `${ms.toFixed(2)} ms`;
   if (ms < 1000) return `${ms.toFixed(ms < 100 ? 1 : 0)} ms`;
   if (ms < 60_000) return `${(ms / 1000).toFixed(2)} s`;
   if (ms < 3_600_000) return `${(ms / 60_000).toFixed(1)} min`;

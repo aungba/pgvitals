@@ -15,7 +15,7 @@ describe("numbers as text", () => {
     expect([42, 60, 372, 7200, 7300, 90_000].map(formatDuration)).toEqual(["42s", "1m", "6m 12s", "2h", "2h 1m", "1d 1h"]);
     expect([5_000, 6 * MINUTE, 200 * MINUTE, 3 * 1440 * MINUTE].map(formatAge)).toEqual(["under 1 min", "6 min", "3 hr", "3 days"]);
     expect([0, 512, 1536, 200 * 1024 ** 2, -2048].map(formatBytes)).toEqual(["0 B", "512 B", "1.5 KB", "200 MB", "−2.0 KB"]);
-    expect([0, 0.45, 10, 250, 2500, 90_000, 9_000_000].map(formatMs)).toEqual(["0.0 ms", "450 µs", "10.0 ms", "250 ms", "2.50 s", "1.5 min", "2.5 h"]);
+    expect([0, 0.004, 0.45, 0.977, 0.999, 10, 250, 2500, 90_000, 9_000_000].map(formatMs)).toEqual(["0.0 ms", "<0.01 ms", "0.45 ms", "0.98 ms", "1.0 ms", "10.0 ms", "250 ms", "2.50 s", "1.5 min", "2.5 h"]);
     expect([0, 0.423, 8.34, 184].map(formatNumber)).toEqual(["0", "0.42", "8.3", "184"]);
   });
 });

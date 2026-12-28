@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { QueryStat, QuerySuggestion } from "../src/app/lib/api";
-import { detailsOf, formatSql, isSlower, mostSlower, parseFilter, selectQueries, tableOf } from "../src/app/lib/queries";
+import { detailsOf, distinctions, formatSql, hasTrend, isSlower, mostSlower, parseFilter, selectQueries, shortSql, sqlParts, tableOf } from "../src/app/lib/queries";
 
 const query = (queryid: number, queryText: string, more: Partial<QueryStat> = {}): QueryStat => ({
   id: String(queryid), monitoredDbId: "db", capturedAt: "", queryid, queryText, calls: 10, totalTimeMs: 100, meanTimeMs: 10, maxTimeMs: null,
@@ -23,6 +23,42 @@ describe("SQL", () => {
   });
 });
 
+describe("a statement in one line", () => {
+  it("leaves out the columns and values of an INSERT, but not what follows", () => {
+    expect(shortSql("INSERT INTO logs (a,\n  b) VALUES ($1, now()), ($3, $4)")).toBe("INSERT INTO logs (…) VALUES (…)");
+    expect(shortSql("INSERT INTO logs(a) VALUES($1) ON CONFLICT (a) DO NOTHING")).toBe("INSERT INTO logs(…) VALUES(…) ON CONFLICT (a) DO NOTHING");
+    expect(shortSql("insert into logs values ($1) returning id")).toBe("insert into logs values (…) returning id");
+    // PG Vitals saves the first 2,000 characters
+    expect(shortSql("INSERT INTO logs (a, b) VALUES ($1, $2), ($3")).toBe("INSERT INTO logs (…) VALUES (…)");
+    expect(shortSql("INSERT INTO logs (a) SELECT f(a) FROM old")).toBe("INSERT INTO logs (…) SELECT f(a) FROM old");
+    expect(shortSql("SELECT (a)\n FROM t")).toBe("SELECT (a) FROM t");
+  });
+
+  it("splits off keywords, and loses no text", () => {
+    const sql = `SELECT "from", 'x or y' FROM orders`;
+    expect(sqlParts(sql).filter((p) => p.keyword).map((p) => p.text)).toEqual(["SELECT", "FROM"]);
+    expect(sqlParts(sql).map((p) => p.text).join("")).toBe(sql);
+  });
+
+  it("says what tells similar ones apart", () => {
+    const insert = "INSERT INTO logs (a) VALUES ($1), ($2)";
+    const long = `SELECT ${"a, ".repeat(20)}`;
+    const notes = distinctions([
+      query(-1111111111, insert, { calls: 2, rowsReturned: 200 }),
+      query(2222222222, insert, { calls: 2, rowsReturned: 1000 }),
+      query(3333333333, `${long} b`), query(-4444444444, `${long} c`),
+      query(5555555555, "SELECT 1"), query(6666666666, "INSERT INTO logs (a) VALUES ($1)"),
+    ]);
+    expect([...notes.values()]).toEqual(["100 rows per call", "500 rows per call", "#333333", "#444444", "", ""]);
+  });
+
+  it("draws a trend from six points", () => {
+    expect(hasTrend(query(1, "", { trend: [null, 1, 2, 3, 4, 5] }))).toBe(false);
+    expect(hasTrend(query(1, "", { trend: [null, 1, 2, 3, 4, 5, 6] }))).toBe(true);
+    expect(hasTrend(query(1, ""))).toBe(false);
+  });
+});
+
 describe("the list of queries", () => {
   const list = [
     query(1, "SELECT * FROM orders", { pctOfTotalTime: 40, change: change("slower", 500, 300) }),
@@ -42,6 +78,7 @@ describe("the list of queries", () => {
     expect(ids({ filter: "slower" })).toEqual([1, 4]);
     expect(ids({ search: " ORDERS " })).toEqual([1, 2]);
     expect(ids({ search: "4" })).toEqual([4]);
+    expect(ids({ search: "#4" })).toEqual([4]);
   });
 
   it("sorts, with those that have no value last", () => {

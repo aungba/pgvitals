@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { dismissQuerySuggestion, getQueries, getQueryStatsStatus, getQuerySuggestions, type QuerySuggestion } from "../../lib/api";
 import { formatMs, formatTime, plural } from "../../lib/format";
-import { detailsOf, SORTS, isHeavy, isSlow, isSlower, mostSlower, parseFilter, selectQueries, type QuerySort } from "../../lib/queries";
+import { detailsOf, distinctions, SORTS, isHeavy, isSlow, isSlower, mostSlower, parseFilter, selectQueries, type QuerySort } from "../../lib/queries";
 import { choiceToSearch, formatMinutes, formatPeriod, parseChoice, toPeriod, type PeriodChoice } from "../../lib/queryPeriod";
 import { useApiToken } from "../../lib/useApiToken";
 import { Button } from "../ui/Button";
@@ -16,6 +16,7 @@ import { Empty, ErrorNote, Loading } from "../ui/states";
 import QueryBar from "./QueryBar";
 import QueryDetails from "./QueryDetails";
 import QueryTable from "./QueryTable";
+import Statement from "./Statement";
 import Suggestions from "./Suggestions";
 import layout from "../ui/layout.module.css";
 import styles from "./Queries.module.css";
@@ -73,6 +74,8 @@ export default function Queries({ dbId }: { dbId: string }) {
   };
 
   const queries = useMemo(() => list.data?.queries ?? [], [list.data]);
+  const notes = useMemo(() => distinctions(queries), [queries]);
+  const largestShare = useMemo(() => Math.max(0, ...queries.map((q) => q.pctOfTotalTime)), [queries]);
   const rows = useMemo(() => selectQueries(queries, { search, filter, sort, descending }), [queries, search, filter, sort, descending]);
 
   if (status.data?.available === false) return <Setup />;
@@ -145,7 +148,7 @@ export default function Queries({ dbId }: { dbId: string }) {
                     <button type="button" onClick={() => select(q.queryid)}>
                       <strong>{q.change!.previousMeanTimeMs === null ? formatMs(q.meanTimeMs) : `${formatMs(q.change!.previousMeanTimeMs)} → ${formatMs(q.meanTimeMs)}`}</strong>
                       <span>+{formatMs(Math.max(0, q.change!.extraMsPerMin))} each minute</span>
-                      <code>{q.queryText}</code>
+                      <code><Statement sql={q.queryText} note={notes.get(q.queryid)} /></code>
                     </button>
                   </li>
                 ))}
@@ -181,6 +184,8 @@ export default function Queries({ dbId }: { dbId: string }) {
               ) : (
                 <QueryTable
                   queries={all ? rows : rows.slice(0, FEW)}
+                  notes={notes}
+                  largestShare={largestShare}
                   minutes={shown?.coveredMinutes ?? null}
                   comparing={comparing}
                   sort={sort}

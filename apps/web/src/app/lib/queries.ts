@@ -66,6 +66,59 @@ export function formatSql(sql: string): string {
     .trim();
 }
 
+/** A statement for one line. The columns and values of an INSERT say little, and push the rest out of view. */
+export function shortSql(sql: string): string {
+  return sql
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^(INSERT INTO [^\s(]+ ?)\([^)]*\)/i, "$1(…)")
+    .replace(/^(INSERT INTO [^\s(]+(?: ?\(…\))? VALUES ?)\(.*?(?=(?: (?:ON CONFLICT|RETURNING)\b.*)?$)/i, "$1(…)");
+}
+
+const QUIET =
+  /("[^"]*"|'(?:[^']|'')*')|\b(SELECT|DISTINCT|FROM|WHERE|GROUP|HAVING|ORDER|BY|LIMIT|OFFSET|LEFT|RIGHT|FULL|INNER|OUTER|CROSS|JOIN|ON|UPDATE|SET|INSERT|INTO|VALUES|DELETE|RETURNING|WITH|AS|AND|OR|NOT|IN|IS|NULL|CASE|WHEN|THEN|ELSE|END|CONFLICT|DO|NOTHING|UNION|ALL)\b/gi;
+
+/** Splits off the keywords, so that names can stand out. Text in quotes stays whole. */
+export function sqlParts(sql: string): { text: string; keyword: boolean }[] {
+  const parts: { text: string; keyword: boolean }[] = [];
+  let end = 0;
+  for (const match of sql.matchAll(QUIET)) {
+    if (!match[2]) continue;
+    if (match.index > end) parts.push({ text: sql.slice(end, match.index), keyword: false });
+    parts.push({ text: match[2], keyword: true });
+    end = match.index + match[2].length;
+  }
+  if (end < sql.length) parts.push({ text: sql.slice(end), keyword: false });
+  return parts;
+}
+
+/** About as much of a statement as a row shows */
+const VISIBLE = 48;
+
+/**
+ * What tells apart statements that start the same: the rows of an INSERT with many
+ * of them, and the start of the query ID when that isn't enough. The search finds it.
+ */
+export function distinctions(queries: QueryStat[]): Map<number, string> {
+  const seen = queries.map((q) => {
+    const many = /^\s*INSERT\b[^]*\)\s*,\s*\(/i.test(q.queryText) && q.calls > 0;
+    const rows = many ? Math.round(q.rowsReturned / q.calls) : 0;
+    const note = rows > 1 ? `${rows.toLocaleString()} rows per call` : "";
+    return { id: q.queryid, note, key: `${shortSql(q.queryText).slice(0, VISIBLE)}|${note}` };
+  });
+  const count = new Map<string, number>();
+  for (const { key } of seen) count.set(key, (count.get(key) ?? 0) + 1);
+  return new Map(
+    seen.map(({ id, note, key }) => [
+      id,
+      [note, count.get(key)! > 1 && `#${String(Math.abs(id)).slice(0, 6)}`].filter(Boolean).join(" "),
+    ])
+  );
+}
+
+/** Fewer points are a straight line that says nothing. */
+export const hasTrend = (q: QueryStat) => (q.trend?.filter((v) => v !== null).length ?? 0) >= 6;
+
 const VALUE: Record<Exclude<QuerySort, "statement">, (q: QueryStat) => number | null> = {
   share: (q) => q.pctOfTotalTime,
   added: (q) => q.change?.extraMsPerMin ?? null,
@@ -93,7 +146,7 @@ export function selectQueries(
   };
   const direction = descending ? -1 : 1;
   return queries
-    .filter((q) => matches[filter](q) && (!text || q.queryText.toLowerCase().includes(text) || String(q.queryid).includes(text)))
+    .filter((q) => matches[filter](q) && (!text || q.queryText.toLowerCase().includes(text) || String(q.queryid).includes(text.replace(/^#/, ""))))
     .sort((a, b) => {
       if (sort === "statement") return direction * a.queryText.localeCompare(b.queryText);
       const [x, y] = [VALUE[sort](a), VALUE[sort](b)];

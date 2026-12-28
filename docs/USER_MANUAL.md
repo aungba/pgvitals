@@ -100,6 +100,8 @@ Located at: `/databases/[id]/queries`
 - Choose a period and what to compare it with: just before, the same time yesterday, or last week.
 - **Slower** means that the average time rose by 30% or more. **More calls** and **New** point to the application instead.
 - **Database time** is the share of all time spent on queries. **Added/min** shows which queries put the most new work on the database.
+- The bars compare each query with the heaviest one in the list. The small line shows the average time over the period, once there are six points.
+- Long column lists are shortened to `(…)`. Similar statements also show **rows per call**, or the start of the query ID, such as `#520158`. Enter that ID in the search to find the query again.
 - **Disk spill** is data that didn't fit into `work_mem`.
 - **Suggestions** say what to change about the heaviest queries of the last 24 hours, for example an index to test, or many small inserts to combine. They start after 30 minutes of data, and there are 10 at most.
 - A suggested index is worth a test, not a promise. **Test this index** compares the estimated cost with and without it, and creates nothing. This needs the extension HypoPG.

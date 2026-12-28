@@ -7,12 +7,15 @@ export default function Sparkline({
   color,
   className,
   fromZero = false,
+  joinGaps = false,
 }: {
   values: (number | null)[];
   color: string;
   className?: string;
   /** Keeps small changes small, instead of filling the height with them. */
   fromZero?: boolean;
+  /** For values that are missing because nothing happened, not because nobody looked. */
+  joinGaps?: boolean;
 }) {
   // Before the first value there was nothing to measure
   const values = all.slice(Math.max(0, all.findIndex((v) => v !== null)));
@@ -24,7 +27,7 @@ export default function Sparkline({
 
   // A missing value lifts the pen, so a gap stays a gap
   const line = values
-    .map((v, i) => (v === null ? "" : `${i && values[i - 1] !== null ? "L" : "M"}${(i / (values.length - 1)) * WIDTH} ${y(v)}`))
+    .map((v, i) => (v === null ? "" : `${i && (joinGaps || values[i - 1] !== null) ? "L" : "M"}${(i / (values.length - 1)) * WIDTH} ${y(v)}`))
     .join("");
 
   return (

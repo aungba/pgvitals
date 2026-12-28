@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { setupApiMocks, MOCK_DB_ID } from "./helpers/mock-api";
+import { queriesBetween } from "./helpers/sample-data";
 
 const address = `/databases/${MOCK_DB_ID}/queries`;
 const table = (page: Page) => page.getByRole("region", { name: "Queries", exact: true });
@@ -46,6 +47,34 @@ test.describe("Queries", () => {
     await expect(rows).toHaveText([/users/]);
     await page.getByLabel("Which queries").selectOption({ label: "Writes" });
     await expect(page.getByText("No query matches your search and filter.")).toBeVisible();
+  });
+
+  test("tells similar statements apart, and draws a trend only from enough points", async ({ page }) => {
+    await page.route(/\/queries\?/, (route) => {
+      const list = queriesBetween(MOCK_DB_ID, new URL(route.request().url()).searchParams);
+      const insert = { ...list.queries[0], queryText: "INSERT INTO logs (a, b) VALUES ($1, $2), ($3, $4)", calls: 10, change: null };
+      return route.fulfill({
+        json: {
+          ...list,
+          queries: [
+            // Runs in every second check only
+            { ...insert, queryid: 1111111111, rowsReturned: 1280, pctOfTotalTime: 20, meanTimeMs: 0.977, trend: [1, null, 2, null, 1, null, 2, null, 1, null, 2, null] },
+            { ...insert, queryid: 2222222222, rowsReturned: 960, pctOfTotalTime: 10, meanTimeMs: 19060, trend: [1, 2] },
+          ],
+        },
+      });
+    });
+    await page.goto(address);
+    const rows = table(page).locator("tbody tr");
+    await expect(rows.nth(0)).toContainText("INSERT INTO logs (…) VALUES (…) 128 rows per call");
+    await expect(rows.nth(1)).toContainText("INSERT INTO logs (…) VALUES (…) 96 rows per call");
+    await expect(rows.nth(0)).toContainText("0.98 ms");
+    await expect(rows.nth(1)).toContainText("19.06 s");
+    await expect(rows.nth(0).locator("svg path")).toHaveAttribute("d", /^M[^M]*(L[^M]*){5}$/);
+    await expect(rows.nth(1).locator("svg")).toHaveCount(0);
+    // The bars compare with the heaviest query
+    const [first, second] = await Promise.all([0, 1].map((i) => rows.nth(i).locator("td b").evaluate((b) => b.getBoundingClientRect().width)));
+    expect(first / second).toBeCloseTo(2, 1);
   });
 
   test("says why EXPLAIN failed, and shows a plan when it works", async ({ page }) => {
