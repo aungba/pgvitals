@@ -23,6 +23,13 @@ export async function snapshotAt(monitoredDbId: string, at: Date): Promise<Snaps
   return (distance(after) < distance(before) ? after : before) ?? null;
 }
 
+/** The oldest check that is kept, or null before the first one. */
+export async function firstCheck(monitoredDbId: string): Promise<Date | null> {
+  const [first] = await db.select({ at: snapshots.timestamp }).from(snapshots)
+    .where(eq(snapshots.monitoredDbId, monitoredDbId)).orderBy(asc(snapshots.timestamp)).limit(1);
+  return first?.at ?? null;
+}
+
 /** The newest snapshot that is complete. */
 export async function latestSnapshot(monitoredDbId: string): Promise<SnapshotRow | null> {
   const newest = await db.select().from(snapshots)

@@ -42,9 +42,10 @@ test.describe("Plans, Hints, Indexes and Config", () => {
       INSERT INTO e2e_plan SELECT i, i % 50 FROM generate_series(1, 5000) i; ANALYZE e2e_plan`);
     try {
       const id = await stack.addDatabase("plan-db");
-      for (let i = 0; i < 20; i++) await stack.targetDb`SELECT count(*) FROM e2e_plan WHERE customer = ${i}`;
       const query = page.getByRole("list", { name: "Queries", exact: true }).getByText(/count\(\*\) FROM e2e_plan WHERE/i).first();
       await expect(async () => {
+        // Again on each try: only what runs between two checks counts
+        for (let i = 0; i < 20; i++) await stack.targetDb`SELECT count(*) FROM e2e_plan WHERE customer = ${i}`;
         await page.goto(`/databases/${id}/plans`);
         await expect(query).toBeVisible({ timeout: 3_000 });
       }).toPass({ timeout: 60_000 });

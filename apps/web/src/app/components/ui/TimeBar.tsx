@@ -5,6 +5,7 @@ import { isFarBelow } from "../../lib/connectionHistory";
 import { RANGES } from "../../lib/queryPeriod";
 import {
   isLive,
+  sinceFirst,
   slotToTime,
   timeToSlot,
   toSlots,
@@ -35,6 +36,7 @@ export default function TimeBar({
   view,
   now,
   points,
+  first,
   marks = [],
   paused = false,
   aside,
@@ -43,6 +45,8 @@ export default function TimeBar({
   view: TimeView;
   now: number;
   points: TimePoint[];
+  /** The first check. The chart doesn't start before it. */
+  first?: string | null;
   marks?: TimeMark[];
   /** Live, but not updating. */
   paused?: boolean;
@@ -50,12 +54,16 @@ export default function TimeBar({
   aside?: ReactNode;
   onChange: (view: TimeView) => void;
 }) {
-  const window = windowOf(view, now);
+  const period = windowOf(view, now);
+  const window = sinceFirst(period, first);
+  const isYoung = window !== period;
   const live = isLive(view);
   const slots = toSlots(points, window);
   const last = slots.length - 1;
   const peak = Math.max(0, ...slots.map((s) => s ?? 0));
+  // The bars are scaled to their highest one, so say how high that is
   const top = isFarBelow(peak, 100) ? peak : 100;
+  const peakText = top < 100 ? `Peak: ${top < 1 ? "under 1" : Math.round(top)}% of the limit` : undefined;
   const chosen = view.at ? timeToSlot(Date.parse(view.at), window) : last;
 
   // While dragging, only this bar moves. The page follows after a short pause.
@@ -88,7 +96,7 @@ export default function TimeBar({
         <div className={styles.moment}>
           <div>
             <strong>{title}</strong>
-            <span>{showsNow ? (paused ? "Not updating" : "Updates by itself") : `${day(moment)}, not live`}</span>
+            <span>{showsNow ? (paused ? "Not updating" : peakText ?? "Updates by itself") : `${day(moment)}, not live`}</span>
           </div>
           {!showsNow && (
             <Button
@@ -104,7 +112,7 @@ export default function TimeBar({
         </div>
 
         <div className={styles.chart}>
-          <div className={styles.track}>
+          <div className={styles.track} title={peakText}>
             <div aria-hidden="true" className={styles.bars}>
               {slots.map((percent, i) => (
                 <i
@@ -116,7 +124,6 @@ export default function TimeBar({
                 />
               ))}
             </div>
-            {top < 100 && <span className={styles.top}>Highest {top < 1 ? "under 1" : Math.round(top)}% of the limit</span>}
             <i aria-hidden="true" className={styles.cursor} style={{ left: `${((slot + 1) / slots.length) * 100}%` }} />
             <input
               type="range"
@@ -147,7 +154,7 @@ export default function TimeBar({
           </div>
           <div aria-hidden="true" className={styles.ticks}>
             {ticks.map((t, i) => (
-              <span key={i}>{i === 4 && !view.to && window.to === now ? "Now" : wide ? `${day(t)}, ${time(t)}` : time(t)}</span>
+              <span key={i}>{i === 0 && isYoung && "Since "}{i === 4 && !view.to && window.to === now ? "Now" : wide ? `${day(t)}, ${time(t)}` : time(t)}</span>
             ))}
           </div>
         </div>

@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, lte } from "drizzle-orm";
+import { and, asc, desc, eq, gt, lte } from "drizzle-orm";
 import { db, dbErrorStats } from "@pgvitals/db";
 import { added } from "../lib/counters.js";
 
@@ -21,11 +21,17 @@ export interface EventHistory {
   totals: EventCounts | null;
   /** The newest check, also when it is older than the period. */
   checkedAt: string | null;
+  /** The first check, when it is in the period. The points start there. */
+  since: string | null;
 }
 
-export async function eventCounts(monitoredDbId: string, from: Date, to: Date): Promise<EventHistory> {
+export async function eventCounts(monitoredDbId: string, start: Date, to: Date): Promise<EventHistory> {
   const e = dbErrorStats;
   const mine = eq(e.monitoredDbId, monitoredDbId);
+  const [first] = await db.select({ at: e.capturedAt }).from(e).where(mine).orderBy(asc(e.capturedAt)).limit(1);
+  const since = first && first.at > start && first.at < to ? first.at : null;
+  // Just before it, so that it is part of the rows
+  const from = since ? new Date(since.getTime() - 1) : start;
   const [rows, [newest]] = await Promise.all([
     db
       .select({
@@ -45,7 +51,9 @@ export async function eventCounts(monitoredDbId: string, from: Date, to: Date): 
   rows.forEach((row, i) => {
     const before = rows[i - 1];
     if (!before) return;
-    const step = Math.min(count - 1, Math.floor(((row.at.getTime() - from.getTime()) / length) * count));
+    // Halfway since the check before: checks are as far apart as steps, so at the edge one step would get two and the next none
+    const middle = row.at.getTime() - Math.min(row.at.getTime() - before.at.getTime(), MIN_STEP_MS) / 2;
+    const step = Math.min(count - 1, Math.floor(((middle - from.getTime()) / length) * count));
     const counts = (steps[step] ??= { ...NONE });
     totals ??= { ...NONE };
     for (const key of Object.keys(NONE) as (keyof EventCounts)[]) {
@@ -59,5 +67,6 @@ export async function eventCounts(monitoredDbId: string, from: Date, to: Date): 
     points: steps.map((counts, i) => ({ at: new Date(from.getTime() + ((i + 1) / count) * length).toISOString(), counts })),
     totals,
     checkedAt: newest?.at.toISOString() ?? null,
+    since: since?.toISOString() ?? null,
   };
 }

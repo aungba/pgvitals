@@ -76,10 +76,11 @@ Located at: `/databases/[id]`
 - **Who holds the connections**: by service, user or client, with how many are active, idle or have an open transaction.
 - **Sessions**: first those worth a look. Open one for its full statement and the SQL to end it.
 
-Connections and sessions are checked every 10 seconds.
+Connections and sessions are checked every 10 seconds. When nothing is wrong, the page links to the last incident of the past week.
 
 ### 2.2 Going back in time
 - The time bar shows the connections of the chosen period, with a mark for each alert. Click it to see that moment on the whole page.
+- If PG Vitals has watched the database for less than the chosen period, the charts start at the first check: "Since 19:25".
 - The moment is part of the address, so you can send the link to someone.
 - Return to live before you run SQL: the session may be gone by now.
 

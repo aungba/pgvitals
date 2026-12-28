@@ -160,6 +160,14 @@ describe("problems", () => {
   });
 });
 
+it("the first check is known, so that charts can start there", async () => {
+  expect((await get("overview")).firstCheckAt).toBeNull();
+  const { timestamp } = await addSnapshot(ago(90 * MINUTE));
+  await addSnapshot(ago(5000));
+  expect((await get("overview")).firstCheckAt).toBe(timestamp.toISOString());
+  expect((await get("overview", { at: ago(5000) })).firstCheckAt).toBe(timestamp.toISOString());
+});
+
 describe("snapshots over time", () => {
   it("have the whole server's connections and the highest value of each step", async () => {
     const minute = Math.floor(ago(2 * 60 * MINUTE).getTime() / MINUTE) * MINUTE;
@@ -260,6 +268,9 @@ describe("the summary of all databases", () => {
     expect(history).toHaveLength(48);
     expect(history.at(-1)).toBe(45);
     expect(Math.max(...history)).toBe(80);
+    // It starts with the first check, 10 hours ago
+    expect(history[0]).toBe(80);
+    expect(Date.now() - Date.parse(list[0].since)).toBeCloseTo(10 * 60 * MINUTE, -4);
     expect(history.filter((v: number | null) => v === null)).toHaveLength(46);
     expect(JSON.stringify(list)).not.toContain(theirs);
   });

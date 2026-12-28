@@ -1,11 +1,17 @@
+.box {
+  container-type: inline-size;
+}
+
+/* The tiles of the last row share its width */
 .strip {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--c-gap);
 }
 
 .strip > div {
   position: relative;
+  flex: 1 1 145px;
   min-width: 0;
   padding: 7px 12px 8px;
   background: var(--c-panel);
@@ -21,6 +27,18 @@
   font-weight: 500;
 }
 
+.strip dt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.strip dt span {
+  flex: none;
+  max-width: 100%;
+}
+
 .strip dd {
   display: flex;
   flex-wrap: wrap;
@@ -34,6 +52,12 @@
   line-height: 1.2;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
+}
+
+/* Words need more room than numbers */
+.strip strong[data-long] {
+  font-size: 15px;
+  line-height: 1.6;
 }
 
 .strip .warning {
@@ -72,38 +96,39 @@
   border-color: var(--c-link);
 }
 
-/* In the corner, where it costs no height */
+/* Beside the label, where it costs no height */
 .trend {
-  position: absolute;
-  top: 9px;
-  right: 12px;
-  width: 38%;
-  max-width: 76px;
+  flex: 0 1 76px;
+  min-width: 0;
   height: 18px;
 }
 
-/* Ten tiles: two full rows */
-@media (min-width: 1100px) {
-  .strip:has(> :nth-child(10):last-child) {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+/* Two even rows, instead of one tile alone in the last one */
+@container (min-width: 560px) and (max-width: 979px) {
+  .strip:has(> :nth-child(7)) > div {
+    flex-basis: 22%;
   }
 }
 
-@media (max-width: 480px) {
-  .strip {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+@container (min-width: 980px) {
+  .strip:has(> :nth-child(7):last-child) > div {
+    flex-basis: 12%;
+    padding-inline: 10px;
   }
 
-  .strip > div:last-child:nth-child(odd) {
-    grid-column: 1 / -1;
+  .strip:has(> :nth-child(7):last-child) strong {
+    font-size: 18px;
   }
+}
 
-  /* Below the number: the corner is too small */
-  .trend {
-    position: static;
-    flex: 1 0 100%;
-    max-width: none;
-    height: 16px;
-    margin-top: 2px;
+@container (min-width: 900px) {
+  .strip:has(> :nth-child(10)) > div {
+    flex-basis: 18%;
+  }
+}
+
+@container (max-width: 480px) {
+  .strip > div {
+    flex-basis: 40%;
   }
 }

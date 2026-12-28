@@ -4,6 +4,7 @@ import {
   parseTimeView,
   slotCount,
   slotToTime,
+  sinceFirst,
   timeToSlot,
   timeViewToSearch,
   toSlots,
@@ -89,4 +90,13 @@ describe("bars of the time bar", () => {
       expect(slotToTime(slotCount(w) - 1, w)).toBe(w.to);
     }
   });
+});
+
+it("a young database's period starts at its first check, but keeps a few minutes", () => {
+  const day = { from: NOW - DAY, to: NOW };
+  const first = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
+  expect(sinceFirst(day, first(60))).toEqual({ from: NOW - 60 * 60_000, to: NOW });
+  expect(sinceFirst(day, first(1))).toEqual({ from: NOW - 10 * 60_000, to: NOW });
+  // Older than the period, never checked, or checked only after it: the period stays
+  for (const at of [first(3000), null, first(-5)]) expect(sinceFirst(day, at)).toBe(day);
 });

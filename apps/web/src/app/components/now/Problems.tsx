@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import type { OverviewResponse } from "../../lib/api";
-import { formatAge, formatTime, plural } from "../../lib/format";
+import type { IncidentSummary, OverviewResponse } from "../../lib/api";
+import { formatAge, formatDay, formatTime, plural } from "../../lib/format";
 import type { ProblemView } from "../../lib/problems";
 import CodeBlock from "../ui/CodeBlock";
 import Finding from "../ui/Finding";
@@ -32,6 +32,7 @@ export default function Problems({
   isPast,
   waiting,
   rollbacks,
+  last,
 }: {
   dbId: string;
   problems: ProblemView[];
@@ -45,6 +46,8 @@ export default function Problems({
   waiting: number;
   /** A high share of them. Worth a look, but no problem. */
   rollbacks: OverviewResponse["rollbacks"];
+  /** The newest incident of the week before that is over. */
+  last: IncidentSummary | null;
 }) {
   const look = rollbacks && (
     <p className={styles.look}>
@@ -72,6 +75,11 @@ export default function Problems({
             : "PG Vitals checks connections, locks, long transactions, CPU, replicas and query plans, and shows problems here."}
         </p>
         {look}
+        {last?.endedAt && (
+          <p className={styles.last}>
+            Last incident: <Link href={`/databases/${dbId}/incidents?incident=${last.id}`}>{last.title}</Link>, over since {formatDay(last.endedAt)}, {formatTime(last.endedAt)}.
+          </p>
+        )}
       </Finding>
     );
   }

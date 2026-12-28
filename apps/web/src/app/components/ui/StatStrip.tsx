@@ -20,17 +20,21 @@ const LINE = { warning: "var(--c-warning)", critical: "var(--c-critical)", norma
 /** One row of tiles with key numbers. */
 export default function StatStrip({ stats }: { stats: Stat[] }) {
   return (
+    <div className={styles.box}>
     <dl className={styles.strip}>
       {stats.map(({ label, value, note, tone, trend, href, active }) => (
         <div key={label} data-active={active || undefined}>
-          <dt>{label}</dt>
-          <dd>
-            <strong className={tone && styles[tone]}>{href ? <Link href={href} scroll={active === undefined} aria-label={`${label}: ${value}`} aria-current={active || undefined}>{value}</Link> : value}</strong>
-            {note && <span>{note}</span>}
+          <dt>
+            <span>{label}</span>
             {trend && <Sparkline values={trend} color={LINE[tone ?? "normal"]} className={styles.trend} />}
+          </dt>
+          <dd>
+            <strong className={tone && styles[tone]} data-long={value.length > 14 || undefined}>{href ? <Link href={href} scroll={active === undefined} aria-label={`${label}: ${value}`} aria-current={active || undefined}>{value}</Link> : value}</strong>
+            {note && <span>{note}</span>}
           </dd>
         </div>
       ))}
     </dl>
+    </div>
   );
 }

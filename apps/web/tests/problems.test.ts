@@ -95,6 +95,13 @@ describe("every kind of problem", () => {
     ["pool_exhaustion", { pool_name: "orders", cl_waiting: 1, sv_active: 20, sv_idle: 0 }, "The pool orders is full"],
     ["monitoring_failure", { consecutive_failures: 3, last_error: "timeout" }, "PG Vitals can't reach this database"],
   ];
+  it("doesn't call it another plan when only its cost went up", () => {
+    const why = (details: object) => describeProblems([problem("plan_regression", { queryid: 9, ...details })])[0].steps[2].value;
+    expect(why({ old_plan_shape: "a", new_plan_shape: "b" })).toBe("PostgreSQL chose another plan");
+    expect(why({ old_plan_shape: "a", new_plan_shape: "a" })).toBe("The same plan costs more now");
+    expect(why({ old_plan_shape: "a", new_plan_shape: "b", same_plan: true })).toBe("The same plan costs more now");
+  });
+
   it.each(kinds)("%s", (type, details, title) => {
     const [view] = describeProblems([problem(type, details)]);
     expect(view.title).toBe(title);

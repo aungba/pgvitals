@@ -39,7 +39,7 @@ export function overviewAt(dbId: string, at: string | null) {
   const minutesAgo = (Date.now() - moment) / MINUTE;
   const database = { id: dbId, name: "production-primary" };
   if (minutesAgo < GAP_MINUTES.from && minutesAgo > GAP_MINUTES.to) {
-    return { database, snapshot: null, utilization: null, health: null, rollbacks: null, stale: false, problems: [] };
+    return { database, snapshot: null, utilization: null, health: null, rollbacks: null, firstCheckAt: "2026-01-01T00:00:00.000Z", stale: false, problems: [] };
   }
   return {
     database,
@@ -50,6 +50,7 @@ export function overviewAt(dbId: string, at: string | null) {
       deadlocksCount: 900, capturedAt: new Date(moment).toISOString(),
     },
     rollbacks: null,
+    firstCheckAt: "2026-01-01T00:00:00.000Z",
     stale: false,
     problems: minutesAgo < PROBLEM_MINUTES ? problems() : [],
   };
@@ -161,7 +162,7 @@ export function schemaEventsBetween(params: URLSearchParams) {
 }
 
 export function summary(dbId: string, otherId: string) {
-  const row = { updatedAt: new Date().toISOString(), stale: false, history: Array.from({ length: 48 }, (_, i) => 30 + (i % 9)), cacheHitRatio: 99.4, dbSizeBytes: 10 * 1024 ** 3, replicaLagSeconds: null };
+  const row = { updatedAt: new Date().toISOString(), stale: false, history: Array.from({ length: 48 }, (_, i) => 30 + (i % 9)), cacheHitRatio: 99.4, dbSizeBytes: 10 * 1024 ** 3, replicaLagSeconds: null, since: null };
   return {
     databases: [
       { ...row, id: otherId, name: "staging-replica", environment: "staging", connections: { used: 9, max: 100, percent: 9 }, problems: [] },

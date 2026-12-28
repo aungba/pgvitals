@@ -68,12 +68,13 @@ export default function Plans({ dbId }: { dbId: string }) {
     <Screen title="Plans">
       <section className={layout.bar} aria-label="Which queries">
         <SegmentedControl label="Queries" options={SHOW} value={show} onChange={(next) => change({ show: next === "plans" ? next : null })} />
-        <p className={layout.hint}>PG Vitals saves a plan of the heaviest queries regularly, and compares it with the one before. EXPLAIN only estimates: it doesn&apos;t run the query.</p>
+        <p className={layout.hint}>EXPLAIN only estimates: it doesn&apos;t run the query.</p>
         <div className={layout.find}>
           <input type="search" placeholder="Search SQL or query ID" aria-label="Search queries" value={search} onChange={(e) => setSearch(e.target.value)} />
           <Button aria-expanded={pasting} onClick={() => setPasting(!pasting)}>Paste a plan</Button>
         </div>
       </section>
+      <div className={layout.notes}><p>PG Vitals saves a plan of the heaviest queries regularly, and compares it with the one before.</p></div>
 
       {pasting && <PastedPlan onClose={() => setPasting(false)} />}
 

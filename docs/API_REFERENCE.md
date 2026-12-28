@@ -41,7 +41,7 @@ PG Vitals exposes a fully documented REST and Server-Sent Events (SSE) API built
 
 | Method | Route | Description |
 | :--- | :--- | :--- |
-| `GET` | `/api/databases/:id/overview` | Connections, health and problems, now or at a moment (`at`). `rollbacks` is `{ percent, count }` for the hour before when many transactions were rolled back, else null |
+| `GET` | `/api/databases/:id/overview` | Connections, health and problems, now or at a moment (`at`). `rollbacks` is `{ percent, count }` for the hour before when many transactions were rolled back, else null. `firstCheckAt` is the oldest check that is kept |
 | `GET` | `/api/databases/:id/live-sessions` | **SSE Stream**: Server-Sent Events real-time stream of active queries and lock waits |
 | `GET` | `/api/databases/:id/rollups` | **Not available yet**: answers with an error. Use `/snapshots` for past numbers |
 | `GET` | `/api/databases/:id/snapshots` | Retrieve historical connection snapshots (`?from=&to=&limit=&timeframe=`) with automatic `date_bin` bucketing for multi-hour ranges (`6h`, `24h`, `7d`, `all`) |
@@ -104,7 +104,7 @@ PG Vitals exposes a fully documented REST and Server-Sent Events (SSE) API built
 | `PUT` | `/api/databases/:id/alert-channels` | Set the channels. A secret that is missing or empty stays as saved, and `null` removes it |
 | `POST` | `/api/databases/:id/alert-rules/test` | Send a test to one channel (`channel`, `config`) |
 | `GET` | `/api/databases/:id/log-insights` | Server events of a period (`from`, `to`). Answers `{ insights, complete }`. `share` is the percent of transactions that were rolled back, null for other events |
-| `GET` | `/api/databases/:id/error-stats` | Counts of a period (`from`, `to`). Answers `{ points, totals, checkedAt }` |
+| `GET` | `/api/databases/:id/error-stats` | Counts of a period (`from`, `to`). Answers `{ points, totals, checkedAt, since }`. `since` is the first check when it is in the period; the points start there |
 | `GET` | `/api/databases/:id/schema-events` | Schema changes of a period (`from`, `to`, `limit` up to 1,000). Answers `{ events, total, checkedAt }` |
 | `POST` | `/api/databases/:id/sessions/:pid/terminate` | Terminate a blocking backend process (`pg_terminate_backend`) |
 | `POST` | `/api/webhooks/slack/interactions` | For Slack buttons. Switched off unless `SLACK_SIGNING_SECRET` is set, and no message has a button yet |

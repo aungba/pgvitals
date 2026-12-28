@@ -8,12 +8,15 @@ export default function Ring({
   limit,
   label,
   parts,
+  small = false,
 }: {
   used: number;
   limit: number;
   /** Follows the number: "of 200 connections". */
   label: string;
   parts: { label: string; value: number; color: string }[];
+  /** Lower, when the panel beside it has little to say. */
+  small?: boolean;
 }) {
   const colorAt = (tick: number) => {
     let sum = 0;
@@ -26,7 +29,7 @@ export default function Ring({
   const name = `${used} ${label}: ${parts.map((p) => `${p.value} ${p.label.toLowerCase()}`).join(", ")}`;
 
   return (
-    <div className={styles.ring} data-tight={(limit > 0 && used / limit >= 0.8) || undefined}>
+    <div className={styles.ring} data-small={small || undefined} data-tight={(limit > 0 && used / limit >= 0.8) || undefined}>
       <svg viewBox="0 0 200 200" role="img" aria-label={name}>
         {Array.from({ length: TICKS }, (_, i) => (
           <path

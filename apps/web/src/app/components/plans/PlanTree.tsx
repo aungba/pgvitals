@@ -109,6 +109,7 @@ function Branch({ step, closed, selected, onToggle, onSelect }: {
 }) {
   const open = !closed.has(step.key);
   const subject = subjectOf(step);
+  const rows = step.actual ? step.actual.rows : step.rows;
   return (
     <li>
       <div className={styles.node} data-hot={step.share >= 0.5 || undefined} data-open={step.key === selected || undefined}>
@@ -119,7 +120,7 @@ function Branch({ step, closed, selected, onToggle, onSelect }: {
           <span>
             <b>{percent(step.share)}</b>
             <span>{step.actual ? formatMs(step.actual.ownMs) : `cost ${formatNumber(step.ownCost)}`}</span>
-            <span>{formatNumber(step.actual ? step.actual.rows : step.rows)} rows</span>
+            <span>{formatNumber(rows)} {rows === 1 ? "row" : "rows"}</span>
           </span>
         </button>
         {step.children.length > 0 && (

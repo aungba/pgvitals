@@ -414,6 +414,7 @@ export async function collectPlanSnapshots(
               old_plan_shape: oldPlan.planShapeHash,
               new_plan_shape: planShapeHash,
               old_plan_steps: oldPlan.steps,
+              same_plan: isSamePlan(oldPlan as PlanFacts, { planShapeHash, steps } as PlanFacts),
               table,
               old_top_node: oldPlan.topNodeType,
               new_top_node: topNodeType,

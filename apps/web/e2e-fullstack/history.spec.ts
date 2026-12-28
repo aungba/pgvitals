@@ -13,6 +13,10 @@ test.describe("Historical data", () => {
     await stack.appDb`
       INSERT INTO snapshots (monitored_db_id, timestamp, connection_count, active_count, idle_count, idle_in_txn_count, max_connections)
       SELECT ${id}, now() - i * interval '10 seconds', 20, 5, 15, 0, 37 FROM generate_series(1, 1800) i`;
+    // Watched for longer than the range, or the chart would start at the first check
+    await stack.appDb`
+      INSERT INTO snapshots (monitored_db_id, timestamp, connection_count, active_count, idle_count, idle_in_txn_count, max_connections)
+      VALUES (${id}, now() - interval '7 hours', 20, 5, 15, 0, 37)`;
 
     await page.goto(`/databases/${id}`);
     const [response] = await Promise.all([

@@ -97,7 +97,7 @@ export default function Indexes({ dbId }: { dbId: string }) {
       {list.data && checkedAt && (
         <StatStrip
           stats={[
-            { label: "Space to win back", value: formatBytes(totalFreed(advice.filter((r) => !r.dismissed))), note: "indexes only" },
+            { label: "Space to win back", value: formatBytes(totalFreed(advice.filter((r) => !r.dismissed))) },
             ...ADVICE_TYPES.map((t) => {
               const n = open.filter((r) => r.recommendationType === t).length;
               return { active: type === t, href: n || type === t ? `/databases/${dbId}/indexes?${withParams(params, { type: type === t ? null : t, show: null, advice: null })}` : undefined, label: ADVICE[t].plural, value: n.toLocaleString(), tone: n && (t === "invalid" || t === "missing") ? ("warning" as const) : undefined, note: t === "missing" ? plural(n, "table").replace(/^\S+ /, "") : plural(n, "index", "indexes").replace(/^\S+ /, "") };

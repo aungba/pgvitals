@@ -59,6 +59,8 @@ export interface OverviewResponse {
   health: HealthOverview | null;
   /** A high share of rolled back transactions in the hour before. Null when it is normal. */
   rollbacks: { percent: number; count: number } | null;
+  /** The oldest check that is kept. */
+  firstCheckAt: string | null;
   /** Collection has stopped, so these are the last known numbers. */
   stale: boolean;
   problems: Problem[];
@@ -85,8 +87,10 @@ export interface DatabaseSummary {
   updatedAt: string | null;
   stale: boolean;
   connections: { used: number; max: number; percent: number } | null;
-  /** The highest use in each half hour of the last day, in percent. */
+  /** The highest use in each step of the last day, in percent. */
   history: (number | null)[];
+  /** The first check, when it was less than a day ago. `history` starts there. */
+  since: string | null;
   cacheHitRatio: number | null;
   dbSizeBytes: number | null;
   replicaLagSeconds: number | null;
@@ -1047,6 +1051,8 @@ export interface EventHistory {
   points: { at: string; counts: EventCounts | null }[];
   totals: EventCounts | null;
   checkedAt: string | null;
+  /** The first check, when it is in the period. `points` start there. */
+  since: string | null;
 }
 
 interface Period {

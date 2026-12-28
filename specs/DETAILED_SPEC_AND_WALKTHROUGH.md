@@ -1184,6 +1184,8 @@ From top to bottom:
 Rules:
 
 - `lib/problems.ts` words the problems. Sessions stuck behind one another become one problem that names the session everyone waits for. A type without its own text shows the title and description of the collector.
+- **Little data:** charts start at the first check when the database is younger than the period (`sinceFirst` in `lib/timeView.ts`, `since` in `GET /error-stats` and `GET /summary`).
+- **Far below the limit:** while the peak is under a quarter of the limit, the chart and the time bar are drawn up to the peak and say so (`isFarBelow` in `lib/connectionHistory.ts`).
 - A wait under 30 seconds shows as "A short wait, not a problem yet".
 - At a past moment, a fix says to go back to live and check first. Without data within 15 minutes, the page says so and shows no numbers.
 - Data is loaded with React Query. Live pages refresh every 10 seconds; past moments don't. A part that fails shows its error and leaves the rest.

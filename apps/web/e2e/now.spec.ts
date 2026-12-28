@@ -72,10 +72,33 @@ test.describe("Now", () => {
     await expect(row).toContainText("1,800");
   });
 
+  test("without a problem, shows the last incident", async ({ page }) => {
+    const now = overviewAt(MOCK_DB_ID, null);
+    await page.route(`**/api/databases/${MOCK_DB_ID}/overview**`, (route) => route.fulfill({ json: { ...now, snapshot: { ...now.snapshot, id: "calm" }, problems: [] } }));
+    await page.goto(home);
+    await expect(page.getByText(/^Last incident: .*, over since /)).toBeVisible();
+    await expect(page.getByText(/Worth a look/)).toHaveCount(0);
+    await page.getByText(/^Last incident/).getByRole("link").click();
+    await expect(page).toHaveURL(/incidents\?incident=/);
+  });
+
+  test("the charts of a young database start at its first check", async ({ page }) => {
+    const first = new Date(Date.now() - 65 * 60_000);
+    const asked: string[] = [];
+    await page.route(`**/api/databases/${MOCK_DB_ID}/overview**`, (route) => route.fulfill({ json: { ...overviewAt(MOCK_DB_ID, null), firstCheckAt: first.toISOString() } }));
+    page.on("request", (r) => r.url().includes("/snapshots?") && asked.push(new URL(r.url()).searchParams.get("from")!));
+    await page.goto(home);
+    await expect(page.getByText(/^Since \d\d:\d\d$/)).toBeVisible();
+    await expect(page.getByText(/when PG Vitals started to watch/)).toBeVisible();
+    await expect.poll(() => asked.at(-1)).toBe(first.toISOString());
+    await page.getByRole("button", { name: "1h", exact: true }).click();
+    await expect(page.getByText(/^Since \d\d:\d\d$/)).toHaveCount(0);
+  });
+
   test("a chart far below the limit is drawn up to its highest value", async ({ page }) => {
     await page.goto(home);
     await expect(page.getByText(/The dotted line is the limit/)).toBeVisible();
-    await expect(page.getByText(/^Highest \d+% of the limit/)).toHaveCount(0);
+    await expect(page.getByText(/^Peak: /)).toHaveCount(0);
     await page.route(`**/api/databases/${MOCK_DB_ID}/snapshots**`, (route) => {
       const { searchParams } = new URL(route.request().url());
       return route.fulfill({ json: { snapshots: snapshotsBetween(MOCK_DB_ID, searchParams).map((s) => ({ ...s, maxConnections: 3421 })) } });
@@ -84,7 +107,7 @@ test.describe("Now", () => {
       route.fulfill({ json: { ...overviewAt(MOCK_DB_ID, null), utilization: { percent: 1, connectionCount: 42, maxConnections: 3421 } } }));
     await page.reload();
     await expect(page.getByText(/Far below the limit of 3,421 for every database on this server/)).toBeVisible();
-    await expect(page.getByText("Highest 1% of the limit")).toBeVisible();
+    await expect(page.getByText("Peak: 1% of the limit")).toBeVisible();
   });
 
   test("names the cause and the fix, and lets you choose another problem", async ({ page, context }) => {

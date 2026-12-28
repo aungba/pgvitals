@@ -90,10 +90,13 @@ export default function ServerEvents({ dbId }: { dbId: string }) {
           </select>
         </label>
         <p className={layout.hint}>
-          {history.data?.checkedAt ? `Checked at ${formatTime(history.data.checkedAt)}, ${formatDay(history.data.checkedAt)}. ` : ""}
-          From PostgreSQL&apos;s counters, every 5 minutes. PG Vitals doesn&apos;t read its log files.
+          {history.data?.checkedAt ? `Checked at ${formatTime(history.data.checkedAt)}, ${formatDay(history.data.checkedAt)}.` : ""}
         </p>
       </section>
+      <div className={layout.notes}>
+        <p>From PostgreSQL&apos;s counters, every 5 minutes. PG Vitals doesn&apos;t read its log files.</p>
+        {history.data?.since && <p role="status">The counts start with the first check, {formatDay(history.data.since)}, {formatTime(history.data.since)}.</p>}
+      </div>
 
       {history.error ? (
         <Panel title="In this period" flush>

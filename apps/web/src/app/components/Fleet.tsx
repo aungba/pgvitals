@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getSummary } from "../lib/api";
 import { sortRows, statusOf, toRows, type FleetRow, type FleetSort } from "../lib/fleet";
-import { NONE, formatAge, formatBytes, formatDuration, plural } from "../lib/format";
+import { NONE, formatAge, formatBytes, formatDuration, formatTime, plural } from "../lib/format";
 import { useApiToken } from "../lib/useApiToken";
 import { LinkButton } from "./ui/Button";
 import { Panel, Screen } from "./ui/Panel";
@@ -159,7 +159,7 @@ function DatabaseRow({ row, now }: { row: FleetRow; now: number }) {
           </span>
         ) : NONE}
       </td>
-      <td><Sparkline values={row.history} color={hot ? "var(--c-warning)" : "var(--c-series-1)"} className={styles.day} /></td>
+      <td><Sparkline values={row.history} color={hot ? "var(--c-warning)" : "var(--c-series-1)"} className={styles.day} />{row.since && <span className={styles.since}>Since {formatTime(row.since)}</span>}</td>
       <td data-num>{row.cacheHitRatio === null ? NONE : `${row.cacheHitRatio.toFixed(1)}%`}</td>
       <td data-num>{row.replicaLagSeconds === null ? NONE : row.replicaLagSeconds < 10 ? `${row.replicaLagSeconds.toFixed(1)}s` : formatDuration(row.replicaLagSeconds)}</td>
       <td data-num>{row.dbSizeBytes === null ? NONE : formatBytes(row.dbSizeBytes)}</td>

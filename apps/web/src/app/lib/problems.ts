@@ -276,12 +276,14 @@ function slot({ type, details: d }: Problem): Text {
 
 function planRegression({ details: d }: Problem): Text {
   const fix = str(d.remediation_sql);
+  // Older alerts only have the shapes
+  const isSame = d.same_plan ?? (!!d.old_plan_shape && d.old_plan_shape === d.new_plan_shape);
   return {
     title: "A query got a worse plan",
     steps: [
       { label: "What we saw", value: `Cost ${formatNumber(num(d.old_cost))} to ${formatNumber(num(d.new_cost))}`, note: str(d.summary) || undefined },
       { label: "Where", value: d.queryid ? `Query ${d.queryid}` : "One query" },
-      { label: "Why", value: "PostgreSQL chose another plan", note: str(d.reason) || undefined },
+      { label: "Why", value: isSame ? "The same plan costs more now" : "PostgreSQL chose another plan", note: str(d.reason) || undefined },
     ],
     ...(fix && { fix: { sql: fix, note: "Check it on a copy of your data first." } }),
     more: { label: "Compare the plans", segment: d.queryid ? `/plans?query=${d.queryid}` : "/plans" },

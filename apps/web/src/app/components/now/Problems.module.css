@@ -80,3 +80,17 @@
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+
+.last {
+  color: var(--c-muted);
+  font-size: 12px;
+}
+
+.last a {
+  color: var(--c-link);
+  font-weight: 600;
+}
+
+.last a:hover {
+  text-decoration: underline;
+}

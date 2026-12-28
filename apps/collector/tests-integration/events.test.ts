@@ -58,6 +58,16 @@ describe("counts in a period", () => {
     expect(res.points.filter((p: any) => p.counts).map((p: any) => p.counts.deadlocks)).toEqual([2, 1]);
   });
 
+  it("start at the first check of a young database", async () => {
+    for (let i = 0; i < 7; i++) await save(30 - i * 5, { rollbacksCount: 10 * i });
+    const res = (await get("error-stats", { from: ago(24 * 60).toISOString() })).json();
+    expect(Date.parse(res.since)).toBeCloseTo(ago(30).getTime(), -4);
+    expect(res.points).toHaveLength(6);
+    expect(res.points.map((p: any) => p.counts?.rollbacks)).not.toContain(undefined);
+    expect(res.totals.rollbacks).toBe(60);
+    expect((await get("error-stats", { from: ago(20).toISOString() })).json().since).toBeNull();
+  });
+
   it("are unknown without two checks, and end where the period ends", async () => {
     await save(50, { deadlocksCount: 1 });
     await save(5, { deadlocksCount: 9 });

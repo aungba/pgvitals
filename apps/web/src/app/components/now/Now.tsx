@@ -3,14 +3,14 @@
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { getAlertsBetween, getOverview, getSchemaEvents, getSessions, getSnapshots, getTrends, type Session } from "../../lib/api";
+import { getAlertsBetween, getIncidents, getOverview, getSchemaEvents, getSessions, getSnapshots, getTrends, type Session } from "../../lib/api";
 import { busiest, isFarBelow, toConnectionPoints, toTimePoints } from "../../lib/connectionHistory";
 import { formatAge, formatDay, formatTime } from "../../lib/format";
 import { describeProblems } from "../../lib/problems";
 import { queriesAround } from "../../lib/queryPeriod";
 import { blockingTrees, countStates, groupSessions, type GroupBy } from "../../lib/sessions";
 import { toMarks } from "../../lib/timeMarks";
-import { isLive, parseTimeView, timeViewToSearch, windowOf } from "../../lib/timeView";
+import { isLive, parseTimeView, sinceFirst, timeViewToSearch, windowOf } from "../../lib/timeView";
 import { useApiToken } from "../../lib/useApiToken";
 import BlockingTree from "../ui/BlockingTree";
 import { Button, LinkButton } from "../ui/Button";
@@ -100,10 +100,12 @@ export default function Now({ dbId }: { dbId: string }) {
   });
 
   // A window that ends now moves on its own, so only its length identifies it
-  const window = windowOf(view, now ?? 0);
+  const whole = windowOf(view, now ?? 0);
+  const window = sinceFirst(whole, overview.data?.firstCheckAt);
+  const isYoung = window !== whole;
   const moving = window.to === now;
   const period = { from: new Date(window.from).toISOString(), ...(!moving && { to: new Date(window.to).toISOString() }) };
-  const windowKey = moving && view.range !== "custom" ? [view.range] : [period.from, period.to];
+  const windowKey = moving && view.range !== "custom" ? [view.range, isYoung] : [period.from, period.to];
   const ready = isReady && now !== null;
   const slow = window.to - window.from > HOUR ? 60_000 : REFRESH;
   const history = useQuery({
@@ -133,6 +135,16 @@ export default function Now({ dbId }: { dbId: string }) {
     enabled: isReady,
     staleTime: 5 * 60_000,
   });
+
+  // When nothing is wrong, the last thing that was
+  const calm = overview.data?.problems.length === 0;
+  const incidents = useQuery({
+    queryKey: ["last-incident", dbId, at ?? "now"],
+    queryFn: () => getIncidents(dbId, { from: new Date((at ? Date.parse(at) : Date.now()) - 7 * 24 * HOUR).toISOString(), ...(at && { to: at }) }),
+    enabled: isReady && calm,
+    refetchInterval: every(60_000),
+  });
+  const last = incidents.data?.incidents.find((i) => i.endedAt && (!at || i.endedAt <= new Date(at).toISOString())) ?? null;
 
   const sessions = snapshot && sessionList.data ? sessionList.data.sessions : NO_SESSIONS;
   const problems = useMemo(() => describeProblems(overview.data?.problems ?? [], sessions), [overview.data, sessions]);
@@ -173,6 +185,7 @@ export default function Now({ dbId }: { dbId: string }) {
         view={view}
         now={now}
         points={points}
+        first={overview.data.firstCheckAt}
         marks={toMarks(alerts.data ?? [], window)}
         paused={paused}
         aside={<DatabaseMenu dbId={dbId} name={name} updated={snapshot?.timestamp ?? null} paused={paused} onPause={setPaused} />}
@@ -199,12 +212,13 @@ export default function Now({ dbId }: { dbId: string }) {
             <Ring
               used={utilization.connectionCount}
               limit={utilization.maxConnections}
+              small={problems.length === 0}
               label={`of ${utilization.maxConnections.toLocaleString()} connections`}
               parts={STATES.map((label, i) => ({ label, value: parts[i], color: chartSeries[i] }))}
             />
           ) : null}
           {snapshot || problems.length > 0 ? (
-            <Problems dbId={dbId} problems={problems} chosen={problem} onChoose={setProblem} moment={moment} now={now} isPast={!live} waiting={blockedCount} rollbacks={overview.data.rollbacks} />
+            <Problems dbId={dbId} problems={problems} chosen={problem} onChoose={setProblem} moment={moment} now={now} isPast={!live} waiting={blockedCount} rollbacks={overview.data.rollbacks} last={last} />
           ) : (
             <Panel title={live ? "Waiting for the first check" : "No data at this moment"} flush>
               <Empty>
@@ -218,7 +232,7 @@ export default function Now({ dbId }: { dbId: string }) {
 
         {snapshot && (
           <>
-            <StatStrip stats={toStats({ dbId, sessions, health: overview.data.health, trends: trends.data, moment })} />
+            <StatStrip stats={toStats({ dbId, sessions, health: overview.data.health, trends: trends.data, moment, range: view.range })} />
             {sessionList.error ? (
               <Panel title="Sessions" flush>
                 <ErrorNote onRetry={() => sessionList.refetch()}>Couldn&apos;t load the sessions. {sessionList.error.message}</ErrorNote>
@@ -266,7 +280,7 @@ export default function Now({ dbId }: { dbId: string }) {
       {layers.length > 1 && peak && (
         <WideChart
           title="Connections over time"
-          text={`Highest at ${window.to - window.from > 24 * HOUR ? `${formatDay(peak.timestamp)}, ` : ""}${formatTime(peak.timestamp)}. ${far ? `Far below the limit of ${limit.toLocaleString()}` : "The dotted line is the limit"} for every database on this server.`}
+          text={`${isYoung ? `Since ${formatTime(window.from)}, when PG Vitals started to watch. ` : ""}Highest at ${window.to - window.from > 24 * HOUR ? `${formatDay(peak.timestamp)}, ` : ""}${formatTime(peak.timestamp)}. ${far ? `Far below the limit of ${limit.toLocaleString()}` : "The dotted line is the limit"} for every database on this server.`}
           figure={{ value: peak.peakConnectionCount.toLocaleString(), label: `of ${peak.maxConnections.toLocaleString()} at most` }}
           actions={<LinkButton href={queriesAround(dbId, new Date(moment).toISOString())}>Queries at this time</LinkButton>}
           data={layers}

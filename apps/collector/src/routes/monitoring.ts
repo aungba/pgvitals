@@ -13,7 +13,7 @@ import { incidentsBetween } from "../lib/incidents.js";
 import { parsePeriod, type PeriodQuerystring } from "../lib/period.js";
 import { problemsAt } from "../lib/problems.js";
 import { highRollbacks } from "../lib/rollbacks.js";
-import { latestSnapshot, snapshotAt } from "../lib/snapshot-at.js";
+import { firstCheck, latestSnapshot, snapshotAt } from "../lib/snapshot-at.js";
 import { authMiddleware } from "../middleware/auth.js";
 import { getLimits } from "../middleware/plan-limits.js";
 import { isStale, usedPercent } from "./summary.js";
@@ -57,9 +57,10 @@ export default async function monitoringRoutes(app: FastifyInstance): Promise<vo
         }
 
         const h = dbHealthSnapshots;
-        const [snapshot, rollbacks, [health]] = await Promise.all([
+        const [snapshot, rollbacks, firstCheckAt, [health]] = await Promise.all([
           at ? snapshotAt(id, at) : latestSnapshot(id),
           highRollbacks(id, at ?? new Date()),
+          firstCheck(id),
           db
             .select({
               cacheHitRatio: h.cacheHitRatio,
@@ -105,6 +106,7 @@ export default async function monitoringRoutes(app: FastifyInstance): Promise<vo
           stale,
           health: health ?? null,
           rollbacks,
+          firstCheckAt,
           problems: await problemsAt(id, stale ? null : snapshot, at),
         });
       } catch (err) {

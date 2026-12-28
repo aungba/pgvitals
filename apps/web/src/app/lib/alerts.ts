@@ -32,7 +32,7 @@ export const ALERT_TYPES: Record<string, AlertTypeInfo> = {
     name: "Monitoring Failure", unit: "failed checks",
     description: "PG Vitals can't read this database this many times in a row.",
   },
-  plan_regression: { name: "Plan Regression", description: "A query switches to a plan that costs over 30% more, or loses an index." },
+  plan_regression: { name: "Plan Regression", description: "A query switches to a plan that costs over 30% more, or loses an index. The same plan counts only when the query also got slower." },
   replication_lag: { name: "Replication Lag", unit: "seconds", description: "A replica is this far behind, or stops copying." },
   wal_retention_risk: { name: "WAL Retention", unit: "MB", description: "A replication slot keeps this much WAL, which can fill the disk." },
   replication_slot_stalled: {

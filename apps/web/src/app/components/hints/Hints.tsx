@@ -42,9 +42,9 @@ export default function Hints({ dbId }: { dbId: string }) {
   const chosen = params.get("hint");
   const [search, setSearch] = useState("");
   const [all, setAll] = useState(false);
-  const { sorted, header } = useSort<{ hint: Hint; title: string }, "title" | "severity" | "rule" | "duration" | "time">(
+  const { sorted, header } = useSort<{ hint: Hint; title: string }, "title" | "severity" | "duration" | "time">(
     {
-      title: (r) => r.title, severity: (r) => RANK[r.hint.severity], rule: (r) => ruleName(r.hint.ruleType),
+      title: (r) => r.title, severity: (r) => RANK[r.hint.severity],
       duration: (r) => durationOf(r.hint), time: (r) => Date.parse(r.hint.lastSeen),
     },
     "time"
@@ -132,7 +132,6 @@ export default function Hints({ dbId }: { dbId: string }) {
                 <tr>
                   {header("title", "Problem", "text")}
                   {header("severity", "Severity", "time")}
-                  {!selected && header("rule", "Kind", "text")}
                   {header("duration", "Lasted")}
                   {header("time", "Last seen", "time")}
                 </tr>
@@ -142,7 +141,6 @@ export default function Hints({ dbId }: { dbId: string }) {
                   <tr key={`${h.problem}${h.firstSeen}`} className={layout.pick} data-open={h === selected || undefined} onClick={() => change({ hint: h === selected ? null : addressOf(h) })}>
                     <th scope="row"><button type="button" aria-expanded={h === selected}>{title}</button></th>
                     <td><Tag tone={TONE[h.severity]}>{SEVERITY[h.severity]}</Tag></td>
-                    {!selected && <td>{ruleName(h.ruleType)}</td>}
                     <td data-num>{h.checks === 1 ? "1 check" : formatDuration(durationOf(h))}</td>
                     <td className={layout.time}>{h.ongoing ? "Now" : `${formatDay(h.lastSeen)}, ${formatTime(h.lastSeen)}`}</td>
                   </tr>

@@ -20,12 +20,15 @@ export function toStats({
   health,
   trends,
   moment,
+  range,
 }: {
   dbId: string;
   sessions: Session[];
   health: HealthOverview | null;
   trends: Trends | undefined;
   moment: number;
+  /** "24h", or "custom". */
+  range: string;
 }): Stat[] {
   const points = trends?.points ?? [];
   const trend = (key: Exclude<keyof Point, "at">) => points.map((p) => p[key]);
@@ -35,12 +38,13 @@ export function toStats({
   const idle = longest?.stateDurationSeconds ?? 0;
   const commits = valueAt(points, "commitsPerSecond", moment);
   const lag = valueAt(points, "replicaLagSeconds", moment);
+  const inPeriod = range === "custom" ? "in this period" : `in ${range}`;
   const { deadlocks = null, tempFileBytes = null, sizeChangeBytes = null } = trends?.totals ?? {};
   const hit = health?.cacheHitRatio ?? null;
 
   return [
     {
-      label: "Longest idle transaction",
+      label: "Idle transaction",
       value: longest ? formatDuration(idle) : "None",
       note: longest ? serviceOf(longest) : undefined,
       tone: idle >= 300 ? "critical" : idle >= 60 ? "warning" : undefined,
@@ -51,7 +55,7 @@ export function toStats({
       tone: hit !== null && hit < 90 ? "warning" : undefined,
       trend: trend("cacheHitRatio"),
     },
-    { label: "Commits", value: commits === null ? NONE : formatNumber(commits), note: "per second", trend: trend("commitsPerSecond") },
+    { label: "Commits", value: commits === null ? NONE : formatNumber(commits), note: "/s", trend: trend("commitsPerSecond") },
     ...(points.some((p) => p.replicaLagSeconds !== null)
       ? [{
           label: "Replica lag",
@@ -69,10 +73,10 @@ export function toStats({
     {
       label: "Deadlocks",
       value: deadlocks === null ? NONE : deadlocks.toLocaleString(),
-      note: "in this period",
+      note: inPeriod,
       tone: deadlocks ? "warning" : undefined,
       href: deadlocks ? `/databases/${dbId}/logs?filter=deadlock` : undefined,
     },
-    { label: "Temp files", value: tempFileBytes === null ? NONE : formatBytes(tempFileBytes), note: "in this period" },
+    { label: "Temp files", value: tempFileBytes === null ? NONE : formatBytes(tempFileBytes), note: inPeriod },
   ];
 }

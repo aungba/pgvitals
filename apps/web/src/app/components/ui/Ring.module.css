@@ -45,6 +45,19 @@
   font-variant-numeric: tabular-nums;
 }
 
+.ring[data-small] svg {
+  width: 124px;
+}
+
+.ring[data-small] p {
+  max-width: 72px;
+  font-size: 11px;
+}
+
+.ring[data-small] strong {
+  font-size: 26px;
+}
+
 @media (max-width: 700px) {
   .ring {
     flex-basis: 100%;

@@ -50,6 +50,12 @@ export function windowOf(view: TimeView, now: number): { from: number; to: numbe
   return { from: to - length, to };
 }
 
+/** A database that is younger than the period starts at its first check. A few minutes stay, or there is no chart. */
+export function sinceFirst(window: { from: number; to: number }, first: string | null | undefined): { from: number; to: number } {
+  const start = first ? Math.min(Date.parse(first), window.to - 10 * MINUTE) : 0;
+  return first && Date.parse(first) < window.to && start > window.from ? { from: start, to: window.to } : window;
+}
+
 /** How many bars fit without empty ones between points. The API groups longer ranges into bigger steps. */
 export function slotCount({ from, to }: { from: number; to: number }): number {
   const length = to - from;

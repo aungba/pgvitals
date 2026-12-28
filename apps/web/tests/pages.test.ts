@@ -22,7 +22,7 @@ describe("numbers as text", () => {
 
 const summary = (name: string, more: Partial<DatabaseSummary> = {}): DatabaseSummary => ({
   id: name, name, environment: "production", updatedAt: iso(0), stale: false, connections: { used: 10, max: 100, percent: 10 },
-  history: [], cacheHitRatio: 99, dbSizeBytes: 1, replicaLagSeconds: null, problems: [], ...more,
+  history: [], cacheHitRatio: 99, dbSizeBytes: 1, replicaLagSeconds: null, since: null, problems: [], ...more,
 });
 const issue = (severity: "warning" | "critical", slot: string) => ({
   id: slot, type: "wal_retention_risk", severity, title: null, description: null, details: { slot_name: slot }, since: null,
@@ -104,7 +104,7 @@ describe("tiles", () => {
     at: iso(minutesAgo), cacheHitRatio: 99, commitsPerSecond: 10, dbSizeBytes: 1, replicaLagSeconds: null, ...more,
   });
   const stats = (trends?: Trends, sessions: Session[] = []) =>
-    Object.fromEntries(toStats({ dbId: "db", sessions, health: null, trends, moment: NOW }).map((s) => [s.label, s]));
+    Object.fromEntries(toStats({ dbId: "db", sessions, health: null, trends, moment: NOW, range: "24h" }).map((s) => [s.label, s]));
 
   it("takes a value of the moment, not of the end of the range", () => {
     const points = [point(30, { commitsPerSecond: 1 }), point(20, { commitsPerSecond: 2 }), point(10, { commitsPerSecond: null }), point(0, { commitsPerSecond: 4 })];
@@ -127,7 +127,7 @@ describe("tiles", () => {
   it("shows a dash, not zero, for what isn't known", () => {
     expect(stats().Deadlocks.value).toBe("–");
     expect(stats()["Cache hit"].value).toBe("–");
-    expect(stats()["Longest idle transaction"].value).toBe("None");
+    expect(stats()["Idle transaction"].value).toBe("None");
   });
 });
 
