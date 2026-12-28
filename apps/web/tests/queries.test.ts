@@ -72,20 +72,14 @@ describe("suggestions", () => {
   const suggestion = (metadata: Record<string, unknown>) => ({ queryid: 1, metadata }) as unknown as QuerySuggestion;
   const sql = "SELECT * FROM orders WHERE customer_id = $1";
 
-  it("take their numbers from their own data first", () => {
-    expect(detailsOf(suggestion({ queryText: sql, recommendedIndexDdl: "CREATE INDEX a", estimatedSavingsHours: 3 }), [])).toEqual({
-      queryText: sql, indexDdl: "CREATE INDEX a", savedHours: 3,
+  it("take the SQL, index and share from their own data", () => {
+    expect(detailsOf(suggestion({ queryText: sql, recommendedIndexDdl: "CREATE INDEX a", pctOfTotalTime: 3.12 }), [])).toEqual({
+      queryText: sql, indexDdl: "CREATE INDEX a", share: 3.12,
     });
   });
 
-  it("find the rest in the list", () => {
-    const details = detailsOf(suggestion({}), [query(1, sql, { calls: 1e6, meanTimeMs: 36 })]);
-    expect(details).toMatchObject({ queryText: sql, savedHours: 10 });
-    expect(details.indexDdl).toContain("(customer_id)");
-  });
-
-  it("claim no savings for a query without numbers", () => {
-    expect(detailsOf(suggestion({ queryText: sql }), []).savedHours).toBe(0);
-    expect(detailsOf(suggestion({}), [])).toEqual({ queryText: "", indexDdl: null, savedHours: 0 });
+  it("find the SQL in the list, but never make up an index", () => {
+    expect(detailsOf(suggestion({}), [query(1, sql, { calls: 1e6, meanTimeMs: 36 })])).toEqual({ queryText: sql, indexDdl: null, share: null });
+    expect(detailsOf(suggestion({}), [])).toEqual({ queryText: "", indexDdl: null, share: null });
   });
 });

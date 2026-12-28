@@ -14,15 +14,17 @@ test.describe("Queries", () => {
     await page.getByRole("button", { name: /3\.0 ms → 30\.0 ms.*FROM orders/ }).first().click();
     await expect(page).toHaveURL(new RegExp(`query=${ORDERS}`));
     await expect(page.getByRole("heading", { name: "Query", exact: true })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Suggested index" })).toBeVisible();
+    // Its text alone is no reason to suggest an index
+    await expect(page.getByRole("heading", { name: /^Table/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Copy the index" })).toHaveCount(0);
     await expect(page.getByRole("link", { name: "Indexes of orders" })).toHaveAttribute("href", `/databases/${MOCK_DB_ID}/indexes?search=orders`);
 
     // The address opens it again, and closing it takes it out
     await page.reload();
-    await expect(page.getByRole("heading", { name: "Suggested index" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Indexes of orders" })).toBeVisible();
     await page.getByRole("button", { name: "Close" }).click();
     await expect(page).not.toHaveURL(/query=/);
-    await expect(page.getByRole("heading", { name: "Suggested index" })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Indexes of orders" })).toHaveCount(0);
   });
 
   test("a shared query that isn't in the list opens too", async ({ page }) => {
@@ -76,8 +78,8 @@ test.describe("Queries", () => {
       route.fulfill({
         json: {
           suggestions: [{
-            id: "s1", monitoredDbId: MOCK_DB_ID, queryid: 987654321, suggestionType: "cache_miss", title: "High disk read ratio",
-            description: "Most of it comes from disk.", severity: "warning", metadata: { recommendedIndexDdl: ddl }, detectedAt: "", dismissed: false,
+            id: "s1", monitoredDbId: MOCK_DB_ID, queryid: 987654321, suggestionType: "missing_index", title: "Reads 13.2 MB of users to find one row",
+            description: "No index starts with status. One might help.", severity: "info", metadata: { recommendedIndexDdl: ddl, pctOfTotalTime: 3.12 }, detectedAt: "", dismissed: false,
           }],
         },
       })
@@ -91,8 +93,13 @@ test.describe("Queries", () => {
       });
     });
     await page.goto(address);
+    const suggestions = page.locator("section", { has: page.getByRole("heading", { name: "1 suggestion" }) }).last();
+    await expect(suggestions).toContainText("Tip");
+    await expect(suggestions).toContainText("This query took 3.1% of the database time.");
+    await expect(suggestions).not.toContainText(/save|Critical/);
     await page.getByRole("button", { name: "Show the index" }).click();
     await page.getByRole("button", { name: "Test this index" }).click();
+    await expect(page.getByRole("heading", { name: /^Index to test/ })).toBeVisible();
     await expect(page.getByLabel(/Compares the plan with and without/)).toHaveValue(ddl);
     await page.getByRole("button", { name: "Run the test" }).click();
     await expect(page.getByText("95.0% cheaper")).toBeVisible();

@@ -6,6 +6,8 @@ import { db, queryStats, querySuggestions, type organizations } from "@pgvitals/
 import { TARGET_DB_URL } from "../../web/e2e-fullstack/env.mjs";
 import { collectQueryStats } from "../src/collector/query-stats-collector.js";
 import { analyzeQuerySuggestions } from "../src/collector/query-suggestions.js";
+import { collectSchemaDiff } from "../src/collector/schema-diff-collector.js";
+import { collectVacuumHealth } from "../src/collector/vacuum-health-collector.js";
 import { globalClientPool } from "../src/lib/client-pool.js";
 import { closeRedis } from "../src/lib/redis.js";
 import queryRoutes from "../src/routes/queries.js";
@@ -257,12 +259,69 @@ describe("comparing periods", () => {
   });
 });
 
-it("a regression suggestion compares with last week, not with all-time averages", async () => {
-  const week = 7 * 24 * 60;
-  await saveChecks({ [week + 5]: { 1: [100, 10], 2: [100, 10] }, 5: { 1: [100, 25], 2: [100, 11] } });
-  await analyzeQuerySuggestions(dbId, log);
-  const found = (await db.select().from(querySuggestions).where(eq(querySuggestions.monitoredDbId, dbId)))
-    .filter((s) => s.suggestionType === "regression");
-  expect(found).toMatchObject([{ queryid: 1, severity: "critical" }]);
-  expect(found[0].description).toContain("150% slower");
+describe("suggestions", () => {
+  /** Six checks, because less than 30 minutes say too little. */
+  const halfHour = (queries: Record<number, [number, number]>, before = 0) =>
+    Object.fromEntries([5, 10, 15, 20, 25, 30].map((m) => [before + m, queries]));
+  const stored = () => db.select().from(querySuggestions).where(eq(querySuggestions.monitoredDbId, dbId));
+  const listed = async () => (await app.inject({ method: "GET", url: `/api/databases/${dbId}/query-suggestions`, headers })).json().suggestions;
+
+  it("a regression compares with last week, not with all-time averages", async () => {
+    await saveChecks({ ...halfHour({ 1: [100, 10], 2: [100, 10] }, 7 * 24 * 60), ...halfHour({ 1: [100, 25], 2: [100, 11] }) });
+    await analyzeQuerySuggestions(dbId, log);
+    const found = await stored();
+    expect(found).toMatchObject([{ queryid: 1, suggestionType: "regression", severity: "warning", title: "Slower than a week ago: 10 ms → 25 ms" }]);
+    expect(found[0].description).toContain("150% longer");
+  });
+
+  it("says nothing after a few minutes, and removes what is no longer true", async () => {
+    await db.insert(querySuggestions).values({ monitoredDbId: dbId, queryid: 1, suggestionType: "n_plus_one", title: "Old", description: "", severity: "critical" });
+    await saveChecks({ 5: { 1: [30_000, 1] } });
+    await analyzeQuerySuggestions(dbId, log);
+    expect(await stored()).toEqual([]);
+  });
+
+  it("keeps its id, and stays dismissed", async () => {
+    await saveChecks(halfHour({ 1: [30_000, 1], 2: [30_000, 0.5] }));
+    await db.update(queryStats).set({ periodRows: 1 }).where(eq(queryStats.monitoredDbId, dbId));
+    await analyzeQuerySuggestions(dbId, log);
+    const first = await listed();
+    expect(first.map((s: any) => [s.queryid, s.suggestionType])).toEqual([[1, "n_plus_one"], [2, "n_plus_one"]]);
+    await analyzeQuerySuggestions(dbId, log);
+    expect((await listed()).map((s: any) => s.id)).toEqual(first.map((s: any) => s.id));
+
+    const res = await app.inject({ method: "POST", url: `/api/databases/${dbId}/query-suggestions/${first[0].id}/dismiss`, headers });
+    expect(res.statusCode).toBe(200);
+    await analyzeQuerySuggestions(dbId, log);
+    expect((await listed()).map((s: any) => s.queryid)).toEqual([2]);
+    expect(await stored()).toHaveLength(2);
+  });
+
+  it("suggests an index from the table as PostgreSQL describes it, and none once it exists", async () => {
+    await target.unsafe(`DROP TABLE IF EXISTS suggest_me; CREATE TABLE suggest_me (id int PRIMARY KEY, "Site" int, kind int, note text);
+      INSERT INTO suggest_me SELECT i, i % 500, i % 7, 'x' FROM generate_series(1, 20000) i; CREATE INDEX suggest_site ON suggest_me ("Site")`);
+    // On its own, so PostgreSQL publishes the number of rows at once
+    await target`ANALYZE suggest_me`;
+    try {
+      const check = async () => {
+        await collectSchemaDiff(dbId, log);
+        await collectVacuumHealth(dbId, log);
+        await analyzeQuerySuggestions(dbId, log);
+      };
+      await saveChecks(halfHour({ 1: [100, 10] }));
+      await db.update(queryStats)
+        .set({ queryText: 'SELECT note FROM suggest_me WHERE "Site" = $1 AND kind = $2', periodRows: 100, periodBlksHit: 50_000 })
+        .where(eq(queryStats.monitoredDbId, dbId));
+      await check();
+      const [s] = await stored();
+      expect(s).toMatchObject({ suggestionType: "missing_index", title: "Reads 3.9 MB of suggest_me to find one row" });
+      const ddl = (s.metadata as { recommendedIndexDdl: string }).recommendedIndexDdl;
+      expect(ddl).toBe('CREATE INDEX CONCURRENTLY ON public.suggest_me ("Site", kind);');
+      await target.unsafe(ddl);
+      await check();
+      expect(await stored()).toEqual([]);
+    } finally {
+      await target`DROP TABLE suggest_me`;
+    }
+  });
 });

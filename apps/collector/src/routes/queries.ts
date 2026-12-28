@@ -475,7 +475,8 @@ export default async function queryRoutes(app: FastifyInstance): Promise<void> {
               eq(querySuggestions.dismissed, showDismissed)
             )
           )
-          .orderBy(desc(querySuggestions.detectedAt))
+          // The query that takes the most time first
+          .orderBy(sql`(${querySuggestions.metadata}->>'pctOfTotalTime')::float8 DESC NULLS LAST`, querySuggestions.id)
           .limit(50);
 
         return reply.send({

@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { dismissQuerySuggestion, getQueries, getQueryStatsStatus, getQuerySuggestions, type QuerySuggestion } from "../../lib/api";
 import { formatMs, formatTime, plural } from "../../lib/format";
-import { SORTS, isHeavy, isSlow, isSlower, mostSlower, parseFilter, selectQueries, type QuerySort } from "../../lib/queries";
+import { detailsOf, SORTS, isHeavy, isSlow, isSlower, mostSlower, parseFilter, selectQueries, type QuerySort } from "../../lib/queries";
 import { choiceToSearch, formatMinutes, formatPeriod, parseChoice, toPeriod, type PeriodChoice } from "../../lib/queryPeriod";
 import { useApiToken } from "../../lib/useApiToken";
 import { Button } from "../ui/Button";
@@ -202,6 +202,7 @@ export default function Queries({ dbId }: { dbId: string }) {
                 listed={queries.find((q) => q.queryid === selected)}
                 choice={choice}
                 minutes={shown?.coveredMinutes ?? null}
+                suggestedDdl={suggestions.data?.map((s) => s.queryid === selected && detailsOf(s, queries).indexDdl).find(Boolean) || null}
                 testDdl={test?.queryid === selected ? test.ddl : null}
                 onClose={() => select(null)}
               />

@@ -31,6 +31,7 @@ export default function QueryDetails({
   listed,
   choice,
   minutes,
+  suggestedDdl,
   testDdl,
   onClose,
 }: {
@@ -40,6 +41,8 @@ export default function QueryDetails({
   listed: QueryStat | undefined;
   choice: PeriodChoice;
   minutes: number | null;
+  /** An index that the numbers of this query speak for. */
+  suggestedDdl: string | null;
   /** An index to test right away. */
   testDdl: string | null;
   onClose: () => void;
@@ -84,7 +87,8 @@ export default function QueryDetails({
   }
 
   const table = tableOf(query.queryText);
-  const advice = analyzeSqlAdvice(query.queryText, query.calls, query.meanTimeMs).recommendedIndexDdl;
+  // Without a suggestion, only something to start a test with
+  const startDdl = suggestedDdl ?? analyzeSqlAdvice(query.queryText).recommendedIndexDdl ?? (table ? `CREATE INDEX ON ${table} ()` : "");
   const { change } = query;
   const blocks = query.sharedBlksHit + query.sharedBlksRead;
   // Outside the list, only the totals since the last reset are known
@@ -155,16 +159,16 @@ export default function QueryDetails({
           {table && (
             <section>
               <h3>
-                {advice ? "Suggested index" : "Table"}
+                {suggestedDdl ? "Index to test" : "Table"}
                 <Link href={`/databases/${dbId}/indexes?search=${encodeURIComponent(table)}`}>Indexes of {table}</Link>
               </h3>
-              {advice && <CodeBlock code={advice} copyLabel="Copy the index" />}
+              {suggestedDdl && <CodeBlock code={suggestedDdl} copyLabel="Copy the index" />}
             </section>
           )}
 
           <div className={layout.actions}>
             <Button variant="primary" disabled={explain.isPending} onClick={() => explain.mutate()}>{explain.isPending ? "Running EXPLAIN…" : "Run EXPLAIN"}</Button>
-            <Button aria-expanded={ddl !== null} onClick={() => setDdl(ddl === null ? (advice ?? (table ? `CREATE INDEX ON ${table} ()` : "")) : null)}>Test an index</Button>
+            <Button aria-expanded={ddl !== null} onClick={() => setDdl(ddl === null ? startDdl : null)}>Test an index</Button>
             <Button onClick={() => setAiOpen(true)}>Get advice</Button>
           </div>
           {explain.error && <ErrorNote>EXPLAIN failed. {explain.error.message}</ErrorNote>}

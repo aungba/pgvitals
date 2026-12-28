@@ -99,15 +99,21 @@ Located at: `/databases/[id]/queries`
 - **Slower** means that the average time rose by 30% or more. **More calls** and **New** point to the application instead.
 - **Database time** is the share of all time spent on queries. **Added/min** shows which queries put the most new work on the database.
 - **Disk spill** is data that didn't fit into `work_mem`.
-- Below the table are suggestions, for example to combine many small inserts, or to look for a query that runs once per row.
+- **Suggestions** say what to change about the heaviest queries of the last 24 hours, for example an index to test, or many small inserts to combine. They start after 30 minutes of data, and there are 10 at most.
+- A suggested index is worth a test, not a promise. **Test this index** compares the estimated cost with and without it, and creates nothing. This needs the extension HypoPG.
+- A dismissed suggestion doesn't come back while its reason stays the same.
 
-### 3.2 Covering Index Generation (`INCLUDE`)
-For point-lookup queries, PG Vitals extracts the `WHERE` filters and projection columns to generate production-safe non-blocking DDL:
+### 3.2 When an index is suggested
+All of these must be true for the last 24 hours:
+- Each call reads much more than it returns: at least 100 pages, and 20 for each row.
+- The query reads one table with at least 10,000 rows. For joins, `OR` and `WITH`, look at the plan or use **Get advice**.
+- No index has these columns yet.
+
 ```sql
-CREATE INDEX CONCURRENTLY idx_orders_user_id_opt 
-ON "orders" (user_id) 
-INCLUDE (status, total_amount);
+CREATE INDEX CONCURRENTLY ON public.orders (customer_id, status);
 ```
+
+`CONCURRENTLY` lets others write to the table while the index is built. Every write has to update the new index too, so test it first.
 
 ---
 

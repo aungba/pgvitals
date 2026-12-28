@@ -1,318 +1,93 @@
 import type { FastifyBaseLogger } from "fastify";
-import { db, queryStats, querySuggestions } from "@pgvitals/db";
+import { db, queryStats, querySuggestions, schemaSnapshots, tableBloatStats } from "@pgvitals/db";
+import { and, desc, eq, inArray, max, sql } from "drizzle-orm";
 import { compareWindows, queryWindow } from "./query-windows.js";
-import { eq, and, lt, desc } from "drizzle-orm";
-import { analyzeSqlAdvice } from "./sql-advisor.js";
-import { evaluateIoStall } from "./rules/io-stall-rule.js";
+import { pickSuggestions, suggestionsFor, type Suggestion, type TableFacts } from "./suggestion-rules.js";
 
 /* ===================================================================
-   Query Suggestions Engine — Phase C
-   Analyzes query_stats to surface N+1 patterns, cache misses,
-   temp spills, and performance regressions.
+   Query Suggestions — at most one for each query, for the queries that
+   took the most time in the last 24 hours
    =================================================================== */
 
-interface SuggestionCandidate {
-  queryid: number;
-  queryText: string;
-  suggestionType: string;
-  title: string;
-  description: string;
-  severity: "info" | "warning" | "critical";
-  metadata: Record<string, unknown>;
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** A few minutes can be anything, for example a backup. */
+const MIN_MINUTES = 30;
+
+/** Tables with their size, columns and indexes, as last checked. */
+async function tableFacts(monitoredDbId: string): Promise<TableFacts[]> {
+  const latest = db.select({ at: max(tableBloatStats.capturedAt) }).from(tableBloatStats).where(eq(tableBloatStats.monitoredDbId, monitoredDbId));
+  const [[schema], sizes] = await Promise.all([
+    db
+      .select({ tables: schemaSnapshots.tablesJson, indexes: schemaSnapshots.indexesJson })
+      .from(schemaSnapshots)
+      .where(eq(schemaSnapshots.monitoredDbId, monitoredDbId))
+      .orderBy(desc(schemaSnapshots.capturedAt))
+      .limit(1),
+    db
+      .select({ schema: tableBloatStats.schemaName, table: tableBloatStats.tableName, rows: tableBloatStats.nLiveTup })
+      .from(tableBloatStats)
+      .where(and(eq(tableBloatStats.monitoredDbId, monitoredDbId), eq(tableBloatStats.capturedAt, sql`(${latest})`))),
+  ]);
+  if (!schema) return [];
+  const key = (s: string, t: string) => JSON.stringify([s, t]);
+  const rows = new Map(sizes.map((s) => [key(s.schema, s.table), s.rows]));
+  const indexes = new Map<string, string[]>();
+  for (const i of schema.indexes as { schema: string; tableName: string; definition: string }[]) {
+    const k = key(i.schema, i.tableName);
+    indexes.set(k, [...(indexes.get(k) ?? []), i.definition]);
+  }
+  return (schema.tables as { schema: string; tableName: string; columns: { name: string }[] }[]).map((t) => ({
+    schema: t.schema,
+    table: t.tableName,
+    rows: rows.get(key(t.schema, t.tableName)) ?? 0,
+    columns: t.columns.map((c) => c.name),
+    indexes: indexes.get(key(t.schema, t.tableName)) ?? [],
+  }));
+}
+
+/** Updates the suggestions of a database. Called after collectQueryStats() in the query-stats worker. */
+export async function analyzeQuerySuggestions(monitoredDbId: string, log: FastifyBaseLogger): Promise<void> {
+  const [{ to }] = await db.select({ to: max(queryStats.capturedAt) }).from(queryStats).where(eq(queryStats.monitoredDbId, monitoredDbId));
+  if (!to) return;
+
+  const from = new Date(to.getTime() - DAY_MS);
+  const weekBefore = (date: Date) => new Date(date.getTime() - 7 * DAY_MS);
+  const [today, lastWeek, tables] = await Promise.all([
+    queryWindow(monitoredDbId, from, to),
+    queryWindow(monitoredDbId, weekBefore(from), weekBefore(to)),
+    tableFacts(monitoredDbId),
+  ]);
+  const queries = today.coveredMinutes >= MIN_MINUTES ? await compareWindows(monitoredDbId, today, lastWeek, { sort: "total_time", limit: 100 }) : [];
+  await saveSuggestions(monitoredDbId, queries.map((q) => suggestionsFor(q, today.coveredMinutes, tables)), to);
+  log.debug({ monitoredDbId, minutes: Math.round(today.coveredMinutes) }, "Query suggestions updated");
 }
 
 /**
- * Analyzes the latest query stats for a database and generates suggestions.
- * Called after collectQueryStats() in the query-stats worker.
+ * Updates them in place: ids stay the same, dismissed ones stay dismissed, and what is no longer true goes away.
+ * @param perQuery what there is to say about each query. The heaviest query comes first.
  */
-export async function analyzeQuerySuggestions(
-  monitoredDbId: string,
-  log: FastifyBaseLogger
-): Promise<void> {
-  // 1. Get the latest captured_at timestamp
-  const [latestCapture] = await db
-    .select({ capturedAt: queryStats.capturedAt })
-    .from(queryStats)
-    .where(eq(queryStats.monitoredDbId, monitoredDbId))
-    .orderBy(desc(queryStats.capturedAt))
-    .limit(1);
+async function saveSuggestions(monitoredDbId: string, perQuery: Suggestion[][], at: Date): Promise<void> {
+  const keyOf = (s: { queryid: number; suggestionType: string }) => `${s.queryid}:${s.suggestionType}`;
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`query-suggestions:${monitoredDbId}`}))`);
+    const stored = await tx.select().from(querySuggestions).where(eq(querySuggestions.monitoredDbId, monitoredDbId));
+    const dismissed = new Map(stored.filter((s) => s.dismissed).map((s) => [keyOf(s), s.id]));
+    const open = new Map(stored.filter((s) => !s.dismissed).map((s) => [keyOf(s), s.id]));
 
-  if (!latestCapture) {
-    log.debug({ monitoredDbId }, "No query stats for suggestions analysis");
-    return;
-  }
+    // Still true, so retention must not delete them and bring them back
+    const confirmed = perQuery.flat().flatMap((s) => dismissed.get(keyOf(s)) ?? []);
+    if (confirmed.length) await tx.update(querySuggestions).set({ detectedAt: at }).where(inArray(querySuggestions.id, confirmed));
 
-  // 2. Get the latest query stats
-  const latestStats = await db
-    .select()
-    .from(queryStats)
-    .where(
-      and(
-        eq(queryStats.monitoredDbId, monitoredDbId),
-        eq(queryStats.capturedAt, latestCapture.capturedAt)
-      )
-    );
-
-  if (latestStats.length === 0) return;
-
-  const suggestions: SuggestionCandidate[] = [];
-
-  // 3. Find the previous snapshot to calculate call velocity (calls/sec)
-  const previousCaptures = await db
-    .select({ capturedAt: queryStats.capturedAt })
-    .from(queryStats)
-    .where(
-      and(
-        eq(queryStats.monitoredDbId, monitoredDbId),
-        lt(queryStats.capturedAt, latestCapture.capturedAt)
-      )
-    )
-    .orderBy(desc(queryStats.capturedAt))
-    .limit(1);
-
-  const prevCapture = previousCaptures[0];
-  const prevStatsMap = new Map<number, (typeof latestStats)[0]>();
-  let deltaSeconds = 300; // default 5 minutes if no previous timestamp
-
-  if (prevCapture) {
-    deltaSeconds = Math.max(
-      1,
-      (new Date(latestCapture.capturedAt).getTime() - new Date(prevCapture.capturedAt).getTime()) / 1000
-    );
-    const prevStats = await db
-      .select()
-      .from(queryStats)
-      .where(
-        and(
-          eq(queryStats.monitoredDbId, monitoredDbId),
-          eq(queryStats.capturedAt, prevCapture.capturedAt)
-        )
-      );
-    for (const p of prevStats) {
-      prevStatsMap.set(p.queryid, p);
+    const shown = pickSuggestions(perQuery, (s) => dismissed.has(keyOf(s)));
+    const kept = new Set<string>();
+    for (const s of shown) {
+      const id = open.get(keyOf(s));
+      if (id) {
+        kept.add(id);
+        await tx.update(querySuggestions).set({ ...s, detectedAt: at }).where(eq(querySuggestions.id, id));
+      } else await tx.insert(querySuggestions).values({ ...s, monitoredDbId, detectedAt: at });
     }
-  }
-
-  // 4. Run suggestion rules
-  for (const stat of latestStats) {
-    const prev = prevStatsMap.get(stat.queryid);
-    const deltaCalls = prev ? Math.max(0, stat.calls - prev.calls) : stat.calls;
-    const callsPerSec = deltaCalls / deltaSeconds;
-    const isWriteOrLock = /^\s*(UPDATE|DELETE|INSERT|SELECT\s+[\s\S]*\s+FOR\s+(UPDATE|SHARE|KEY\s+SHARE|NO\s+KEY\s+UPDATE)|LOCK)/i.test(stat.queryText);
-    const sqlAdvice = analyzeSqlAdvice(stat.queryText, stat.calls, stat.meanTimeMs, stat.pctOfTotalTime);
-
-    // Rule 1: Micro-Query Lock Storm & High-Frequency CPU Contention
-    // Catches fast queries (<150ms) with high call velocity that dominate database CPU (>20% total workload)
-    if (
-      (callsPerSec >= 15 || stat.calls > 1500) &&
-      stat.meanTimeMs < 150 &&
-      stat.pctOfTotalTime >= 20
-    ) {
-      const isCritical = stat.pctOfTotalTime >= 40 || callsPerSec >= 50;
-      const rateLabel = callsPerSec >= 1 ? `${Math.round(callsPerSec * 10) / 10}/sec` : `${stat.calls.toLocaleString()} calls`;
-
-      let desc = isWriteOrLock
-        ? `This query runs at ~${rateLabel} with an individual avg of ${stat.meanTimeMs.toFixed(1)}ms, but consumes ${stat.pctOfTotalTime.toFixed(1)}% of total database compute time (${sqlAdvice.totalTimeHours}h DB time). High concurrency on write/locking operations causes severe lock arbitration and CPU usage.`
-        : `This query runs at ~${rateLabel} with an individual avg of ${stat.meanTimeMs.toFixed(1)}ms, but consumes ${stat.pctOfTotalTime.toFixed(1)}% of total database compute time (${sqlAdvice.totalTimeHours}h DB time). High execution volume is saturating CPU capacity.`;
-
-      if (sqlAdvice.recommendedIndexDdl) {
-        desc += ` Creating a partial/covering index can enable Index-Only Scans (~0.05ms) saving up to ${sqlAdvice.estimatedSavingsHours}h of CPU time (${sqlAdvice.estimatedSavingsPct}% reduction).`;
-      } else {
-        desc += isWriteOrLock
-          ? ` Consider batching updates (e.g. bulk UPDATE with VALUES) or reducing concurrent worker pool size.`
-          : ` Consider application-level caching, batching queries, or connection pool throttling.`;
-      }
-
-      suggestions.push({
-        queryid: stat.queryid,
-        queryText: stat.queryText,
-        suggestionType: "micro_query_lock_storm",
-        title: isWriteOrLock
-          ? "High-frequency write/lock contention storm"
-          : "High-frequency micro-query CPU storm",
-        description: desc,
-        severity: isCritical ? "critical" : "warning",
-        metadata: {
-          calls: stat.calls,
-          deltaCalls,
-          callsPerSecond: Math.round(callsPerSec * 10) / 10,
-          meanTimeMs: stat.meanTimeMs,
-          pctOfTotalTime: stat.pctOfTotalTime,
-          isWriteOrLock,
-          queryText: stat.queryText.slice(0, 250),
-          recommendedIndexDdl: sqlAdvice.recommendedIndexDdl,
-          tableName: sqlAdvice.tableName,
-          estimatedSavingsHours: sqlAdvice.estimatedSavingsHours,
-          estimatedSavingsPct: sqlAdvice.estimatedSavingsPct,
-          totalTimeHours: sqlAdvice.totalTimeHours,
-        },
-      });
-    }
-
-    // Rule 2: High-Frequency Micro-Queries / N+1 / Unbatched Writes
-    if (stat.calls > 500 && stat.meanTimeMs < 15 && stat.pctOfTotalTime < 20) {
-      const trimmed = stat.queryText.trim();
-      const isInsert = /^\s*INSERT\s+INTO/i.test(trimmed);
-      const isUpdate = /^\s*UPDATE\s+/i.test(trimmed);
-      const isDelete = /^\s*DELETE\s+FROM/i.test(trimmed);
-
-      let title = "Possible N+1 query pattern";
-      let desc = `This query runs ${stat.calls.toLocaleString()}x with ${stat.meanTimeMs.toFixed(1)}ms average — possible N+1 read pattern. Consider batching with WHERE id = ANY(...) / IN (...) or a JOIN.`;
-      let suggestionType = "n_plus_one";
-
-      if (isInsert) {
-        suggestionType = "unbatched_insert";
-        const table = sqlAdvice.tableName ? ` into "${sqlAdvice.tableName}"` : "";
-        title = `High-frequency single-row INSERTs${table}`;
-        desc = `This query executes ${stat.calls.toLocaleString()}x taking ${stat.meanTimeMs.toFixed(1)}ms per insert. Executing millions of single-row INSERTs incurs heavy network roundtrip and WAL commit overhead. Consider batching rows into multi-row INSERT statements (e.g. INSERT INTO ... VALUES (...), (...)), using bulk COPY, or wrapping rows in a single transaction block.`;
-      } else if (isUpdate) {
-        suggestionType = "unbatched_update";
-        const table = sqlAdvice.tableName ? ` on "${sqlAdvice.tableName}"` : "";
-        title = `High-frequency single-row UPDATEs${table}`;
-        desc = `This query executes ${stat.calls.toLocaleString()}x with ${stat.meanTimeMs.toFixed(1)}ms average. Consider batching updates with UPDATE ... FROM (VALUES (...)), WHERE id = ANY(...), or grouping operations in a single transaction.`;
-      } else if (isDelete) {
-        suggestionType = "unbatched_delete";
-        const table = sqlAdvice.tableName ? ` on "${sqlAdvice.tableName}"` : "";
-        title = `High-frequency single-row DELETEs${table}`;
-        desc = `This query executes ${stat.calls.toLocaleString()}x with ${stat.meanTimeMs.toFixed(1)}ms average. Consider batching deletions with WHERE id = ANY(...) or deleting in chunks.`;
-      } else if (sqlAdvice.recommendedIndexDdl && sqlAdvice.totalTimeHours >= 0.5) {
-        title = sqlAdvice.tableName
-          ? `Heavy point-lookup workload on "${sqlAdvice.tableName}" (${sqlAdvice.totalTimeHours}h DB time)`
-          : `High-frequency point-lookup workload (${sqlAdvice.totalTimeHours}h DB time)`;
-        desc = `This query executes ${stat.calls.toLocaleString()}x taking ${stat.meanTimeMs.toFixed(1)}ms per call (${sqlAdvice.totalTimeHours}h total CPU time). Creating a tailored index can enable Index-Only Scans (~0.05ms) saving up to ${sqlAdvice.estimatedSavingsHours}h of CPU time (${sqlAdvice.estimatedSavingsPct}% reduction). Alternatively, batch multiple lookups in application code.`;
-      }
-
-      suggestions.push({
-        queryid: stat.queryid,
-        queryText: stat.queryText,
-        suggestionType,
-        title,
-        description: desc,
-        severity: stat.calls > 5000 || sqlAdvice.totalTimeHours > 5 ? "critical" : "warning",
-        metadata: {
-          calls: stat.calls,
-          meanTimeMs: stat.meanTimeMs,
-          queryText: stat.queryText.slice(0, 250),
-          recommendedIndexDdl: sqlAdvice.recommendedIndexDdl,
-          tableName: sqlAdvice.tableName,
-          estimatedSavingsHours: sqlAdvice.estimatedSavingsHours,
-          estimatedSavingsPct: sqlAdvice.estimatedSavingsPct,
-          totalTimeHours: sqlAdvice.totalTimeHours,
-        },
-      });
-    }
-
-    // Rule 3: Cache Miss Detection — more disk reads than cache hits
-    const totalBlks = stat.sharedBlksHit + stat.sharedBlksRead;
-    if (totalBlks > 100 && stat.sharedBlksRead > stat.sharedBlksHit) {
-      const hitRatio = totalBlks > 0
-        ? Math.round((stat.sharedBlksHit / totalBlks) * 100)
-        : 0;
-      suggestions.push({
-        queryid: stat.queryid,
-        queryText: stat.queryText,
-        suggestionType: "cache_miss",
-        title: "High disk read ratio",
-        description: `This query has a ${hitRatio}% cache hit ratio — it reads mostly from disk, not cache. Consider an index, or review shared_buffers sizing.`,
-        severity: hitRatio < 50 ? "critical" : "warning",
-        metadata: {
-          sharedBlksHit: stat.sharedBlksHit,
-          sharedBlksRead: stat.sharedBlksRead,
-          cacheHitRatio: hitRatio,
-          queryText: stat.queryText.slice(0, 200),
-        },
-      });
-    }
-
-    // Rule 4: Temp Spill Detection — query spilling to disk
-    if (stat.tempBlksWritten > 0) {
-      suggestions.push({
-        queryid: stat.queryid,
-        queryText: stat.queryText,
-        suggestionType: "temp_spill",
-        title: "Disk spill detected",
-        description: `This query is spilling to disk for sorts/hashes (${stat.tempBlksWritten.toLocaleString()} temp blocks written). Consider raising work_mem or reducing result set size.`,
-        severity: stat.tempBlksWritten > 10000 ? "critical" : "warning",
-        metadata: { tempBlksWritten: stat.tempBlksWritten, queryText: stat.queryText.slice(0, 200) },
-      });
-    }
-
-    // Rule 5: I/O Timing Stall Detection (Spec §4.3)
-    if (stat.ioTimePercentage != null && stat.ioTimePercentage > 0) {
-      const ioStall = evaluateIoStall({
-        queryid: stat.queryid,
-        total_exec_time: stat.totalTimeMs,
-        blk_read_time: stat.blkReadTime ?? 0,
-        blk_write_time: stat.blkWriteTime ?? 0,
-        io_time_percentage: stat.ioTimePercentage,
-      });
-      if (ioStall) {
-        suggestions.push({
-          queryid: stat.queryid,
-          queryText: stat.queryText,
-          suggestionType: "io_stall",
-          title: ioStall.title,
-          description: `${ioStall.message} ${ioStall.actionableFix}`,
-          severity: ioStall.severity,
-          metadata: ioStall.metadata,
-        });
-      }
-    }
-  }
-
-  // Rule 4: Regression — the last 24 hours against the same 24 hours a week earlier
-  const day = 24 * 60 * 60 * 1000;
-  const to = latestCapture.capturedAt;
-  const from = new Date(to.getTime() - day);
-  const weekBefore = (date: Date) => new Date(date.getTime() - 7 * day);
-  const [thisWeek, lastWeek] = await Promise.all([
-    queryWindow(monitoredDbId, from, to),
-    queryWindow(monitoredDbId, weekBefore(from), weekBefore(to)),
-  ]);
-  for (const q of await compareWindows(monitoredDbId, thisWeek, lastWeek, { sort: "change" })) {
-    if (q.change?.status !== "slower" || q.change.comparedWith !== "period") continue;
-    const previousMeanMs = q.change.previousMeanTimeMs!;
-    const pctChange = Math.round(q.change.meanTimePct!);
-    suggestions.push({
-      queryid: q.queryid,
-      queryText: q.queryText,
-      suggestionType: "regression",
-      title: "Performance regression detected",
-      description: `This query was ${pctChange}% slower in the last 24 hours than in the same 24 hours a week earlier (${previousMeanMs.toFixed(1)}ms → ${q.meanTimeMs.toFixed(1)}ms). Check table growth, missing VACUUM, or a recent schema change.`,
-      severity: pctChange > 100 ? "critical" : "warning",
-      metadata: { currentMeanMs: q.meanTimeMs, previousMeanMs, pctChange, queryText: q.queryText.slice(0, 200) },
-    });
-  }
-
-  // 4. Clear previous non-dismissed suggestions for this DB
-  if (suggestions.length > 0) {
-    await db
-      .delete(querySuggestions)
-      .where(
-        and(
-          eq(querySuggestions.monitoredDbId, monitoredDbId),
-          eq(querySuggestions.dismissed, false)
-        )
-      );
-
-    // 5. Insert new suggestions
-    const now = new Date();
-    await db.insert(querySuggestions).values(
-      suggestions.map((s) => ({
-        monitoredDbId,
-        queryid: s.queryid,
-        suggestionType: s.suggestionType,
-        title: s.title,
-        description: s.description,
-        severity: s.severity,
-        metadata: s.metadata,
-        detectedAt: now,
-      }))
-    );
-
-    log.info(
-      { monitoredDbId, count: suggestions.length },
-      "Query suggestions generated"
-    );
-  }
+    const gone = stored.filter((s) => !s.dismissed && !kept.has(s.id)).map((s) => s.id);
+    if (gone.length) await tx.delete(querySuggestions).where(inArray(querySuggestions.id, gone));
+  });
 }

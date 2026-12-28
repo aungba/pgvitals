@@ -207,7 +207,7 @@ export function indexForTable(
   const existing = indexes.filter((i) => tableKey(i) === tableKey(table) && i.valid && !i.predicate);
   for (const q of queries) {
     if (!/^\s*(select|with|update|delete)\b/i.test(q.queryText)) continue;
-    const { tableName, equalityColumns, rangeColumns, recommendedIndexDdl: ddl } = analyzeSqlAdvice(q.queryText, q.calls, q.meanTimeMs);
+    const { tableName, equalityColumns, rangeColumns, recommendedIndexDdl: ddl } = analyzeSqlAdvice(q.queryText);
     if (!ddl || tableName !== table.table) continue;
     const filters = [...equalityColumns, ...rangeColumns];
     // The parser reads SQL loosely, so make sure that these are columns

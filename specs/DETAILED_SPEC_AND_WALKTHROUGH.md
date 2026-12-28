@@ -154,7 +154,8 @@ pgvitals/
 │   │   │   │   ├── explain-capture.ts      # On-demand EXPLAIN plan capture
 │   │   │   │   ├── index-advisor.ts  # Unused/missing index detection
 │   │   │   │   ├── vacuum-health-collector.ts # Table bloat + DB health metrics
-│   │   │   │   ├── query-suggestions.ts     # AI-style query optimization hints
+│   │   │   │   ├── query-suggestions.ts     # What to change about the heaviest queries
+│   │   │   │   ├── suggestion-rules.ts      # Their rules, and the numbers they need
 │   │   │   │   ├── replication-collector.ts  # pg_stat_replication polling
 │   │   │   │   ├── log-insights-collector.ts # Error/deadlock/conflict tracking
 │   │   │   │   ├── plan-regression-collector.ts # EXPLAIN plan shape tracking
@@ -167,7 +168,6 @@ pgvitals/
 │   │   │   │   ├── ai-query-optimizer.ts     # Gemini/OpenAI/heuristic query rewriter
 │   │   │   │   ├── guc-advisor.ts            # PGTune-style settings engine
 │   │   │   │   ├── percentile-calculator.ts  # Log-normal P50/P95/P99 estimation
-│   │   │   │   ├── rules/io-stall-rule.ts    # I/O stall heuristic
 │   │   │   │   └── retention.ts      # Tier-based data purge
 │   │   │   ├── alerting/
 │   │   │   │   ├── default-rules.ts  # Default thresholds, recommended rules, shared channels
@@ -417,7 +417,7 @@ erDiagram
 | `explain_captures` | On-demand EXPLAIN plan captures with warnings |
 | `index_recommendations` | Unused/missing index suggestions |
 | `db_health_snapshots` | Cluster-wide health metrics (cache hit, checkpoints, etc.) |
-| `query_suggestions` | AI-style query optimization suggestions |
+| `query_suggestions` | What to change about the heaviest queries (§6.8c) |
 | `schema_events` | DDL change events detected via schema diffing |
 | `schema_snapshots` | Periodic schema state snapshots for diffing |
 | `autovacuum_starvation_events` | Starved tables and worker saturation at detection time |
@@ -807,31 +807,33 @@ Used by the Queries page, the regression suggestion (last 24 hours against the s
 
 **Files:** `src/collector/sql-advisor.ts`, `apps/web/src/app/lib/sqlAdvisor.ts`
 
-Parses SQL statements from `pg_stat_statements` and query suggestions to generate tailored, non-blocking index recommendations and quantify execution savings both server-side (collector) and client-side (web):
+Parses SQL statements from `pg_stat_statements` and query suggestions to draft an index, both server-side (collector) and client-side (web):
 
 1. **Table & Alias Disambiguation**: Extracts all target relations and table aliases across `FROM`, `JOIN`, `UPDATE`, and `INTO` clauses. Uses keyword-guarded negative lookaheads to prevent reserved SQL words (e.g. `JOIN`, `ON`, `WHERE`) from being erroneously consumed as table aliases.
 2. **Predicate Assignment & Prefix Stripping**: Parses column identifiers into `{ prefix, columnName }` and assigns predicates strictly to the table they belong to. Completely strips table and alias qualifiers (`tbl.col` -> `col`) from index columns and partial `WHERE` predicates (`tbl.t7 IS NULL` -> `t7 IS NULL`), eliminating cross-table column pollution in multi-table queries.
 3. **Projection Extraction**: Extracts selected columns to recommend covering indexes via `INCLUDE (...)` for Index-Only Scans with zero heap fetches, associating projections with their matching source tables.
 4. **Clean DDL & Identifier Generation**: Sanitizes index names to strictly alphanumeric characters and underscores (`idx_{table}_{cols}_opt`), preventing unquoted dots (`.`) from breaking PostgreSQL grammar. Generates safe `CREATE INDEX CONCURRENTLY idx_{table}_{cols}_opt ON "{table}" (...) INCLUDE (...) WHERE ...;`.
 5. **Multi-Table Support**: Prioritizes tables with active equality/range filters, and exposes `allRecommendations` with per-table DDL suggestions for complex multi-table joins.
-6. **Quantified Savings**: Calculates cumulative database execution time in hours (`calls * meanTimeMs`) and estimated savings percentage based on target index lookup latency (~0.05ms).
-7. **Frontend Integration**: Provides one-click `📋 Copy DDL`, `🧪 Test in HypoPG`, and `🗂️ View in Index Advisor` actions on suggestion cards and the Statement Inspector drawer.
+6. **No Savings Claims**: The text alone says nothing about the table or its indexes, so this is only a start for a test with HypoPG. The query suggestions (§6.8c) and the Index Advisor (§6.9) check the table first.
 
-### 6.8c Query Suggestions Engine & Statement-Aware Optimizer
+### 6.8c Query Suggestions
 
-**File:** `src/collector/query-suggestions.ts`
+**Files:** `src/collector/suggestion-rules.ts` (rules), `src/collector/query-suggestions.ts` (data and saving)
 
-Analyzes historical query statistics to generate actionable, statement-aware architectural optimization advice:
+Every 5 minutes, from the last 24 hours and never from the totals since the last reset. Needs at least 30 minutes of data. A query must have at least 5 calls and 1% of the database time.
 
-| Rule & Pattern | Detection Logic | Statement-Specific Tailored Advice |
+| Type | Condition | Suggests |
 | :--- | :--- | :--- |
-| **Micro-Query Lock / CPU Storm** | Velocity $\ge 15$/sec or calls $> 1500$, mean time $< 150$ms, $\ge 20\%$ total DB time | Distinguishes read vs. write/lock contention. Suggests connection throttling, partial indexes, or bulk updates. |
-| **High-Frequency Writes (`INSERT`)** | `INSERT INTO ...`, calls $> 500$, mean time $< 15$ms | Recommends **multi-row `VALUES (...), (...)` batching**, bulk loading with **`COPY`**, or grouping rows in transaction blocks to eliminate network roundtrips and WAL commit overhead. |
-| **High-Frequency Updates (`UPDATE`)** | `UPDATE ...`, calls $> 500$, mean time $< 15$ms | Recommends batch updates via `UPDATE ... FROM (VALUES (...))` or `WHERE id = ANY(...)`. |
-| **High-Frequency Deletes (`DELETE`)** | `DELETE FROM ...`, calls $> 500$, mean time $< 15$ms | Recommends chunked deletions and `WHERE id = ANY(...)` array filtering. |
-| **N+1 Read Point-Lookups (`SELECT`)** | `SELECT ...`, calls $> 500$, mean time $< 15$ms | Suggests application-level batching with `WHERE id = ANY(...)` / `IN (...)`, `JOIN`s, or generates covering index DDL. |
-| **Cache Miss / Disk Read Ratio** | $> 100$ blocks and `shared_blks_read > shared_blks_hit` | Recommends dedicated index creation or tuning `shared_buffers`. |
-| **Disk Temp Spill** | `temp_blks_written > 0` | Recommends tuning `work_mem` or creating sorted/composite indexes. |
+| `regression` | 30% slower than in the same 24 hours a week earlier | Compare its plans |
+| `missing_index` | At least 100 pages per call and 20 for each row returned; not a sum, count or `GROUP BY`; one table with at least 10,000 rows; the columns exist; no index has them all | An index to test. None for joins, `OR` and CTEs |
+| `temp_spill` | At least 1 MB of temporary files per call | Sort fewer rows, or `work_mem` for that user |
+| `cache_miss` | At least 80 MB from the disk, and more than from the cache | Look at its plan |
+| `n_plus_one`, `unbatched_insert`, `unbatched_update`, `unbatched_delete` | At least 20 calls a second, under 15 ms, one row or none, and 3% of the database time | One statement for many rows |
+
+- **Severity:** `warning` for a regression or from 10% of the database time, else `info` (shown as "Tip"). Never `critical`: what harms the database now is an incident.
+- **Which show:** one for each query, one for each index, 10 at most, the heaviest query first.
+- **Saving:** in place, so ids stay the same. Dismissed ones stay dismissed, and the query's next one shows instead. What is no longer true goes away.
+- No text promises how much a change saves. The HypoPG test compares the estimated cost.
 
 ### 6.9 Index Advisor
 
@@ -1148,9 +1150,9 @@ The menu of a database is defined once, in `lib/navigation.ts`:
 ### 7.5 The Queries Page
 
 - **What got slower:** up to three queries that got slower and added the most database time, with the time before and after. Queries under 1% of the database time are left out.
-- **Suggestions:** two at first, then "Show more". Each can show its SQL and index, test the index, or be dismissed.
+- **Suggestions:** from the last 24 hours, three at first, then "Show more". Each says what share of the database time its query took. It can show its SQL and index, test the index, or be dismissed.
 - **Table:** the server picks the 50 queries that are highest for the chosen order; the page shows 20 until "Show all". Sorting by a value without a column, such as disk spill, adds that column.
-- **Details:** SQL, numbers, time and calls over the period, a suggested index, EXPLAIN with earlier plans, a test of an index with HypoPG, and advice from an AI or the built-in rules. A failed EXPLAIN shows the reason. A shared query that isn't in the list shows its totals since the last reset.
+- **Details:** SQL, numbers, time and calls over the period, an index to test when a suggestion has one, EXPLAIN with earlier plans, a test of an index with HypoPG, and advice from an AI or the built-in rules. A failed EXPLAIN shows the reason. A shared query that isn't in the list shows its totals since the last reset.
 - **States:** "Collecting the first numbers", "No data in this period", "Data for 5 minutes of 40 minutes", "Nothing to compare with", and how to turn on `pg_stat_statements`.
 
 ### 7.6 API Client
@@ -1589,7 +1591,7 @@ pnpm dev                          # Start collector (3001) + web (3000)
 | 9 | PgBouncer Awareness | ✅ `SHOW POOLS`, alert for waiting clients | ✅ Pooler page with setup | **Complete** |
 | 9 | Guided setup | ✅ `lib/inspect-database.ts` | ✅ `/databases/new` | **Complete** |
 | 11 | P95/P99 Percentiles & Tail Latency | ✅ Continuous log-normal estimation algorithm | ✅ API endpoint + serializers | **Complete** |
-| 11 | Storage I/O Diagnostics (`track_io_timing`) | ✅ `pg_settings` check + stall heuristics | ✅ Diagnostics API + suggestion rules | **Complete** |
+| 11 | Storage I/O Diagnostics (`track_io_timing`) | ✅ `pg_settings` check + disk reads per query | ✅ Diagnostics API + suggestion rules | **Complete** |
 | 11 | Autovacuum Starvation Sentinel | ✅ Workers, and tables past their autovacuum limit | ✅ Vacuum tab of Health | **Complete** |
 | 11 | Remote Session Termination | ✅ `pg_terminate_backend` API | ❌ No dashboard button | **Partial** |
 | 11 | Slack ChatOps Termination | ⚠️ Endpoint secured; button never sent | — | **Not working** |

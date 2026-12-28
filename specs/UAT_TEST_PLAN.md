@@ -132,7 +132,7 @@ pnpm db:seed
 | TC-052 | What changed | 1. Choose 1h on the Queries page<br>2. Make a query slower and wait for 2 checks<br>3. Sort by "Added time" | The query is first and under "What got slower", with its time before and after | ⬜ | Needs data for the hour before. Automated: `query-periods.spec.ts` |
 | TC-053 | EXPLAIN | 1. Open a query<br>2. Click "Run EXPLAIN"<br>3. Repeat with a table the user may not read | The plan with its warnings; then the reason why it failed | ⬜ | Automated: `queries.spec.ts` |
 | TC-054 | Query redaction | 1. Run queries with literal values (e.g., `WHERE name = 'John'`)<br>2. Check stored query text | Literals replaced with `$1`, `$N` — no PII visible | ⬜ | |
-| TC-055 | Query suggestions | 1. Open the Queries page<br>2. Show the index of a suggestion<br>3. Test it<br>4. Dismiss it | The index and its effect show; the dismissed suggestion is gone | ⬜ | The test needs HypoPG. Automated: `queries.spec.ts` |
+| TC-055 | Query suggestions | 1. Open the Queries page<br>2. Show the index of a suggestion<br>3. Test it<br>4. Dismiss it | The index and its effect show; no saving is promised; the dismissed suggestion is gone and stays gone after the next check | ⬜ | The test needs HypoPG. Automated: `queries.spec.ts` |
 | TC-056 | Share a query | 1. Open a query<br>2. Copy the address into another window | The same query and period open | ⬜ | Automated: `queries.spec.ts` |
 
 ---

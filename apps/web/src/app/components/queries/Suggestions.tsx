@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import type { QueryStat, QuerySuggestion } from "../../lib/api";
-import { formatNumber, plural } from "../../lib/format";
+import { plural } from "../../lib/format";
 import { detailsOf } from "../../lib/queries";
 import { Button } from "../ui/Button";
 import CodeBlock from "../ui/CodeBlock";
@@ -10,9 +10,9 @@ import { Panel } from "../ui/Panel";
 import Tag from "../ui/Tag";
 import styles from "./Queries.module.css";
 
-const FEW = 2;
+const FEW = 3;
 
-/** What the collector suggests to change, with the index to create when there is one. */
+/** What the last 24 hours suggest to change, the heaviest query first. */
 export default function Suggestions({
   suggestions,
   queries,
@@ -34,11 +34,16 @@ export default function Suggestions({
     <Panel
       title={plural(suggestions.length, "suggestion")}
       flush
-      aside={suggestions.length > FEW && <Button onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show ${suggestions.length - FEW} more`}</Button>}
+      aside={
+        <>
+          From the last 24 hours
+          {suggestions.length > FEW && <Button onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show ${suggestions.length - FEW} more`}</Button>}
+        </>
+      }
     >
       <ul className={styles.suggestions}>
         {(all ? suggestions : suggestions.slice(0, FEW)).map((s) => {
-          const { queryText, indexDdl, savedHours } = detailsOf(s, queries);
+          const { queryText, indexDdl, share } = detailsOf(s, queries);
           const expanded = open === s.id;
           return (
             <li key={s.id}>
@@ -48,7 +53,7 @@ export default function Suggestions({
                 </Tag>
                 <p>
                   <strong>{s.title}</strong> {s.description}
-                  {savedHours > 0 && indexDdl && <> An index could save up to {formatNumber(savedHours)} h of database time.</>}
+                  {share !== null && <> This query took {share.toFixed(1)}% of the database time.</>}
                 </p>
                 <Button aria-expanded={expanded} onClick={() => setOpen(expanded ? null : s.id)}>
                   {expanded ? "Hide" : indexDdl ? "Show the index" : "Show the SQL"}
@@ -69,7 +74,7 @@ export default function Suggestions({
                   {indexDdl && (
                     <>
                       <CodeBlock code={indexDdl} copyLabel="Copy the index" />
-                      <Button onClick={() => onTest(s.queryid, indexDdl)}>Test this index</Button>
+                      <Button variant="primary" onClick={() => onTest(s.queryid, indexDdl)}>Test this index</Button>
                     </>
                   )}
                 </div>

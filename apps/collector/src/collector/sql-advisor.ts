@@ -1,7 +1,8 @@
 /* ===================================================================
    SQL-Aware Index & Query Advisor (§2.4)
    Parses normalized SQL query predicates and projections to generate
-   production-safe, covering & partial index DDL with quantified CPU savings.
+   covering & partial index DDL. A guess from the text alone: it knows
+   neither the table nor its indexes.
    =================================================================== */
 
 export interface RecommendedIndex {
@@ -18,10 +19,6 @@ export interface SqlAdvice {
   projectionColumns: string[];
   recommendedIndexDdl: string | null;
   indexName: string | null;
-  totalTimeHours: number;
-  estimatedSavingsHours: number;
-  estimatedSavingsPct: number;
-  targetLatencyMs: number;
   allRecommendations?: RecommendedIndex[];
 }
 
@@ -115,23 +112,9 @@ function findTargetTable(parsed: ParsedColumn, tables: TableRef[]): TableRef | n
 }
 
 /**
- * Parses SQL query shape and produces targeted index DDL and savings estimates.
+ * Parses SQL query shape and produces targeted index DDL.
  */
-export function analyzeSqlAdvice(
-  sql: string,
-  calls: number,
-  meanTimeMs: number,
-  pctOfTotalTime = 0
-): SqlAdvice {
-  const totalTimeHours = Math.round(((calls * meanTimeMs) / (1000 * 60 * 60)) * 10) / 10;
-  const targetLatencyMs = 0.05; // Target optimal Index-Only / B-Tree point-lookup latency
-  const estimatedSavingsHours =
-    Math.round(((calls * Math.max(0, meanTimeMs - targetLatencyMs)) / (1000 * 60 * 60)) * 10) / 10;
-  const estimatedSavingsPct =
-    meanTimeMs > targetLatencyMs
-      ? Math.min(99, Math.round(((meanTimeMs - targetLatencyMs) / meanTimeMs) * 100))
-      : 0;
-
+export function analyzeSqlAdvice(sql: string): SqlAdvice {
   // 1. Extract Target Tables
   const tables = extractTableRefs(sql);
   const tableMap = new Map<string, TableAnalysis>();
@@ -174,7 +157,7 @@ export function analyzeSqlAdvice(
       }
 
       // Range or IN: col IN (...) or col > $1 or col < $1
-      const inOrRangeMatch = trimmed.match(/^([a-zA-Z0-9_."]+)\s+(?:IN\s*\(|>|<|>=|<=|BETWEEN)\s*(.+)$/i);
+      const inOrRangeMatch = trimmed.match(/^([a-zA-Z0-9_."]+)\s+(?:IN\s*\(|>|<(?!>)|>=|<=|BETWEEN)\s*(.+)$/i);
       if (inOrRangeMatch) {
         const parsed = parseColumnIdentifier(inOrRangeMatch[1]);
         const target = findTargetTable(parsed, tables);
@@ -316,10 +299,6 @@ export function analyzeSqlAdvice(
     projectionColumns: chosenAnalysis?.projectionColumns ?? [],
     recommendedIndexDdl,
     indexName,
-    totalTimeHours,
-    estimatedSavingsHours,
-    estimatedSavingsPct,
-    targetLatencyMs,
     allRecommendations,
   };
 }

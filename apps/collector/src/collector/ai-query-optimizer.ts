@@ -211,7 +211,7 @@ export function analyzeQueryWithRules({ queryText: sql, planJson, meanLatencyMs,
     });
   }
 
-  const advice = analyzeSqlAdvice(sql, calls ?? 0, meanLatencyMs ?? 0);
+  const advice = analyzeSqlAdvice(sql);
   return {
     summary: bottlenecks.length === 0
       ? "The built-in rules found no problem in this query."

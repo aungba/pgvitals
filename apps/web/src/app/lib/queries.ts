@@ -1,5 +1,4 @@
 import type { QueryStat, QuerySuggestion } from "./api";
-import { analyzeSqlAdvice } from "./sqlAdvisor";
 
 /* ===================================================================
    Queries — which ones to show, in which order, and what to say
@@ -113,24 +112,18 @@ export const mostSlower = (queries: QueryStat[], count = 3) =>
 
 export interface SuggestionDetails {
   queryText: string;
+  /** Null when there is no reason to believe that an index helps. */
   indexDdl: string | null;
-  /** Database time an index might save. An estimate, 0 when unknown. */
-  savedHours: number;
+  /** Percent of the database time in the last 24 hours. */
+  share: number | null;
 }
 
-/** What a suggestion is about, from its own data or else from the query in the list. */
+/** What a suggestion is about. Its SQL is in its own data or else in the list. */
 export function detailsOf({ metadata, queryid }: QuerySuggestion, queries: QueryStat[]): SuggestionDetails {
-  const query = queries.find((q) => q.queryid === queryid);
-  const number = (key: string) => (typeof metadata?.[key] === "number" ? (metadata[key] as number) : undefined);
-  const string = (key: string) => (typeof metadata?.[key] === "string" ? (metadata[key] as string).trim() : undefined);
-
-  const queryText = string("queryText") || query?.queryText.trim() || "";
-  const calls = number("calls") ?? query?.calls;
-  const mean = number("meanTimeMs") ?? query?.meanTimeMs;
-  const advice = queryText ? analyzeSqlAdvice(queryText, calls, mean) : null;
+  const string = (key: string) => (typeof metadata?.[key] === "string" ? (metadata[key] as string).trim() : "");
   return {
-    queryText,
-    indexDdl: string("recommendedIndexDdl") || advice?.recommendedIndexDdl || null,
-    savedHours: number("estimatedSavingsHours") ?? (calls && mean ? (advice?.estimatedSavingsHours ?? 0) : 0),
+    queryText: string("queryText") || queries.find((q) => q.queryid === queryid)?.queryText.trim() || "",
+    indexDdl: string("recommendedIndexDdl") || null,
+    share: typeof metadata?.pctOfTotalTime === "number" ? metadata.pctOfTotalTime : null,
   };
 }
