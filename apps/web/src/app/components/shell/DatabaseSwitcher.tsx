@@ -22,7 +22,7 @@ export default function DatabaseSwitcher({ location }: { location: NavLocation |
   const current = location && databases?.find((d) => d.id === location.dbId);
   const name = location ? (current?.name ?? "Database") : "All databases";
 
-  // For the minimized menu: "orders-prod" becomes OP
+  // "orders-prod" becomes OP
   const short = location ? name.split(/[^\p{L}\p{N}]+/u).filter(Boolean).slice(0, 2).map((w) => w[0]).join("") : "All";
 
   return (
@@ -32,8 +32,11 @@ export default function DatabaseSwitcher({ location }: { location: NavLocation |
       onOpen={() => refetch()}
       trigger={
         <>
-          <span>{name}</span>
           <b title={name}>{short}</b>
+          <span>
+            <strong title={name}>{name}</strong>
+            {current && <small>{current.environment}</small>}
+          </span>
           <svg width="10" height="12" viewBox="0 0 10 12" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
             <path d="M2 4.5 5 1.5l3 3M2 7.5l3 3 3-3" />
           </svg>

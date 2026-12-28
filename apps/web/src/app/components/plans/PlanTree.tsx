@@ -8,6 +8,8 @@ import { Numbers } from "../ui/DetailsPanel";
 import layout from "../ui/layout.module.css";
 import styles from "./Plans.module.css";
 
+/** How much larger the app is shown. Positions on the screen include it, scrolling and widths don't. */
+const scaleOf = (el: HTMLElement) => el.getBoundingClientRect().width / el.offsetWidth || 1;
 const clamp = (zoom: number) => Math.min(1.5, Math.max(0.3, zoom));
 
 /** The steps of a plan as boxes. Each uses the rows of the ones below it. */
@@ -25,7 +27,7 @@ export default function PlanTree({ plan }: { plan: PlanStep }) {
 
   const fit = () => {
     if (!area.current || !tree.current) return;
-    const natural = tree.current.getBoundingClientRect().width / zoom;
+    const natural = tree.current.getBoundingClientRect().width / scaleOf(area.current) / zoom;
     setZoom(clamp(Math.min(1, area.current.clientWidth / natural)));
   };
   // A wide tree starts small enough to see all of it, but large enough to read
@@ -46,8 +48,9 @@ export default function PlanTree({ plan }: { plan: PlanStep }) {
   };
   const move = (e: PointerEvent<HTMLDivElement>) => {
     if (!drag.current) return;
-    e.currentTarget.scrollLeft = drag.current.left - (e.clientX - drag.current.x);
-    e.currentTarget.scrollTop = drag.current.top - (e.clientY - drag.current.y);
+    const scale = scaleOf(e.currentTarget);
+    e.currentTarget.scrollLeft = drag.current.left - (e.clientX - drag.current.x) / scale;
+    e.currentTarget.scrollTop = drag.current.top - (e.clientY - drag.current.y) / scale;
   };
 
   const toggle = (key: string) => {

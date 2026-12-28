@@ -23,12 +23,12 @@
   background: var(--c-tile-blue);
   border-radius: 9px;
   color: var(--c-link);
-  font-weight: 800;
+  font-weight: 700;
 }
 
 .steps h2 {
   font-size: 22px;
-  font-weight: 800;
+  font-weight: 700;
   line-height: 30px;
   letter-spacing: -0.025em;
 }

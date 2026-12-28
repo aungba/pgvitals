@@ -1,7 +1,7 @@
 .dialog {
-  width: min(720px, calc(100vw - 24px));
+  width: min(720px, calc(100vw / var(--scale) - 24px));
   max-width: none;
-  max-height: calc(100dvh - 48px);
+  max-height: calc(100dvh / var(--scale) - 48px);
   margin: auto;
   padding: 0;
   overflow: hidden;
@@ -20,7 +20,7 @@
 .window {
   display: flex;
   flex-direction: column;
-  max-height: calc(100dvh - 50px);
+  max-height: calc(100dvh / var(--scale) - 50px);
 }
 
 .window header,
@@ -39,7 +39,7 @@
 
 .window h2 {
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: 0;
 }
 

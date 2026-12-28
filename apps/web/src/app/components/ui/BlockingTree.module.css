@@ -23,7 +23,7 @@
 .root {
   background: var(--c-warning-bg);
   color: var(--c-warning-text);
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .tree span {

@@ -75,7 +75,7 @@ export default function QueryBar({
       <div className={layout.find}>
         <input
           type="search"
-          placeholder="Search SQL, table or ID"
+          placeholder="Search"
           aria-label="Search queries by SQL, table or ID"
           value={search}
           onChange={(e) => onSearch(e.target.value)}

@@ -4,10 +4,12 @@
   z-index: 60;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  height: 100vh;
-  height: 100dvh;
-  padding: 12px 0 10px 10px;
+  gap: 10px;
+  height: calc(100vh / var(--scale));
+  height: calc(100dvh / var(--scale));
+  padding: 12px 8px 10px;
+  background: var(--c-panel);
+  border-right: 1px solid var(--c-line);
   color: var(--c-text);
   font-size: 13px;
   line-height: 1.45;
@@ -15,7 +17,7 @@
 
 .header a:focus-visible,
 .header button:focus-visible {
-  outline: 2px solid var(--c-focus);
+  outline: 2px solid var(--c-link);
   outline-offset: -2px;
 }
 
@@ -48,37 +50,80 @@
   padding: 0 6px;
   border-radius: var(--c-radius-small);
   font-size: 15px;
-  font-weight: 800;
+  font-weight: 600;
   letter-spacing: -0.02em;
 }
 
+/* The database: its initials, name and environment */
 .switcher {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  gap: 9px;
   width: 100%;
-  min-height: 32px;
-  padding: 0 10px;
-  background: var(--c-ink);
-  border-radius: var(--c-radius-small);
-  color: var(--c-ink-text);
+  min-height: 44px;
+  padding: 0 10px 0 7px;
+  background: var(--c-panel);
+  border: 1px solid var(--c-line);
+  border-radius: 10px;
+  box-shadow: var(--c-shadow);
+  color: var(--c-text);
   font-size: 13px;
+  line-height: 1.3;
+  text-align: left;
+  transition: border-color 0.12s, background-color 0.12s;
+}
+
+.switcher:hover,
+.switcher[aria-expanded="true"] {
+  background: var(--c-hover);
+  border-color: var(--c-control);
+}
+
+.switcher b {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  background: var(--c-ink);
+  border-radius: 7px;
+  color: var(--c-ink-text);
+  font-size: 11px;
   font-weight: 600;
+  text-transform: uppercase;
 }
 
 .switcher span {
+  flex: 1;
+  min-width: 0;
+}
+
+.switcher strong,
+.switcher small {
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.switcher b {
-  display: none;
+.switcher strong {
+  font-weight: 600;
 }
 
-.switcher svg {
+.switcher small {
+  color: var(--c-muted);
+  font-size: 11px;
+}
+
+.switcher small::first-letter {
+  text-transform: uppercase;
+}
+
+.switcher svg,
+.accountButton > svg {
   flex: none;
+  color: var(--c-muted);
 }
 
 .nav {
@@ -103,37 +148,42 @@
 .group > a {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 10px;
   min-height: 32px;
   padding: 0 10px;
   border-radius: var(--c-radius-small);
   color: var(--c-muted);
-  font-weight: 600;
+  font-weight: 500;
+  transition: background-color 0.12s, color 0.12s;
 }
 
 .group > a:hover {
-  background: var(--c-track);
+  background: var(--c-hover);
   color: var(--c-text);
 }
 
+/* The group only stands out. The highlight is on the page itself. */
 .group > a[aria-current] {
-  background: var(--c-panel);
-  box-shadow: var(--c-shadow);
   color: var(--c-text);
+  font-weight: 600;
 }
 
 .group > a[aria-current] svg {
   color: var(--c-link);
 }
 
-/* The pages of the current group, under it */
+.group > a[aria-current="page"] {
+  background: var(--c-selected);
+  color: var(--c-link);
+}
+
+/* The pages of the current group, under its name */
 .pages {
   flex: none;
   display: flex;
   flex-direction: column;
-  margin: 0 0 4px 17px;
-  padding-left: 8px;
-  border-left: 1px solid var(--c-control);
+  gap: 1px;
+  margin-bottom: 6px;
 }
 
 .pages a,
@@ -141,16 +191,22 @@
 .pagesRow a {
   display: flex;
   align-items: center;
-  min-height: 28px;
-  padding: 0 9px;
-  border-radius: 7px;
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: var(--c-radius-small);
   color: var(--c-muted);
   font-weight: 500;
+  transition: background-color 0.12s, color 0.12s;
+}
+
+.pages a {
+  padding-left: 37px;
 }
 
 .pages a:hover,
 .flyoutPages a:hover,
 .pagesRow a:hover {
+  background: var(--c-hover);
   color: var(--c-text);
 }
 
@@ -168,6 +224,8 @@
 
 .account {
   margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--c-line);
 }
 
 .accountButton {
@@ -184,10 +242,11 @@
 }
 
 .accountButton:hover {
-  background: var(--c-track);
+  background: var(--c-hover);
 }
 
 .accountName {
+  flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -204,7 +263,7 @@
   background: var(--c-selected);
   color: var(--c-link);
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 /* At the bottom of the bar, so it opens upwards */
@@ -236,10 +295,6 @@
 
 /* Minimized: icons only */
 @media (min-width: 901px) {
-  :global([data-sidebar="small"]) .header {
-    width: 44px;
-  }
-
   :global([data-sidebar="small"]) .top {
     flex-direction: column;
     gap: 6px;
@@ -252,6 +307,7 @@
   :global([data-sidebar="small"]) .logo span,
   :global([data-sidebar="small"]) .switcher span,
   :global([data-sidebar="small"]) .switcher svg,
+  :global([data-sidebar="small"]) .accountButton > svg,
   :global([data-sidebar="small"]) .accountName,
   :global([data-sidebar="small"]) .pages {
     display: none;
@@ -259,13 +315,13 @@
 
   :global([data-sidebar="small"]) .switcher {
     justify-content: center;
+    min-height: 40px;
     padding: 0;
-    font-size: 12px;
-    text-transform: uppercase;
   }
 
-  :global([data-sidebar="small"]) .switcher b {
-    display: block;
+  /* No names to read, so the icon carries the highlight */
+  :global([data-sidebar="small"]) .group > a[aria-current] {
+    background: var(--c-selected);
   }
 
   /* The panels next to the icons must not be cut off */
@@ -327,7 +383,7 @@
   .flyout strong {
     display: block;
     padding: 1px 9px 2px;
-    font-weight: 700;
+    font-weight: 600;
   }
 }
 
@@ -338,7 +394,9 @@
     align-items: center;
     gap: 4px 8px;
     height: auto;
-    padding: 8px 10px 0;
+    padding: 8px 10px 4px;
+    border-right: 0;
+    border-bottom: 1px solid var(--c-line);
   }
 
   .toggle {
@@ -350,6 +408,8 @@
   }
 
   .logo span,
+  .switcher small,
+  .accountButton > svg,
   .accountName {
     display: none;
   }
@@ -365,6 +425,8 @@
 
   .account {
     margin: 0 0 0 auto;
+    padding: 0;
+    border: 0;
   }
 
   .accountButton {

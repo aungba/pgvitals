@@ -38,7 +38,7 @@
   align-items: center;
   gap: 9px;
   font-size: 18px;
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: -0.02em;
   white-space: nowrap;
 }
@@ -99,7 +99,7 @@
 
 .title h1 {
   font-size: clamp(30px, 4vw, 42px);
-  font-weight: 800;
+  font-weight: 700;
   line-height: 1.08;
   letter-spacing: -0.035em;
   text-wrap: balance;

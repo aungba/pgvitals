@@ -69,6 +69,13 @@
   display: flex;
   justify-content: space-between;
   font-variant-numeric: tabular-nums;
+  container-type: inline-size;
+}
+
+@container (max-width: 230px) {
+  .ticks span:nth-child(even) {
+    display: none;
+  }
 }
 
 .lanes {

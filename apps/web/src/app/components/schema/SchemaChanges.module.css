@@ -1,7 +1,7 @@
 tr.day th {
   padding-top: 9px;
   background: var(--c-hover);
-  font-weight: 700;
+  font-weight: 600;
 }
 
 tr.day th span {

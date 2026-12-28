@@ -9,18 +9,8 @@ import QueryProvider from "./components/QueryProvider";
 import { SIDEBAR_SCRIPT } from "./lib/sidebarScript";
 import { THEME_SCRIPT } from "./lib/themeScript";
 
-const figtree = localFont({
-  src: "./fonts/Figtree.woff2",
-  weight: "300 900",
-  variable: "--font-figtree",
-});
-const plexMono = localFont({
-  src: [
-    { path: "./fonts/IBMPlexMono-Regular.woff2", weight: "400" },
-    { path: "./fonts/IBMPlexMono-Medium.woff2", weight: "500" },
-  ],
-  variable: "--font-plex-mono",
-});
+const geist = localFont({ src: "./fonts/Geist.woff2", weight: "100 900", variable: "--font-geist" });
+const geistMono = localFont({ src: "./fonts/GeistMono.woff2", weight: "100 900", variable: "--font-geist-mono" });
 
 // The icons are icon.svg and apple-icon.png in this folder
 export const metadata: Metadata = {
@@ -35,7 +25,7 @@ export default function RootLayout({
 }) {
   return (
     <ClerkProvider>
-      <html lang="en" className={`${figtree.variable} ${plexMono.variable}`} suppressHydrationWarning>
+      <html lang="en" className={`${geist.variable} ${geistMono.variable}`} suppressHydrationWarning>
         <head>
           <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT + SIDEBAR_SCRIPT }} />
         </head>

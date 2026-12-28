@@ -209,7 +209,7 @@ pgvitals/
 │       │   ├── page.tsx              # All databases, or the landing page
 │       │   ├── styles/tokens.css     # Colors and fonts
 │       │   ├── globals.css           # Base styles, and those of Billing and Pricing
-│       │   ├── fonts/                # Figtree, IBM Plex Mono
+│       │   ├── fonts/                # Geist, Geist Mono
 │       │   ├── design/               # Preview of the shared components (404 in production)
 │       │   ├── lib/
 │       │   │   ├── api.ts            # Type-safe API client (all endpoints)
@@ -1483,8 +1483,8 @@ The colors are in `styles/tokens.css`, with one block per theme. New code uses t
 
 ### 10.2 Typography
 
-- **Text:** Figtree (400 to 800)
-- **Code:** IBM Plex Mono (400, 500)
+- **Text:** Geist (400 to 600, headlines on public pages 700)
+- **Code:** Geist Mono (400, 500)
 - Both are in `src/app/fonts/` and served by the app, so the browser doesn't contact Google
 
 ### 10.3 Theme

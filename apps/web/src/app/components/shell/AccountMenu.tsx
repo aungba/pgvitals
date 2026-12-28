@@ -58,6 +58,9 @@ export default function AccountMenu() {
             )}
           </span>
           <span className={styles.accountName}>{user?.fullName ?? "Account"}</span>
+          <svg width="10" height="12" viewBox="0 0 10 12" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+            <path d="M2 4.5 5 1.5l3 3M2 7.5l3 3 3-3" />
+          </svg>
         </>
       }
     >

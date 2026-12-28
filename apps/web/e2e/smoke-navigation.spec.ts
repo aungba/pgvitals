@@ -60,10 +60,10 @@ test.describe("Header and menu", () => {
     expect(await width()).toBeGreaterThan(150);
 
     await page.getByRole("button", { name: "Minimize menu" }).click();
-    expect(await width()).toBeLessThan(60);
+    expect(await width()).toBeLessThan(80);
     await page.reload();
     await expect(page.getByRole("button", { name: "Expand menu" })).toBeVisible();
-    expect(await width()).toBeLessThan(60);
+    expect(await width()).toBeLessThan(80);
 
     // Every page is still one click away, also for groups that are not open
     const pages = page.getByRole("navigation", { name: "Events pages" });

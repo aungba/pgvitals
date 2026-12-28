@@ -23,7 +23,7 @@
   }
 
   .list {
-    max-height: calc(100vh - 130px);
+    max-height: calc(100vh / var(--scale) - 130px);
   }
 }
 
@@ -123,7 +123,7 @@
 
 .head h2 {
   font-size: 24px;
-  font-weight: 800;
+  font-weight: 600;
   line-height: 1.15;
   letter-spacing: -0.025em;
   text-wrap: balance;
@@ -152,7 +152,7 @@
   display: block;
   margin-bottom: 3px;
   font-size: 20px;
-  font-weight: 800;
+  font-weight: 600;
   line-height: 1.2;
   letter-spacing: -0.02em;
   text-wrap: balance;
@@ -181,7 +181,7 @@
 
 .advice h3 {
   font-size: 15px;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1.3;
   letter-spacing: 0;
 }
@@ -230,7 +230,7 @@
   align-items: center;
   gap: 4px 8px;
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1.3;
   letter-spacing: 0;
 }

@@ -31,7 +31,7 @@
 }
 
 .find input {
-  flex: 1 1 150px;
+  flex: 1 1 70px;
   max-width: 240px;
 }
 
@@ -47,9 +47,29 @@
   font-size: 13px;
 }
 
+/* A long option doesn't push the filters to a second line */
+.bar select {
+  max-width: 160px;
+  text-overflow: ellipsis;
+}
+
+.bar:has(.find) select {
+  max-width: 128px;
+}
+
 .bar select:focus-visible,
 .find input:focus-visible {
   outline: 2px solid var(--c-focus);
+}
+
+/* What to know about the numbers. Nothing is wrong. */
+.notes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  padding: 0 12px;
+  color: var(--c-muted);
+  font-size: 12px;
 }
 
 .warning {
@@ -93,7 +113,7 @@
   .split > div {
     position: sticky;
     top: 12px;
-    max-height: calc(100vh - 24px);
+    max-height: calc(100vh / var(--scale) - 24px);
     overflow-y: auto;
     border-radius: var(--c-radius);
   }
@@ -161,7 +181,7 @@
   gap: 8px;
   margin-bottom: 5px;
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: 0;
 }
 
@@ -178,7 +198,7 @@
 .details .headline {
   margin: 0;
   font-size: 17px;
-  font-weight: 800;
+  font-weight: 600;
   line-height: 1.25;
   letter-spacing: -0.015em;
 }
@@ -199,7 +219,7 @@
 }
 
 .numbers dd {
-  font-weight: 700;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 

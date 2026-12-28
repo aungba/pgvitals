@@ -63,11 +63,14 @@
 }
 
 .suggestion p {
+  max-width: 90ch;
+  margin-right: auto;
   flex: 1 1 300px;
   color: var(--c-muted);
 }
 
 .suggestion strong {
+  display: block;
   color: var(--c-text);
 }
 

@@ -91,6 +91,8 @@ export default function Queries({ dbId }: { dbId: string }) {
   const span = shown ? "in this period" : "since the last reset";
   const worst = mostSlower(queries);
 
+  const uncompared = !nothing && comparison && !comparing;
+
   return (
     <Screen title="Queries">
       <QueryBar
@@ -106,13 +108,11 @@ export default function Queries({ dbId }: { dbId: string }) {
       />
 
       {list.error && <ErrorNote onRetry={() => list.refetch()}>Couldn&apos;t load the queries. {list.error.message}</ErrorNote>}
-      {partial && (
-        <p role="status" className={layout.warning}>
-          Data for {formatMinutes(shown.coveredMinutes)} of {formatMinutes(length)}.
-        </p>
-      )}
-      {!nothing && comparison && !comparing && (
-        <p role="status" className={layout.warning}>Nothing to compare with: no data for {formatPeriod(comparison)}.</p>
+      {(partial || uncompared) && (
+        <div className={layout.notes}>
+          {partial && <p role="status">Data for {formatMinutes(shown.coveredMinutes)} of {formatMinutes(length)}.</p>}
+          {uncompared && <p role="status">Nothing to compare with: no data for {formatPeriod(comparison)}.</p>}
+        </div>
       )}
 
       {!list.data ? (
